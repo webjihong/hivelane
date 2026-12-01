@@ -5,6 +5,26 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3).
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.0.3 — 2026-12-01
+
+### Terminal
+- New icon strip on the far left switches between **AI** and **Terminal** (phone: a "Terminal" tab at the bottom).
+- Terminal groups: a name and a start folder (pick a project or type a path); every terminal opened in the group starts there. Several terminals per group, rename, close, fold.
+- Split a terminal side by side or top and bottom (up to 4 panes); the layout is saved per device.
+- Terminals keep running when you close the window. With tmux installed (`brew install tmux`) they also survive server restarts and updates.
+- The phone can use terminals too, only for the registered owner account.
+
+### Updates
+- Hivelane checks GitHub for a new version on start and every 6 hours. A banner on the Inbox, the bottom of Settings and the menu bar show how to update for your install (Homebrew, DMG or source), plus one notification per new version.
+
+### Language
+- The Mac app's first setup screen lets you choose English or 한국어 (English by default). The choice is used for the menu bar, the control room's default language and AI replies.
+- README, changelog and guides on GitHub are now English by default; Korean lives in README.ko.md, CHANGELOG.ko.md and docs/ko.
+
+### Other
+- Homebrew install and update (`brew tap` this repo, `brew trust`, `brew install --cask hivelane`), and an introduction site on GitHub Pages.
+- License changed from MIT to PolyForm Noncommercial 1.0.0 for new versions (noncommercial use is free; commercial use needs a separate license). Versions up to 1.0.2 stay under MIT.
+
 ## 1.0.2 — 2026-11-26
 
 ### Fixed
