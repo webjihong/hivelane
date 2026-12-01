@@ -1233,10 +1233,12 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .ig-note { margin-top: 12px; line-height: 1.5; }
 
 /* 조직(워크스페이스) */
-.org-rail { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-bottom: 10px; margin-bottom: 4px; border-bottom: 1px solid var(--sb-line); width: 100%; }
+.org-rail { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: -2px 0 6px; padding: 8px 0 6px; width: 52px; border-radius: 0 0 10px 10px; background: color-mix(in srgb, #fff 4%, transparent); }
+.rail-btn:has(+ .org-rail) { border-radius: 10px 10px 0 0; }
+.rail-btn.on:has(+ .org-rail) + .org-rail { background: color-mix(in srgb, var(--sb-on) 60%, transparent); }
 .org-all { color: var(--sb-dim); text-decoration: none; font-size: 15px; line-height: 1; padding: 4px; border-radius: 6px; }
 .org-all:hover { color: var(--sb-fg, #fff); background: color-mix(in srgb, #fff 8%, transparent); }
-.org-dot { position: relative; width: 38px; height: 38px; border-radius: 11px; border: 0; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 15px; cursor: pointer; opacity: .72; transition: opacity .1s, border-radius .12s, box-shadow .12s; }
+.org-dot { position: relative; width: 32px; height: 32px; border-radius: 9px; border: 0; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 13px; cursor: pointer; opacity: .72; transition: opacity .1s, border-radius .12s, box-shadow .12s; }
 .org-dot:hover { opacity: 1; border-radius: 9px; }
 .org-dot.on { opacity: 1; box-shadow: 0 0 0 2px var(--sb-bg), 0 0 0 4px #fff; }
 .org-dot.big { width: 44px; height: 44px; font-size: 18px; opacity: 1; cursor: inherit; }

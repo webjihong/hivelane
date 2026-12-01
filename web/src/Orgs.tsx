@@ -18,7 +18,7 @@ export function orgNeeds(snap: StateSnapshot, orgId: string): number {
 }
 
 /** 맨 왼쪽 아이콘 줄 위쪽: 조직 동그라미(⌘1~9) + 전체 보기 */
-export function OrgRail({ full }: { full: StateSnapshot }) {
+export function OrgRail({ full, onPick }: { full: StateSnapshot; onPick?: () => void }) {
   const cur = useBox(currentOrg);
   const orgs = full.orgs ?? [];
   useEffect(() => {
@@ -36,16 +36,16 @@ export function OrgRail({ full }: { full: StateSnapshot }) {
   if (orgs.length < 2) return null;
   return (
     <div className="org-rail" role="tablist" aria-label={t('조직')}>
-      <a href="#orgs" className="org-all" title={t('전체 보기')} aria-label={t('전체 보기')}>▦</a>
       {orgs.map((o, i) => {
         const need = orgNeeds(full, o.id);
         return (
-          <button key={o.id} type="button" role="tab" aria-selected={cur === o.id} className={`org-dot${cur === o.id ? ' on' : ''}`} style={{ background: o.color }} title={`${o.name}${i < 9 ? ` (⌘${i + 1})` : ''}`} onClick={() => setOrg(o.id)}>
+          <button key={o.id} type="button" role="tab" aria-selected={cur === o.id} className={`org-dot${cur === o.id ? ' on' : ''}`} style={{ background: o.color }} title={`${o.name}${i < 9 ? ` (⌘${i + 1})` : ''}`} onClick={() => { setOrg(o.id); onPick?.(); }}>
             {o.icon || initial(o.name)}
             {need > 0 && <span className="rail-badge">{need}</span>}
           </button>
         );
       })}
+      <a href="#orgs" className="org-all" title={t('전체 보기')} aria-label={t('전체 보기')}>▦</a>
     </div>
   );
 }

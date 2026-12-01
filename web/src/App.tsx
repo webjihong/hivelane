@@ -12,7 +12,7 @@ import { Sidebar } from './Sidebar.tsx';
 import { TeamChannel } from './TeamChannel.tsx';
 import { Templates } from './Templates.tsx';
 import { lastTerminalHash, TermMain, TermSidebar } from './Terminals.tsx';
-import { api, conn, currentOrg, openAgent, route, scopeSnap, setOrg, snapshot, toasts, useBox, type Route } from './store.ts';
+import { api, conn, currentOrg, go, openAgent, route, scopeSnap, setOrg, snapshot, toasts, useBox, type Route } from './store.ts';
 import { OrgRail, OrgSettings, OrgsOverview, OtherOrgsNote } from './Orgs.tsx';
 import { t } from './i18n.ts';
 
@@ -43,12 +43,13 @@ function Rail({ snap, full, r }: { snap: StateSnapshot; full: StateSnapshot; r: 
   const live = snap.terminals?.terminals.filter((v) => v.alive).length ?? 0;
   return (
     <nav className="rail" aria-label={t('작업 공간')}>
-      <OrgRail full={full} />
       <a href={termOn ? aiHref() : '#now'} className={`rail-btn${termOn ? '' : ' on'}`} title={t('AI 팀')} aria-current={termOn ? undefined : 'page'}>
         <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><g strokeLinejoin="round" strokeWidth="1.6"><polygon points="7.6,4.2 10.9,6.1 10.9,9.9 7.6,11.8 4.3,9.9 4.3,6.1" fill="none" stroke="currentColor" /><polygon points="16.4,4.2 19.7,6.1 19.7,9.9 16.4,11.8 13.1,9.9 13.1,6.1" fill="none" stroke="currentColor" /><polygon points="12,11.8 15.3,13.7 15.3,17.5 12,19.4 8.7,17.5 8.7,13.7" fill="#F2B33D" stroke="#F2B33D" /></g></svg>
         <span>AI</span>
         {termOn && need > 0 && <span className="rail-badge">{need}</span>}
       </a>
+      {/* 조직은 AI(총괄·팀) 쪽 구분이라 AI 아래에 붙인다 · 터미널은 조직과 무관(공통) */}
+      <OrgRail full={full} onPick={termOn ? () => go(aiHref()) : undefined} />
       <a href={termOn ? '#terminal' : lastTerminalHash()} className={`rail-btn${termOn ? ' on' : ''}`} title={t('터미널')} aria-current={termOn ? 'page' : undefined}>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M7 9l3 3-3 3M12.5 15H17" /></svg>
         <span>{t('터미널')}</span>
