@@ -16,13 +16,20 @@ import { descendants, listProcs, signalTree } from '../po/resources.ts';
 import { pmPrompt, rolePrompt } from '../agents/prompts.ts';
 import { presetTools, TurnHandle, type TurnResult, type TurnSpec } from '../agents/runner.ts';
 import type { HeavySlots } from '../po/slots.ts';
-import { expandGrant, teamMcpServer, teamToolNames, type TeamTools } from './tools.ts';
+import { expandGrant, IMAGE_TOOL_NAME, imageMcpServer, teamMcpServer, teamToolNames, type TeamTools } from './tools.ts';
+import { resultText, type ImageGen } from '../imagegen.ts';
 import type { AccountManager } from '../accounts.ts';
 import { isSolo, type Priority, type Project, type TemplateRole } from '../../shared/types.ts';
 
 const log = logger('team');
 
 /** 지금 상태에서는 할 수 없는 요청(HTTP 409) */
+/** 이미지 도구가 켜진 팀에 붙이는 안내 */
+const IMAGE_NOTE = `
+
+## 이미지 생성
+mcp__hivelane__image_generate 로 그림(아이콘·스프라이트·컨셉 아트 등)을 만들 수 있다. 이 맥의 Codex(ChatGPT 구독)가 그리고, 결과 PNG 는 지정한 out_dir(작업 폴더 안)에 저장된다. 셸에서 codex 를 직접 부르지 말고 이 도구를 써라. 하루·호출당 장수 상한이 있으니 필요한 만큼만 만들고, 결과는 Read 로 열어 확인한다. 같은 시리즈는 앞서 만든 이미지를 reference_images 로 넣어 일관성을 맞춘다.`;
+
 export class ConflictError extends Error {}
 
 /** node_modules 를 메인 트리와 공유할 때 막는 의존성 변경 명령 */
@@ -54,7 +61,12 @@ const MAX_ERROR_RETRY = 2;
 
 export class Orchestrator {
   private live = new Map<string, Live>();
-  constructor(private deps: { cfg: AppConfig; store: Store; runner: TurnRunner; slots: HeavySlots; notifier: Notifier; accounts?: AccountManager }) {}
+  constructor(private deps: { cfg: AppConfig; store: Store; runner: TurnRunner; slots: HeavySlots; notifier: Notifier; accounts?: AccountManager; imageGen?: ImageGen }) {}
+
+  /** 이 팀에 이미지 생성 도구를 줄까(설정에서 켜졌고 허용 범위이고 작업 폴더가 있으면) */
+  private imageOn(team: TeamRow): boolean {
+    return !!team.worktree_path && !!this.deps.imageGen?.allowed(team.id, team.project_id);
+  }
 
   private L(teamId: string): Live {
     let l = this.live.get(teamId);
@@ -444,10 +456,11 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const readable = parseJson<string[]>(team.readable_team_ids, []).length > 0;
     const impl = this.toolsFor(team.id);
     const granted = this.grants(team.id);
+    const image = this.imageOn(team);
     const subagents: TurnSpec['subagents'] = {};
     for (const r of roles.filter((r) => r.key !== 'pm' && r.mode === 'subagent')) {
       const a = store.agentByRole(team.id, r.key)!;
-      subagents[r.key] = { description: `${r.name} 담당`, prompt: a.system_prompt, model: r.model, tools: [...new Set([...presetTools(r.tools), ...granted])], roleAgentId: a.id, roleName: r.name } as AgentDefinition & { roleAgentId: string; roleName: string };
+      subagents[r.key] = { description: `${r.name} 담당`, prompt: a.system_prompt, model: r.model, tools: [...new Set([...presetTools(r.tools), ...granted, ...(image ? [IMAGE_TOOL_NAME] : [])])], roleAgentId: a.id, roleName: r.name } as AgentDefinition & { roleAgentId: string; roleName: string };
     }
     const wt = team.worktree_path ?? cfg.home;
     const l = this.L(team.id);
@@ -456,15 +469,15 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const readNote = readAll.length ? `\n\n## 읽을 수 있는 프로젝트(읽기 전용)\n${readAll.map((p) => `- ${p.name}: ${p.path}`).join('\n')}` : '';
     const env = this.envFor(team, project);
     return {
-      agent: pm, team, prompt, cwd: wt, systemAppend: pm.system_prompt + readNote + env.note,
-      allowedTools: [...new Set([...(isSolo(roles) ? [...presetTools('write'), 'Agent', 'WebFetch', 'WebSearch'] : presetTools(env.envMine ? 'write' : 'pm')), ...granted]), ...teamToolNames(sessionRoles.length > 0, readable, !!env.approval)],
+      agent: pm, team, prompt, cwd: wt, systemAppend: pm.system_prompt + readNote + env.note + (image ? IMAGE_NOTE : ''),
+      allowedTools: [...new Set([...(isSolo(roles) ? [...presetTools('write'), 'Agent', 'WebFetch', 'WebSearch'] : presetTools(env.envMine ? 'write' : 'pm')), ...granted]), ...teamToolNames(sessionRoles.length > 0, readable, !!env.approval, image)],
       additionalDirectories: [...(project?.memory_paths ?? []), ...readAll.map((p) => p.path), cfg.uploadsDir],
       writableRoots: [wt, ...env.extraWritable],
       heavyPatterns: project?.heavy_patterns ?? [],
       blockedPatterns: env.blocked,
       envMine: env.envMine,
       approval: env.approval,
-      mcpServers: { hivelane: teamMcpServer(impl, { sessionRoles: sessionRoles.map((r) => ({ key: r.key, name: r.name })), readableTeams: readable, approval: !!env.approval }) },
+      mcpServers: { hivelane: teamMcpServer(impl, { sessionRoles: sessionRoles.map((r) => ({ key: r.key, name: r.name })), readableTeams: readable, approval: !!env.approval, image }) },
       toolsImpl: impl,
       subagents,
       resume,
@@ -513,6 +526,13 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       report: (status, summary) => { l.reported = { status, summary }; return '보고를 받았다. 턴을 끝내라.'; },
       delegate: (roleKey, instruction) => this.delegate(teamId, roleKey, instruction),
       readTeamRecords: (otherId, q) => this.readTeamRecords(teamId, otherId, q),
+      imageGenerate: async (req, by) => {
+        const t = store.getTeam(teamId);
+        if (!t || !this.deps.imageGen) return '이미지 생성을 쓸 수 없다.';
+        const r = await this.deps.imageGen.generate({ teamId, projectId: t.project_id, worktree: t.worktree_path, by }, req);
+        if (r.ok) store.addDecision(teamId, 'engine', 'image', `이미지 ${r.files.length}장 생성(${by}, ${Math.round(r.ms / 1000)}초): ${r.files.map((f) => f.path).join(', ')}`);
+        return resultText(r);
+      },
     };
   }
 
@@ -530,6 +550,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const bound = this.deps.accounts?.bind(agent.id, role.account, true);
     if (bound?.changed) store.addDecision(teamId, 'engine', 'account', (bound.reset ? st('{role} 계정 → {name} · 대화 기록을 못 찾아 새 세션', { role: role.name, name: bound.account.name }) : st('{role} 계정 → {name} · 같은 대화로 이어감', { role: role.name, name: bound.account.name })));
     const provider = bound?.account.provider ?? 'claude';
+    const imgOn = provider === 'claude' && this.imageOn(team);
     let sessionId = bound?.reset ? null : store.getAgent(agent.id)?.session_id ?? null;
     store.addMessage({ team_id: teamId, from_label: 'PM', to_label: role.name, kind: 'handoff', body: instruction });
     const handle = new TurnHandle();
@@ -537,7 +558,8 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     try {
       const env = this.envFor(team, project);
       const turn = (resume: string | null, h: TurnHandle) => this.deps.runner.runTurn({
-        agent, team, prompt: instruction, cwd: wt, systemAppend: agent.system_prompt + env.note, allowedTools: [...new Set([...presetTools(role.tools), ...this.grants(teamId)])],
+        agent, team, prompt: instruction, cwd: wt, systemAppend: agent.system_prompt + env.note + (imgOn ? IMAGE_NOTE : ''), allowedTools: [...new Set([...presetTools(role.tools), ...this.grants(teamId), ...(imgOn ? [IMAGE_TOOL_NAME] : [])])],
+        ...(imgOn ? { mcpServers: { hivelane: imageMcpServer((req) => this.toolsFor(teamId).imageGenerate!(req, role.name)) } } : {}),
         additionalDirectories: [...(project?.memory_paths ?? []), this.deps.cfg.uploadsDir], writableRoots: [wt, ...env.extraWritable], heavyPatterns: project?.heavy_patterns ?? [], blockedPatterns: env.blocked,
         envMine: env.envMine, approval: env.approval,
         resume, env: bound?.env, priority: team.priority, standing: team.lifetime === 'standing', label: role.name,

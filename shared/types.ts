@@ -426,6 +426,50 @@ export interface TeamDetail {
   files: { path: string; change_type: string; lines_added: number; lines_removed: number }[];
   decisions: { id: number; actor: string; action: string; reason: string; created_at: string }[];
   summaries: { stage: string; body: string; created_at: string }[];
+  /** 이 팀의 이미지 생성 기록(최근 것부터) */
+  images?: ImageGenRecord[];
+}
+
+/** 이미지 생성(Codex) 설정 */
+export interface ImageGenConfig {
+  enabled: boolean;
+  /** 비우면 자동 감지 */
+  codexPath: string | null;
+  /** 하루 장수 상한(모든 팀 합계) */
+  dailyLimit: number;
+  /** 호출 한 번에 최대 장수 */
+  perCallMax: number;
+  timeoutSec: number;
+  /** all = 모든 팀 · selected = 아래 프로젝트·팀만 */
+  scope: 'all' | 'selected';
+  projectIds: string[];
+  teamIds: string[];
+}
+
+export interface ImageGenRecord {
+  id: number;
+  at: string;
+  team_id: string;
+  project_id: string | null;
+  by: string;
+  prompt: string;
+  out_dir: string;
+  files: string[];
+  n_requested: number;
+  n_made: number;
+  ms: number;
+  ok: boolean;
+  error: string | null;
+}
+
+export interface ImageGenView {
+  config: ImageGenConfig;
+  /** 실제로 쓸 codex(설정값 또는 자동 감지) */
+  codexPath: string | null;
+  usedToday: number;
+  queue: number;
+  running: { teamId: string; since: string } | null;
+  recent: ImageGenRecord[];
 }
 
 export interface AgentDetail {

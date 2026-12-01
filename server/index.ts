@@ -27,6 +27,7 @@ import { Orchestrator } from './teams/orchestrator.ts';
 import { createApp } from './http/app.ts';
 import { applyPendingRestore, BackupManager } from './backup/index.ts';
 import { UpdateChecker } from './updates.ts';
+import { ImageGen } from './imagegen.ts';
 import { findTmux, realTmux, TerminalManager } from './terminals.ts';
 import { attachTerminalWs } from './http/termws.ts';
 
@@ -54,7 +55,8 @@ const accountsTimer = setInterval(() => { for (const a of accounts.list()) if (a
 accountsTimer.unref();
 setTimeout(() => { for (const a of accounts.list()) if (a.id !== 'default') void accounts.usage(a.id).refresh(); }, 15_000).unref();
 const runner = new AgentRunner({ store, slots, onRateLimit: () => usage.poke() });
-const orch = new Orchestrator({ cfg, store, runner, slots, notifier, accounts });
+const imageGen = new ImageGen({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'image' }) });
+const orch = new Orchestrator({ cfg, store, runner, slots, notifier, accounts, imageGen });
 const search = new Search(store);
 const engine = new Engine({ store, orch, slots, sampler: realSampler(), notifier });
 const gitClean = new GitCleanWatcher({ cfg, store, orch, onChange: () => bus.emitEvent({ type: 'state', reason: 'git-clean' }) });
@@ -99,7 +101,7 @@ const tmuxBin = findTmux();
 const terminals = new TerminalManager({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'terminals' }), tmux: tmuxBin ? realTmux(tmuxBin, join(cfg.home, 'tmux'), `hivelane-${cfg.port}`) : null, home: cfg.home });
 po.terminals = terminals; // 총괄이 터미널을 보고 점검할 수 있게(읽기·읽기 전용 점검·입력만)
 try { terminals.restore(); } catch (e) { log.warn('tmux 터미널 되찾기 실패', e); }
-const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, accounts, backups, updates, terminals });
+const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, accounts, backups, updates, terminals, imageGen });
 const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (info) => {
   log.info(`Hivelane 관제실 http://${cfg.host}:${info.port} · 데이터 ${cfg.home}`);
 });

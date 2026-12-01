@@ -9,6 +9,7 @@ import type { AuthLogin } from '../po/auth.ts';
 import type { AccountManager } from '../accounts.ts';
 import type { BackupManager } from '../backup/index.ts';
 import type { UpdateChecker } from '../updates.ts';
+import type { ImageGen } from '../imagegen.ts';
 import { TermError, type TerminalManager } from '../terminals.ts';
 import { readSshConfig } from '../ssh.ts';
 import { addToAgent, expandKeyPath, fixKeyPerm, importKey, listKeys } from '../sshKeys.ts';
@@ -40,7 +41,7 @@ import type { Priority, StateSnapshot, TemplateRole } from '../../shared/types.t
 
 const log = logger('http');
 
-export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoAgent; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; auth?: AuthLogin; gitClean?: GitCleanWatcher; ollama?: OllamaManager; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager }
+export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoAgent; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; auth?: AuthLogin; gitClean?: GitCleanWatcher; ollama?: OllamaManager; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; imageGen?: ImageGen }
 type Env = { Bindings: HttpBindings; Variables: { access: 'local' | 'remote'; login: string | null } };
 
 /** 지시·답·총괄 대화 한 번에 보낼 수 있는 글자 수(긴 로그·명세 붙여넣기도 되게) · 상시 지시서 */
@@ -564,6 +565,20 @@ export function createApp(d: AppDeps): Hono<Env> {
   });
   app.get('/api/health', (c) => c.json({ ok: true, version: VERSION, build: webBuild(cfg.webDist) }));
   /* ---------- 새 버전 ---------- */
+  // 이미지 생성(Codex) 설정·사용량
+  const img = () => { if (!d.imageGen) throw new HttpError(404, 'no image generator'); return d.imageGen; };
+  app.get('/api/image-gen', (c) => c.json(img().view()));
+  app.put('/api/image-gen', async (c) => {
+    localOnly(c);
+    const b = await body(c, z.object({
+      enabled: z.boolean().optional(), codexPath: z.string().max(500).nullable().optional(), dailyLimit: z.number().int().min(0).max(500).optional(),
+      perCallMax: z.number().int().min(1).max(8).optional(), timeoutSec: z.number().int().min(30).max(1800).optional(),
+      scope: z.enum(['all', 'selected']).optional(), projectIds: z.array(z.string().max(60)).max(200).optional(), teamIds: z.array(z.string().max(60)).max(200).optional(),
+    }));
+    img().setConfig(b);
+    return c.json(img().view());
+  });
+
   app.get('/api/update', (c) => { if (!d.updates) throw new HttpError(404, 'no update checker'); return c.json(d.updates.view()); });
   app.post('/api/update/check', async (c) => { if (!d.updates) throw new HttpError(404, 'no update checker'); return c.json(await d.updates.check()); });
   // brew 로 깐 경우 앱에서 바로 업데이트(원격은 주인 계정만 들어온다)

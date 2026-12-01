@@ -184,3 +184,14 @@ The icon strip on the far left switches between **AI** (Lead, teams, everything 
 - **They keep running:** terminals live in the server, so closing the window or switching to AI doesn't stop them — open them again and the output is still there.
 - **Server restarts:** if [tmux](https://github.com/tmux/tmux) is installed (`brew install tmux`), terminals run in Hivelane's own tmux sessions and survive server restarts and updates. Without tmux they stop when the server restarts, and automatic update restarts wait until you close them.
 - **Phone:** the phone (Tailscale) can use terminals too, but only for the registered owner account.
+
+## 11. Image generation (Codex)
+
+Teams can create images (icons, sprites, concept art…) with the **image_generate** tool. The drawing is done by **Codex on this Mac, signed in with your ChatGPT subscription** — no API key.
+
+- **Turn it on:** Settings › **Image generation (Codex)** › *Enable image generation*. Choose who may use it (all teams, or selected projects and teams), a **daily limit** (all teams combined), a **per-call limit** and a **time limit**. The codex path is detected automatically (`/opt/homebrew/bin/codex` or the one inside the ChatGPT app); you can set it by hand. Teams get the tool from their next turn.
+- **What teams send:** `prompt`, `out_dir` (a path inside the team's work folder, e.g. `Assets/Art/Inbox/icon_ore`), and optionally `filename`, `size` (`1024x1024`, `1024x1536`, `1536x1024`), `n`, `background` (`transparent`/`opaque`) and up to 4 `reference_images` from the work folder to keep a series consistent.
+- **What they get back:** the saved paths with size, whether the PNG is transparent, and how long it took — or a plain reason when it fails (usage limit reached, `codex login` needed, daily limit, path outside the work folder…). Existing files are never overwritten (`-2`, `-3` are added).
+- **Safety:** files are written only inside the team's work folder; Codex runs read-only in an empty temporary folder and is told to only generate images. One request runs at a time; others wait in line.
+- **Records:** every call is logged (team, who, prompt, files, time, success). See them on the team's page (**Image generation** panel) and in Settings with today's count.
+- **Limits:** about 30 seconds to 2 minutes per image; usage counts against your ChatGPT plan; the requested size is a hint (e.g. 1254×1254 for 1024×1024); consistency across a series depends on reference images and precise prompts.

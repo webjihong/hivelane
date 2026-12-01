@@ -1,6 +1,7 @@
 import { CLOSABLE, TeamCleanButton } from './GitClean.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Priority, StateSnapshot, TeamDetail, TeamView } from '../../shared/types.ts';
+import { ImageRecords } from './ImageGen.tsx';
 import { MODEL_LABEL } from './art.ts';
 import { ChatInput } from './ChatInput.tsx';
 import { PrRow } from './Prs.tsx';
@@ -303,6 +304,7 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
               </div>
             </>
           )}
+          {!!detail?.images?.length && <div className="panel"><h3>{t('이미지 생성')}</h3><ImageRecords rows={detail.images} /></div>}
           <div className="panel"><h3>{t('총괄 결정 기록')}</h3>
             <ul className="decisions">{decs.length ? decs.map((d) => <li key={d.id}><span className="mono muted">{hhmm(d.created_at)}</span><span><b>{ACTOR[d.actor] ?? d.actor}</b> · {d.reason || d.action}</span></li>) : <li className="muted">{t('없음')}</li>}</ul>
           </div>

@@ -5,7 +5,7 @@ import { newId, nowIso, parseJson } from './util.ts';
 import {
   DEFAULT_SETTINGS,
   type AgentDetail, type AgentState, type KnowledgeView, type AgentView, type ChatView, type Model, type Priority, type Project,
-  type ProposalView, type RunMode, type Settings, type TeamDetail, type TeamState, type TeamTemplate, type TeamView, type TemplateRole,
+  type ProposalView, type RunMode, type Settings, type TeamDetail, type ImageGenRecord, type TeamState, type TeamTemplate, type TeamView, type TemplateRole,
   type CleanupLogView, type FinishedTeamView,
 } from '../shared/types.ts';
 
@@ -617,6 +617,7 @@ export class Store {
       files: this.teamFiles(id),
       decisions: this.db.prepare('SELECT id, actor, action, reason, created_at FROM po_decisions WHERE team_id = ? ORDER BY id DESC LIMIT 100').all(id) as TeamDetail['decisions'],
       summaries: this.summaries(id, 30),
+      images: (this.db.prepare('SELECT * FROM image_gen_log WHERE team_id = ? ORDER BY id DESC LIMIT 30').all(id) as (Omit<ImageGenRecord, 'files' | 'ok'> & { files: string; ok: number })[]).map((r) => ({ ...r, files: parseJson<string[]>(r.files, []), ok: !!r.ok })),
     };
   }
   agentDetail(id: string): AgentDetail | null {

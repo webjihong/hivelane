@@ -339,4 +339,27 @@ CREATE INDEX cleanup_log_team ON cleanup_log(team_id);
 CREATE INDEX cleanup_log_at ON cleanup_log(at);
 `,
   },
+  {
+    id: 8,
+    name: 'image_gen_log',
+    sql: `
+CREATE TABLE image_gen_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  team_id TEXT NOT NULL,
+  project_id TEXT,
+  by TEXT NOT NULL DEFAULT '',
+  prompt TEXT NOT NULL,
+  out_dir TEXT NOT NULL,
+  files TEXT NOT NULL DEFAULT '[]',
+  n_requested INTEGER NOT NULL DEFAULT 1,
+  n_made INTEGER NOT NULL DEFAULT 0,
+  ms INTEGER NOT NULL DEFAULT 0,
+  ok INTEGER NOT NULL DEFAULT 0,
+  error TEXT
+);
+CREATE INDEX image_gen_log_team ON image_gen_log(team_id, id);
+CREATE INDEX image_gen_log_at ON image_gen_log(at);
+`,
+  },
 ];

@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { EngineSettings, Model, OllamaView, Project, SearchStatusView, StorageView, Settings as SettingsT, StateSnapshot, TeamView } from '../../shared/types.ts';
 import { act, api, isDesktopApp, refreshState, toast } from './store.ts';
 import { BackupSection } from './Backup.tsx';
+import { ImageGenSection } from './ImageGen.tsx';
 import { AccountsSection } from './Accounts.tsx';
 import { AREAS, FONTS, SCALES, THEMES, TOKENS, allThemes, applyPrefs, currentTokens, loadPrefs, savePrefs, varsFromTokens, type AreaKey, type Theme, type UiPrefs } from './themes.ts';
 import { ConfirmButton, Section, hhmm } from './ui.tsx';
@@ -787,7 +788,7 @@ function SearchGuide({ provider }: { provider: 'off' | 'ollama' | 'voyage' }) {
   );
 }
 
-export type SettingsTab = 'engine' | 'projects' | 'standing' | 'notify' | 'remote' | 'search' | 'storage' | 'display' | 'accounts' | 'backup';
+export type SettingsTab = 'engine' | 'projects' | 'standing' | 'notify' | 'remote' | 'search' | 'storage' | 'display' | 'accounts' | 'backup' | 'images';
 
 export function Settings({ snap, tab = 'engine' }: { snap: StateSnapshot; tab?: SettingsTab }) {
   const ro = snap.access === 'remote';
@@ -844,6 +845,8 @@ export function Settings({ snap, tab = 'engine' }: { snap: StateSnapshot; tab?: 
       {tab === 'accounts' && <AccountsSection snap={snap} ro={ro} />}
 
       {tab === 'backup' && <BackupSection snap={snap} />}
+
+      {tab === 'images' && <ImageGenSection snap={snap} ro={ro} />}
 
       {tab === 'projects' && <Section title={t('프로젝트@목록')} sub={t('팀이 일할 git 저장소')}>
         <div className="panel stack-s">

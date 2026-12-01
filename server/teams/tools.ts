@@ -1,6 +1,7 @@
 import { VERSION } from '../version.ts';
 import { createSdkMcpServer, tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
+import { IMAGE_SIZES, type ImageRequest } from '../imagegen.ts';
 
 /** 모델이 ToolSearch 없이 바로 쓰도록 항상 로드 */
 const T: typeof tool = (n, d, s, h, x) => tool(n, d, s, h, { ...x, alwaysLoad: true });
@@ -16,6 +17,8 @@ export interface TeamTools {
   requestTools(tools: string[], reason: string): string;
   report(status: 'done' | 'failed', summary: string): string;
   readTeamRecords(teamId: string, query: string): string;
+  /** 이미지 생성(Codex) — 켜진 팀만 */
+  imageGenerate?(req: ImageRequest, by: string): Promise<string>;
 }
 
 /** 사람 승인으로 팀에 임시로 줄 수 있는 도구 */
@@ -29,8 +32,32 @@ export function expandGrant(tools: string[]): string[] {
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
 
+export const IMAGE_TOOL_DESC = `이미지를 생성해 팀 작업 폴더에 PNG 로 저장한다(이 맥의 Codex · ChatGPT 구독). 한 장에 30초~2분 걸리고 동시에 하나씩 처리한다.
+- prompt: 무엇을 그릴지 구체적으로(스타일·색·구도·용도). 영어가 더 잘 맞는다.
+- out_dir: 팀 작업 폴더 기준 상대 경로(예: Assets/Art/Inbox/icon_ore). 폴더 밖은 거부.
+- reference_images: 일관성을 위한 참조(작업 폴더 안 경로, 최대 4장). 같은 시리즈는 이전 결과를 참조로 넣어라.
+- 결과로 저장 경로·크기·투명 여부가 온다. 확인은 Read 로 이미지를 열어 본다. 하루 상한·호출당 상한이 있으니 꼭 필요한 장수만.`;
+
+/** 이미지 도구 하나(PM 세션·독립 세션 팀원 공용) */
+export function imageTool(gen: (req: ImageRequest) => Promise<string>) {
+  return T('image_generate', IMAGE_TOOL_DESC, {
+    prompt: z.string().min(3).max(4000),
+    out_dir: z.string().min(1).max(300).describe('팀 작업 폴더 기준 상대 경로'),
+    filename: z.string().max(100).optional().describe('저장 이름(확장자 없이 또는 .png). 여러 장이면 _1, _2 가 붙는다'),
+    size: z.enum(IMAGE_SIZES).optional().describe('기본 auto'),
+    n: z.number().int().min(1).max(8).optional().describe('장수(기본 1, 설정의 호출당 상한까지)'),
+    background: z.enum(['transparent', 'opaque']).optional(),
+    reference_images: z.array(z.string()).max(4).optional().describe('작업 폴더 안 참조 이미지 경로'),
+  }, async (a) => text(await gen(a as ImageRequest)));
+}
+
+/** 독립 세션 팀원용: 이미지 도구만 있는 MCP 서버 */
+export function imageMcpServer(gen: (req: ImageRequest) => Promise<string>) {
+  return createSdkMcpServer({ name: 'hivelane', version: VERSION, tools: [imageTool(gen)] });
+}
+
 /** PM 세션에 붙이는 인프로세스 MCP 서버(이름 hivelane). */
-export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: string; name: string }[]; readableTeams: boolean; approval?: boolean }) {
+export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: string; name: string }[]; readableTeams: boolean; approval?: boolean; image?: boolean }) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- SDK 가 도구 배열을 any 스키마로 받는다
   const tools: SdkMcpToolDefinition<any>[] = [
     T('set_plan', '할 일 목록(완료 기준 포함)을 정한다. 기존 목록을 바꾼다.', { items: z.array(z.string()).min(1).describe('할 일. 완료 기준이 보이게 쓴다') }, async (a) => text(impl.setPlan(a.items))),
@@ -57,13 +84,17 @@ export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: stri
   if (opts.readableTeams) {
     tools.push(T('read_team_records', '허용된 다른 팀의 최근 기록(요약·바뀐 파일·대화)을 읽는다.', { team_id: z.string(), query: z.string().default('') }, async (a) => text(impl.readTeamRecords(a.team_id, a.query))));
   }
+  if (opts.image && impl.imageGenerate) tools.push(imageTool((req) => impl.imageGenerate!(req, 'PM')));
   return createSdkMcpServer({ name: 'hivelane', version: VERSION, tools });
 }
 
-export function teamToolNames(sessionRoles: boolean, readable: boolean, approval = false): string[] {
+export const IMAGE_TOOL_NAME = 'mcp__hivelane__image_generate';
+
+export function teamToolNames(sessionRoles: boolean, readable: boolean, approval = false, image = false): string[] {
   const n = ['set_plan', 'check_item', 'set_stage', 'ask_human', 'request_tools', 'report'];
   if (sessionRoles) n.push('delegate');
   if (readable) n.push('read_team_records');
   if (approval) n.push('request_approval');
+  if (image) n.push('image_generate');
   return n.map((x) => `mcp__hivelane__${x}`);
 }
