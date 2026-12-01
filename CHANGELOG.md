@@ -5,6 +5,19 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3).
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.3.0 — 2026-12-01
+
+### Task teams: you decide when they end
+- When a task team reports **done**, it no longer ends by itself. An **End task team** button appears in the Lead chat and in the team channel; press it after checking the result. Need more? Just give the next instruction. The Lead asks whether to end it and only ends it (`finish_team`) when you tell it to.
+- **Back to task teams**: reopen any finished team from the finished-teams page or its channel. It continues in the same PM conversation; if its worktree was cleaned up, it is recreated from the kept branch and the kept changes are restored.
+
+### The Lead and GitHub PRs
+- The Lead can now create, merge, edit and close GitHub PRs on any branch when you ask (it checks the PR's checks and target branch first). Repository and release operations and `git push` stay blocked.
+
+### Organizations
+- The organization switcher now hangs right under the **AI** button (terminals stay shared), and clicking an organization always switches — including from another organization's team channel and from the terminal, which now jump to that organization's **Now**.
+- **Overview** has a **+ Create organization** card at the end. The cost on each card is now labeled as the total of active and recently finished teams.
+
 ## 1.2.0 — 2026-12-01
 
 ### Organizations (workspaces)

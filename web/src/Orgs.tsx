@@ -78,8 +78,8 @@ export function OrgsOverview({ full }: { full: StateSnapshot }) {
           const mine = full.teams.filter((tm) => (tm.org_id ?? 'o-default') === o.id && tm.state !== 'archived');
           const running = mine.filter((tm) => tm.state === 'running').length;
           const active = mine.filter((tm) => !['done', 'failed', 'archived'].includes(tm.state)).length;
-          const today = new Date().toISOString().slice(0, 10);
-          const cost = mine.filter((tm) => (tm.last_activity_at ?? '').startsWith(today)).reduce((a, tm) => a + tm.cost_usd, 0);
+          // 팀 비용은 하루 단위 기록이 없어, 화면에 있는 팀(진행 중 + 최근 끝난 팀)의 누적 비용 합계
+          const cost = mine.reduce((a, tm) => a + tm.cost_usd, 0);
           const use = full.orgUsage?.[o.id];
           const need = orgNeeds(full, o.id);
           return (
@@ -91,14 +91,46 @@ export function OrgsOverview({ full }: { full: StateSnapshot }) {
                 <span>{t('진행 중 {n}', { n: active })}</span>
                 <span className={need ? 'hot' : ''}>{t('내 답 필요 {n}', { n: need })}</span>
                 <span>CPU {Math.round(use?.cpu ?? 0)}% · {t('메모리 {m}MB', { m: Math.round(use?.rss ?? 0) })}</span>
-                <span>{t('오늘 ${c}', { c: cost.toFixed(2) })}</span>
+                <span title={t('진행 중·최근 끝난 팀의 누적 비용')}>{t('누적 ${c}', { c: cost.toFixed(2) })}</span>
               </span>
               {full.poByOrg?.[o.id]?.busy && <span className="muted small">{t('총괄이 일하는 중')}</span>}
             </button>
           );
         })}
+        <NewOrgCard ro={full.access === 'remote'} count={orgs.length} />
       </div>
     </Section>
+  );
+}
+
+/** 전체 보기 마지막: 「+」 카드 — 눌러서 이름을 넣으면 조직을 만든다(맥에서만) */
+function NewOrgCard({ ro, count }: { ro: boolean; count: number }) {
+  const [edit, setEdit] = useState(false);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const create = () => {
+    const n = name.trim();
+    if (!n || busy) return;
+    setBusy(true);
+    void act(async () => {
+      const o = await api<OrgView>('/api/orgs', 'POST', { name: n, color: COLORS[count % COLORS.length] });
+      await refreshState();
+      setName(''); setEdit(false);
+      setOrg(o.id);
+    }, t('조직을 만들었습니다')).finally(() => setBusy(false));
+  };
+  if (ro) return <div className="org-card org-new off" title={t('조직 만들기는 맥에서만 할 수 있습니다.')}><span className="org-new-plus" aria-hidden="true">+</span><span className="muted small">{t('조직 만들기는 맥에서만 할 수 있습니다.')}</span></div>;
+  if (!edit) return <button type="button" className="org-card org-new" onClick={() => setEdit(true)} aria-label={t('조직 만들기')}><span className="org-new-plus" aria-hidden="true">+</span><b>{t('조직 만들기')}</b></button>;
+  return (
+    <div className="org-card org-new editing">
+      <span className="org-new-plus sm" aria-hidden="true">+</span>
+      <input autoFocus value={name} placeholder={t('새 조직 이름')} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') create(); if (e.key === 'Escape') { setEdit(false); setName(''); } }} aria-label={t('새 조직 이름')} />
+      <span className="org-new-acts">
+        <button type="button" className="btn" onClick={() => { setEdit(false); setName(''); }}>{t('취소')}</button>
+        <button type="button" className="btn primary" disabled={!name.trim() || busy} onClick={create}>{t('만들기')}</button>
+      </span>
+      <span className="muted small">{t('만든 뒤 설정 › 조직에서 색·우선순위·총괄 지시서를 정합니다')}</span>
+    </div>
   );
 }
 

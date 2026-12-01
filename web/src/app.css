@@ -1284,3 +1284,13 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .ev-link.done { opacity: .7; cursor: default; }
 .fin-acts { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
 .tc-fin { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* 전체 보기의 「+ 조직 만들기」 카드 */
+.org-card.org-new { border: 2px dashed var(--line); border-top-width: 2px; align-items: center; justify-content: center; min-height: 150px; color: var(--muted); background: transparent; }
+.org-card.org-new:hover { border-color: var(--accent, #2f80ed); color: var(--accent, #2f80ed); box-shadow: none; }
+.org-card.org-new.off { cursor: default; opacity: .6; }
+.org-card.org-new.editing { cursor: default; align-items: stretch; justify-content: flex-start; color: var(--fg); background: var(--surface); }
+.org-new-plus { font-size: 40px; line-height: 1; font-weight: 300; }
+.org-new-plus.sm { font-size: 22px; align-self: flex-start; color: var(--muted); }
+.org-card.org-new input { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); }
+.org-new-acts { display: flex; gap: 6px; justify-content: flex-end; }

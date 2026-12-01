@@ -60,4 +60,9 @@ export default {
   '지금 보고 있는 조직: {name}': 'Viewing: {name}',
   '프로젝트 {n}개': '{n} projects',
   '「{name}」 내 답 필요 {n}': '“{name}” needs you: {n}',
+  '누적 ${c}': 'Total ${c}',
+  '진행 중·최근 끝난 팀의 누적 비용': 'Total cost of active and recently finished teams',
+  '만들기': 'Create',
+  '만든 뒤 설정 › 조직에서 색·우선순위·총괄 지시서를 정합니다': 'Then set its color, priority and Lead brief in Settings › Organizations',
+  '조직 만들기는 맥에서만 할 수 있습니다.': 'Creating organizations is only possible on the Mac.',
 } as Record<string, string>;
