@@ -28,9 +28,10 @@ export function isNewer(latest: string, current: string): boolean {
 
 /** 어떻게 설치했는지: brew(Homebrew cask) · app(DMG 로 옮긴 맥 앱) · source(저장소에서 직접) */
 export function installKind(exists: (p: string) => boolean = existsSync, env: NodeJS.ProcessEnv = process.env): InstallKind {
+  // 앱 안 서버가 아니면(저장소에서 직접 돌면) Homebrew 로 앱이 깔려 있어도 「소스」 — 업데이트는 git pull
+  if (!env.ELECTRON_RUN_AS_NODE) return 'source';
   if (exists('/opt/homebrew/Caskroom/hivelane') || exists('/usr/local/Caskroom/hivelane')) return 'brew';
-  if (env.ELECTRON_RUN_AS_NODE) return 'app';
-  return 'source';
+  return 'app';
 }
 
 type Saved = { latest: string | null; url: string | null; publishedAt: string | null; notes: string | null; checkedAt: string | null; error: string | null };

@@ -96,7 +96,8 @@ updates.start();
 // 터미널(node-pty) — 그룹은 설정에 남고, 터미널은 서버가 켜져 있는 동안만
 // tmux 가 있으면 터미널을 Hivelane 전용 tmux 세션에서 돌려 서버가 다시 시작해도 살린다
 const tmuxBin = findTmux();
-const terminals = new TerminalManager({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'terminals' }), tmux: tmuxBin ? realTmux(tmuxBin, join(cfg.home, 'tmux'), `hivelane-${cfg.port}`) : null });
+const terminals = new TerminalManager({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'terminals' }), tmux: tmuxBin ? realTmux(tmuxBin, join(cfg.home, 'tmux'), `hivelane-${cfg.port}`) : null, home: cfg.home });
+po.terminals = terminals; // 총괄이 터미널을 보고 점검할 수 있게(읽기·읽기 전용 점검·입력만)
 try { terminals.restore(); } catch (e) { log.warn('tmux 터미널 되찾기 실패', e); }
 const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, accounts, backups, updates, terminals });
 const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (info) => {

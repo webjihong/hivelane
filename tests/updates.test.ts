@@ -14,7 +14,8 @@ describe('새 버전 확인', () => {
   });
 
   it('설치 방식: Caskroom 이 있으면 brew, 앱 안 서버면 app, 아니면 source', () => {
-    expect(installKind((p) => p === '/opt/homebrew/Caskroom/hivelane', {})).toBe('brew');
+    expect(installKind((p) => p === '/opt/homebrew/Caskroom/hivelane', { ELECTRON_RUN_AS_NODE: '1' })).toBe('brew');
+    expect(installKind((p) => p === '/opt/homebrew/Caskroom/hivelane', {})).toBe('source');
     expect(installKind(() => false, { ELECTRON_RUN_AS_NODE: '1' })).toBe('app');
     expect(installKind(() => false, {})).toBe('source');
   });

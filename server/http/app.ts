@@ -10,6 +10,7 @@ import type { AccountManager } from '../accounts.ts';
 import type { BackupManager } from '../backup/index.ts';
 import type { UpdateChecker } from '../updates.ts';
 import { TermError, type TerminalManager } from '../terminals.ts';
+import { readSshConfig } from '../ssh.ts';
 import type { GitCleanWatcher } from '../projects/cleanwatch.ts';
 import { readPatch } from '../projects/archive.ts';
 import { run } from '../util.ts';
@@ -569,7 +570,23 @@ export function createApp(d: AppDeps): Hono<Env> {
   const term = () => { if (!d.terminals) throw new HttpError(404, st('터미널을 쓸 수 없는 서버입니다')); return d.terminals; };
   app.get('/api/terminals', (c) => c.json(term().view()));
   app.post('/api/terminal-groups', async (c) => { const b = await body(c, z.object({ name: z.string().min(1).max(60), cwd: z.string().max(1000).nullable().optional() })); return c.json(term().createGroup(b)); });
-  const presetZ = z.object({ id: z.string().max(50).optional(), name: z.string().max(60), cwd: z.string().max(1000).optional(), command: z.string().max(2000).optional() });
+  const presetZ = z.object({ id: z.string().max(50).optional(), name: z.string().max(60), kind: z.enum(['local', 'ssh', 'tunnel']).optional(), cwd: z.string().max(1000).optional(), command: z.string().max(2000).optional(), target: z.string().max(300).optional(), identity: z.string().max(500).optional(), forward: z.string().max(200).optional() });
+  app.get('/api/terminals/ssh-config', (c) => c.json(readSshConfig()));
+  app.put('/api/terminal-snippets', async (c) => { const b = await body(c, z.object({ items: z.array(z.object({ id: z.string().max(50).optional(), name: z.string().max(60).optional(), command: z.string().max(4000), groupId: z.string().max(40).nullable().optional(), run: z.boolean().optional() })).max(200) })); return c.json(term().saveSnippets(b.items)); });
+  app.post('/api/terminals/:id/input', async (c) => { const b = await body(c, z.object({ data: z.string().max(10000), enter: z.boolean().optional() })); term().typeInto(c.req.param('id'), b.data, b.enter); return c.json({ ok: true }); });
+  app.get('/api/terminals/:id/text', (c) => c.json({ text: term().readText(c.req.param('id'), Number(c.req.query('lines') ?? 500)) }));
+  app.get('/api/terminals/:id/files', async (c) => c.json(await term().listRemote(c.req.param('id'), c.req.query('path') ?? '')));
+  app.get('/api/terminals/:id/files/download', async (c) => {
+    const path = c.req.query('path') ?? '';
+    const buf = await term().readRemote(c.req.param('id'), path);
+    const name = path.split('/').pop() || 'download';
+    return new Response(new Uint8Array(buf), { headers: { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}` } });
+  });
+  app.post('/api/terminals/:id/files/upload', async (c) => {
+    const b = await body(c, z.object({ dir: z.string().max(2000), name: z.string().min(1).max(255), base64: z.string().max(70 * 1024 * 1024) }));
+    await term().writeRemote(c.req.param('id'), b.dir, b.name, Buffer.from(b.base64, 'base64'));
+    return c.json({ ok: true });
+  });
   app.put('/api/terminal-groups/:id', async (c) => { const b = await body(c, z.object({ name: z.string().min(1).max(60).optional(), cwd: z.string().max(1000).nullable().optional(), items: z.array(presetZ).max(20).optional() })); return c.json(term().updateGroup(c.req.param('id'), b)); });
   app.post('/api/terminal-groups/:id/run', async (c) => { const b = await body(c, z.object({ cols: z.number().int().optional(), rows: z.number().int().optional() })); return c.json(await term().runGroup(c.req.param('id'), b)); });
   app.post('/api/terminal-groups/:id/save-open', (c) => c.json(term().saveOpenAsItems(c.req.param('id'))));

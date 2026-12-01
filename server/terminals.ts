@@ -7,13 +7,14 @@
  *   tmux 가 없으면 1차처럼 서버가 셸을 직접 들고 있고, 서버가 다시 시작하면 꺼진다.
  * - 원격(휴대폰)도 주인 계정이면 쓸 수 있다 — 접속 확인은 HTTP 와 같은 규칙(server/http/termws.ts).
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { TerminalGroup, TerminalPreset, TerminalsView, TerminalView } from '../shared/types.ts';
+import type { TerminalGroup, TerminalKind, TerminalPreset, TerminalSnippet, TerminalsView, TerminalView } from '../shared/types.ts';
+import { batchArgs, isReadOnlyCommand, parseForward, parseTarget, remoteListCommand, parseFindList, parseLsList, runCapture, shQuote, sshArgs, type RemoteEntry } from './ssh.ts';
 import { logger } from './log.ts';
 import type { Store } from './store.ts';
 
@@ -23,6 +24,7 @@ const KEEP = 256 * 1024;
 const KV = 'terminal_groups';
 /** tmux 로 살아 있는 터미널의 이름·그룹 등(서버가 다시 뜨면 이걸로 되찾는다) */
 const KV_SESSIONS = 'terminal_sessions';
+const KV_SNIPPETS = 'terminal_snippets';
 
 /** node-pty 의 필요한 모양만(테스트에서 가짜를 넣을 수 있게) */
 export interface Pty {
@@ -50,8 +52,12 @@ interface Live {
   subs: Set<(m: TermMessage) => void>;
   /** tmux 세션으로 도는가(서버가 다시 떠도 산다) */
   tmux: boolean;
+  /** tmux 없이 띄울 실행 인자(로컬 셸이면 null) */
+  argv: string[] | null;
+  /** SSH 키 파일(파일 창·AI 점검이 같은 키로 붙는다) */
+  identity?: string;
 }
-type SavedSession = Pick<TerminalView, 'id' | 'groupId' | 'seq' | 'name' | 'cwd' | 'createdAt' | 'cols' | 'rows' | 'presetId'>;
+type SavedSession = Pick<TerminalView, 'id' | 'groupId' | 'seq' | 'name' | 'cwd' | 'createdAt' | 'cols' | 'rows' | 'presetId' | 'kind' | 'target' | 'forward'> & { identity?: string };
 export type TermMessage = { t: 'o'; d: string } | { t: 'x'; code: number };
 
 /** 화면에 보낼 오류 — key 는 한국어 원문(서버 번역 st 의 키), vars 는 {이름} 자리 값 */
@@ -132,7 +138,7 @@ export class TerminalManager {
   private stopping = false;
   private readonly tmux: Tmux | null;
 
-  constructor(private readonly d: { store: Store; onChange: () => void; spawn?: SpawnPty; shell?: string; tmux?: Tmux | null }) {
+  constructor(private readonly d: { store: Store; onChange: () => void; spawn?: SpawnPty; shell?: string; tmux?: Tmux | null; home?: string }) {
     this.spawnFn = d.spawn ?? null;
     this.tmux = d.tmux ?? null;
   }
@@ -207,11 +213,26 @@ export class TerminalManager {
   /** 서버가 다시 시작하면 꺼지는 터미널 수(tmux 가 없을 때) — 업데이트 재시작을 미룰 때 본다 */
   fragileCount(): number { return [...this.live.values()].filter((l) => l.view.alive && !l.tmux).length; }
 
-  view(): TerminalsView { return { groups: this.groups(), terminals: this.list(), unavailable: this.loadError, persistent: !!this.tmux }; }
+  view(): TerminalsView { return { groups: this.groups(), terminals: this.list(), unavailable: this.loadError, persistent: !!this.tmux, snippets: this.snippets() }; }
+
+  /* ---------- 명령 조각 ---------- */
+  snippets(): TerminalSnippet[] { return this.d.store.getKv<TerminalSnippet[]>(KV_SNIPPETS, []); }
+  saveSnippets(items: Partial<TerminalSnippet>[]): TerminalSnippet[] {
+    if (items.length > 200) throw new TermError('명령 조각은 200개까지입니다');
+    const groups = new Set(this.groups().map((g) => g.id));
+    const list = items.map((x) => {
+      const command = (x.command ?? '').replace(/\r?\n$/, '').slice(0, 4000);
+      if (!command.trim()) throw new TermError('명령을 적으세요');
+      return { id: x.id && /^sn-[\w-]{1,40}$/.test(x.id) ? x.id : `sn-${randomUUID().slice(0, 8)}`, name: (x.name ?? '').trim().slice(0, 60) || command.trim().split(/\s+/).slice(0, 3).join(' '), command, groupId: x.groupId && groups.has(x.groupId) ? x.groupId : null, run: x.run !== false };
+    });
+    this.d.store.setKv(KV_SNIPPETS, list);
+    this.d.onChange();
+    return list;
+  }
 
   private saveSessions(): void {
     if (!this.tmux) return;
-    const s: SavedSession[] = [...this.live.values()].filter((l) => l.tmux && l.view.alive).map(({ view: v }) => ({ id: v.id, groupId: v.groupId, seq: v.seq, name: v.name, cwd: v.cwd, createdAt: v.createdAt, cols: v.cols, rows: v.rows, presetId: v.presetId ?? null }));
+    const s: SavedSession[] = [...this.live.values()].filter((l) => l.tmux && l.view.alive).map(({ view: v, identity }) => ({ identity, id: v.id, groupId: v.groupId, seq: v.seq, name: v.name, cwd: v.cwd, createdAt: v.createdAt, cols: v.cols, rows: v.rows, presetId: v.presetId ?? null, kind: v.kind ?? 'local', target: v.target ?? null, forward: v.forward ?? null }));
     this.d.store.setKv(KV_SESSIONS, s);
   }
 
@@ -225,7 +246,7 @@ export class TerminalManager {
     for (const s of saved) {
       if (!alive.has(s.id) || this.live.has(s.id)) continue;
       const pid = Number(this.tmux.run(['display-message', '-p', '-t', s.id, '#{pane_pid}']).out.trim()) || 0;
-      this.live.set(s.id, { view: { ...s, pid, alive: true, exitCode: null }, pty: null, buf: '', subs: new Set(), tmux: true });
+      this.live.set(s.id, { view: { ...s, pid, alive: true, exitCode: null }, pty: null, buf: '', subs: new Set(), tmux: true, argv: null, identity: s.identity });
       n++;
     }
     this.saveSessions();
@@ -250,21 +271,32 @@ export class TerminalManager {
     const cols = clamp(input.cols ?? 100, 20, 500);
     const rows = clamp(input.rows ?? 30, 5, 200);
     const id = `term-${randomUUID().slice(0, 8)}`;
+    const kind: TerminalKind = preset?.kind ?? 'local';
+    let argv: string[] | null = null;
+    if (kind !== 'local') {
+      if (!preset?.target?.trim()) throw new TermError('접속 대상을 적으세요');
+      try {
+        argv = ['ssh', ...sshArgs({ target: preset.target, identity: preset.identity, forward: kind === 'tunnel' ? (preset.forward ?? '') : undefined, command: kind === 'ssh' ? preset.command : undefined, home: this.home })];
+        // 터널은 화면에 아무것도 안 찍혀 멈춘 것처럼 보인다 → 무엇을 열었는지 한 줄 알리고 ssh 로 넘어간다
+        if (kind === 'tunnel') argv = ['/bin/sh', '-c', `printf '\\033[33m⇄ %s  (%s)\\033[0m\\n%s\\n' ${shQuote(preset.forward ?? '')} ${shQuote(preset.target)} ${shQuote('터널 열림 · 닫으면 끊깁니다 / Tunnel open · close this terminal to stop')}; exec ${argv.map(shQuote).join(' ')}`];
+      } catch (e) { throw new TermError('{error}', 400, { error: e instanceof Error ? e.message : String(e) }); }
+      if (kind === 'tunnel' && !preset.forward?.trim()) throw new TermError('포워딩을 적으세요(예: L 5432:localhost:5432)');
+    }
     let pid = 0;
     let useTmux = false;
     if (this.tmux) {
-      const r = this.tmux.run(['new-session', '-d', '-s', id, '-c', cwd, '-x', String(cols), '-y', String(rows), '--', shell, '-l']);
+      const r = this.tmux.run(['new-session', '-d', '-s', id, '-c', cwd, '-x', String(cols), '-y', String(rows), '--', ...(argv ?? [shell, '-l'])]);
       if (r.ok) {
         useTmux = true;
         pid = Number(this.tmux.run(['display-message', '-p', '-t', id, '#{pane_pid}']).out.trim()) || 0;
       } else log.warn(`tmux 세션을 만들지 못해 직접 셸로 엽니다: ${r.out}`);
     }
-    const view: TerminalView = { id, groupId: g.id, seq: n, name: input.name?.trim() || preset?.name || `${g.name} ${n}`, cwd, pid, alive: true, exitCode: null, createdAt: new Date().toISOString(), cols, rows, presetId: preset?.id ?? null };
-    const l: Live = { view, pty: null, buf: '', subs: new Set(), tmux: useTmux };
+    const view: TerminalView = { id, groupId: g.id, seq: n, name: input.name?.trim() || preset?.name || `${g.name} ${n}`, cwd, pid, alive: true, exitCode: null, createdAt: new Date().toISOString(), cols, rows, presetId: preset?.id ?? null, kind, target: kind === 'local' ? null : preset!.target!.trim(), forward: kind === 'tunnel' ? preset!.forward!.trim() : null };
+    const l: Live = { view, pty: null, buf: '', subs: new Set(), tmux: useTmux, argv, identity: preset?.identity?.trim() || undefined };
     this.live.set(id, l);
     await this.connect(l, shell);
     const command = preset?.command?.trim();
-    if (command) this.startCommand(l, command);
+    if (command && kind === 'local') this.startCommand(l, command);
     this.saveSessions();
     log.info(`터미널 열림 ${id} · ${g.name} · ${cwd}${useTmux ? ' · tmux' : ''}`);
     this.d.onChange();
@@ -277,6 +309,7 @@ export class TerminalManager {
     const { cols, rows, cwd, id } = l.view;
     const pty = l.tmux && this.tmux
       ? spawn(this.tmux.bin, [...this.tmux.base, 'attach-session', '-t', id], { cwd, env: shellEnv(), cols, rows, name: 'xterm-256color' })
+      : l.argv ? spawn(l.argv[0]!, l.argv.slice(1), { cwd, env: shellEnv(), cols, rows, name: 'xterm-256color' })
       : spawn(shell ?? this.d.shell ?? (process.env.SHELL || '/bin/zsh'), ['-l'], { cwd, env: shellEnv(), cols, rows, name: 'xterm-256color' });
     if (!l.tmux) l.view.pid = pty.pid;
     l.pty = pty;
@@ -355,6 +388,114 @@ export class TerminalManager {
     const saved = this.updateGroup(g.id, { items });
     this.saveSessions();
     return saved;
+  }
+
+  private get home(): string { return this.d.home ?? join(homedir(), '.hivelane'); }
+
+  /** 최근 출력(글자만 — 색·커서 제어문을 뺀다), 마지막 lines 줄 */
+  readText(id: string, lines = 200): string {
+    const l = this.get(id);
+    const n = Math.max(1, Math.min(lines, 2000));
+    // tmux 는 화면을 커서 이동으로 다시 그려서 기록으로는 글자를 못 맞춘다 → tmux 가 들고 있는 화면·기록을 그대로 받는다
+    if (l.tmux && this.tmux && l.view.alive) {
+      const r = this.tmux.run(['capture-pane', '-p', '-J', '-t', id, '-S', `-${n}`]);
+      if (r.ok) return r.out.split('\n').map((x) => x.replace(/\s+$/, '')).join('\n').replace(/\n+$/, '').split('\n').slice(-n).join('\n');
+    }
+    const text = stripAnsi(l.buf).split('\n').map((x) => x.replace(/\s+$/, ''));
+    return text.slice(-Math.max(1, Math.min(lines, 2000))).join('\n');
+  }
+
+  /** 입력만 넣는다(Enter 는 누르지 않음 — 사람이 확인하고 실행) */
+  typeInto(id: string, text: string, enter = false): void {
+    const l = this.get(id);
+    if (!l.view.alive) throw new TermError('끝난 터미널입니다');
+    if (l.pty) l.pty.write(text + (enter ? '\r' : ''));
+    else if (l.tmux && this.tmux) {
+      this.tmux.run(['send-keys', '-t', id, '-l', text]);
+      if (enter) this.tmux.run(['send-keys', '-t', id, 'Enter']);
+    }
+  }
+
+  /**
+   * 점검 실행(대화형 터미널과 따로): SSH 터미널이면 그 서버에서(연결을 나눠 쓰고 비밀번호는 묻지 않음), 로컬이면 그 폴더에서.
+   * readOnly 면 읽기 전용 명령만 받는다(AI 가 쓰는 길).
+   */
+  async exec(id: string, command: string, o: { readOnly?: boolean } = {}): Promise<{ code: number; out: string; err: string; timedOut: boolean; where: string }> {
+    const l = this.get(id);
+    if (o.readOnly && !isReadOnlyCommand(command)) throw new TermError('읽기만 하는 명령만 실행할 수 있습니다: {command}', 400, { command });
+    if (l.view.kind === 'ssh' || l.view.kind === 'tunnel') {
+      const r = await runCapture('ssh', [...batchArgs({ target: l.view.target!, identity: l.identity, home: this.home }), command], { env: shellEnv(), timeoutMs: 25_000 });
+      return { ...r, where: l.view.target! };
+    }
+    const r = await runCapture(this.d.shell ?? (process.env.SHELL || '/bin/zsh'), ['-lc', command], { cwd: l.view.cwd, env: shellEnv(), timeoutMs: 25_000 });
+    return { ...r, where: `${l.view.cwd} (local)` };
+  }
+
+  /* ---------- AI(총괄)가 보는 길 ---------- */
+  /** 그룹·저장된 서버·열린 터미널을 글로(총괄 도구 terminal_list) */
+  describeForAi(): string {
+    const groups = this.groups();
+    if (!groups.length) return '터미널 그룹이 없습니다.';
+    const lines: string[] = [];
+    for (const g of groups) {
+      lines.push(`■ 그룹 「${g.name}」 (${g.id}) · 폴더 ${g.cwd}`);
+      for (const it of g.items ?? []) lines.push(`  - 저장 ${it.id} 「${it.name}」 ${it.kind ?? 'local'}${it.target ? ` ${it.target}` : ''}${it.forward ? ` [${it.forward}]` : ''}${it.cwd ? ` · ${it.cwd}` : ''}${it.command ? ` · 시작: ${it.command}` : ''}`);
+      for (const v of this.list().filter((x) => x.groupId === g.id)) lines.push(`  · 열림 ${v.id} 「${v.name}」 ${v.kind ?? 'local'}${v.target ? ` ${v.target}` : ''} · ${v.alive ? '실행 중' : `끝남(${v.exitCode})`} · ${v.cwd}`);
+    }
+    return lines.join('\n');
+  }
+
+  /** 점검 대상: 열린 터미널 id 또는 저장된 SSH 항목 id(열려 있지 않아도 그 서버에서 실행) */
+  async check(idOrPreset: string, command: string): Promise<string> {
+    if (!isReadOnlyCommand(command)) throw new TermError('읽기만 하는 명령만 실행할 수 있습니다: {command}', 400, { command });
+    let r: { code: number; out: string; err: string; timedOut: boolean; where: string };
+    if (this.live.has(idOrPreset)) r = await this.exec(idOrPreset, command, { readOnly: true });
+    else {
+      const it = this.groups().flatMap((g) => g.items ?? []).find((x) => x.id === idOrPreset);
+      if (!it) throw new TermError('터미널이 없습니다', 404);
+      if (it.kind !== 'ssh' && it.kind !== 'tunnel') throw new TermError('열려 있지 않은 로컬 항목은 점검할 수 없습니다. 먼저 터미널을 여세요');
+      const res = await runCapture('ssh', [...batchArgs({ target: it.target!, identity: it.identity, home: this.home }), command], { env: shellEnv(), timeoutMs: 25_000 });
+      r = { ...res, where: it.target! };
+    }
+    const head = `[${r.where}] $ ${command} → exit ${r.code}${r.timedOut ? ' (시간 초과)' : ''}`;
+    return [head, r.out.trim() || '(출력 없음)', r.err.trim() ? `stderr: ${r.err.trim().slice(0, 2000)}` : ''].filter(Boolean).join('\n');
+  }
+
+  /* ---------- 파일 창(SSH 터미널) ---------- */
+  private sshOf(id: string): { l: Live; base: string[] } {
+    const l = this.get(id);
+    if (l.view.kind !== 'ssh' && l.view.kind !== 'tunnel') throw new TermError('SSH 터미널에서만 파일 창을 쓸 수 있습니다');
+    return { l, base: batchArgs({ target: l.view.target!, identity: l.identity, home: this.home }) };
+  }
+  async listRemote(id: string, path: string): Promise<{ path: string; entries: RemoteEntry[] }> {
+    const { base } = this.sshOf(id);
+    const r = await runCapture('ssh', [...base, remoteListCommand(path)], { env: shellEnv(), timeoutMs: 20_000, maxBytes: 2 * 1024 * 1024 });
+    if (r.out.includes('__HL_NODIR__')) throw new TermError('폴더가 없습니다: {path}', 404, { path });
+    if (r.code !== 0 && !r.out) throw new TermError('서버에 붙지 못했습니다(터미널에서 먼저 로그인하거나 키를 쓰세요): {error}', 400, { error: (r.err || `exit ${r.code}`).trim().slice(0, 300) });
+    const [cwd = path, ...rest] = r.out.split('\n');
+    const body = rest.join('\n');
+    const entries = (body.includes('\t') ? parseFindList(body) : parseLsList(body)).sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1));
+    return { path: cwd.trim(), entries };
+  }
+  /** 원격 파일 받기(최대 200MB) */
+  async readRemote(id: string, path: string): Promise<Buffer> {
+    const { base } = this.sshOf(id);
+    return await new Promise((resolve, reject) => {
+      const p = spawn('ssh', [...base, `cat -- ${shQuote(path)}`], { env: shellEnv() });
+      const chunks: Buffer[] = []; let size = 0, err = '';
+      p.stdout.on('data', (d: Buffer) => { size += d.length; if (size > 200 * 1024 * 1024) { p.kill(); reject(new TermError('200MB 넘는 파일은 받을 수 없습니다')); } else chunks.push(d); });
+      p.stderr.on('data', (d: Buffer) => { err += d.toString(); });
+      p.on('error', reject);
+      p.on('close', (code) => (code === 0 ? resolve(Buffer.concat(chunks)) : reject(new TermError('받지 못했습니다: {error}', 400, { error: err.trim().slice(0, 300) || `exit ${code}` }))));
+    });
+  }
+  /** 원격 폴더에 파일 올리기(같은 이름이 있으면 거절) */
+  async writeRemote(id: string, dir: string, name: string, data: Buffer): Promise<void> {
+    const { base } = this.sshOf(id);
+    if (!name || name.includes('/') || name === '.' || name === '..') throw new TermError('파일 이름이 올바르지 않습니다');
+    const target = `${dir.replace(/\/$/, '')}/${name}`;
+    const r = await runCapture('ssh', [...base, `set -C; cat > ${shQuote(target)}`], { env: shellEnv(), timeoutMs: 120_000, input: data });
+    if (r.code !== 0) throw new TermError('올리지 못했습니다: {error}', 400, { error: (r.err.trim() || `exit ${r.code}`).slice(0, 300) });
   }
 
   private get(id: string): Live {
@@ -441,13 +582,35 @@ export function stripQueries(s: string): string {
     .replace(/\x1bP\+q[^\x1b]*\x1b\\/g, ''); // XTGETTCAP
 }
 
+/** 터미널 출력에서 색·커서 제어문을 빼고 글자만 */
+export function stripAnsi(s: string): string {
+  return s
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b[()][\w]|\x1b[=>78]|\x1bP[^\x1b]*\x1b\\/g, '')
+    .replace(/\r\n/g, '\n').replace(/[^\n]*\r(?!\n)/g, '')
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+}
+
 /** 저장된 터미널 목록 정리: 이름 필수, 폴더·명령은 다듬기, id 없으면 새로(최대 20개) */
 export function normalizeItems(items: Partial<TerminalPreset>[]): TerminalPreset[] {
   if (items.length > 20) throw new TermError('저장된 터미널은 20개까지입니다');
   return items.map((x) => {
     const name = (x.name ?? '').trim();
     if (!name) throw new TermError('저장된 터미널 이름을 적으세요');
-    return { id: x.id && /^tp-[\w-]{1,40}$/.test(x.id) ? x.id : `tp-${randomUUID().slice(0, 8)}`, name: name.slice(0, 60), cwd: (x.cwd ?? '').trim().slice(0, 1000), command: (x.command ?? '').trim().slice(0, 2000) };
+    const kind: TerminalKind = x.kind === 'ssh' || x.kind === 'tunnel' ? x.kind : 'local';
+    const item: TerminalPreset = { id: x.id && /^tp-[\w-]{1,40}$/.test(x.id) ? x.id : `tp-${randomUUID().slice(0, 8)}`, name: name.slice(0, 60), kind, cwd: (x.cwd ?? '').trim().slice(0, 1000), command: (x.command ?? '').trim().slice(0, 2000) };
+    if (kind !== 'local') {
+      const target = (x.target ?? '').trim();
+      try { parseTarget(target); } catch { throw new TermError('「{name}」 접속 대상이 올바르지 않습니다(예: deploy@10.0.0.5:22 · ~/.ssh/config 별칭)', 400, { name }); }
+      item.target = target;
+      if (x.identity?.trim()) item.identity = x.identity.trim().slice(0, 500);
+      if (kind === 'tunnel') {
+        try { parseForward(x.forward ?? ''); } catch { throw new TermError('「{name}」 포워딩이 올바르지 않습니다(예: L 5432:localhost:5432 · D 1080)', 400, { name }); }
+        item.forward = x.forward!.trim();
+      }
+    }
+    return item;
   });
 }
 

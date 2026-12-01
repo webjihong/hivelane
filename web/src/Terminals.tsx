@@ -11,12 +11,20 @@ import type { StateSnapshot, TerminalGroup, TerminalView } from '../../shared/ty
 import { t } from './i18n.ts';
 import { act, api, box, go, refreshState, snapshot, toast, useBox } from './store.ts';
 import { dropAt, leaves, prune, removeLeaf, rowOf, showIn, sideAt, type LayoutNode, type Side } from './termLayout.ts';
+import { broadcast, FilePanel, fanOut, panes, paneText, saveText, SearchBar, SnippetsPanel } from './termTools.tsx';
 
 const LAST = 'hl.term.last';
 export function lastTerminalHash(): string {
   try { const id = localStorage.getItem(LAST); return id ? `#terminal/${id}` : '#terminal'; } catch { return '#terminal'; }
 }
 const home = (p: string) => p.replace(/^\/Users\/[^/]+/, '~');
+
+/** 터미널 종류 표시: SSH 🔐 · 터널 ⇄ (로컬은 표시 없음) */
+function KindIcon({ kind }: { kind?: TerminalView['kind'] }) {
+  if (kind === 'ssh') return <span className="tm-kind" title="SSH">🔐</span>;
+  if (kind === 'tunnel') return <span className="tm-kind" title={t('터널')}>⇄</span>;
+  return null;
+}
 
 /* ---------- 이름 바꾸기(그 자리에서) — 맥 앱(Electron)은 브라우저 prompt 창을 띄우지 못해 입력칸으로 바꾼다 ---------- */
 type RenameTarget = { kind: 'term' | 'group'; id: string; where: 'side' | 'tab' | 'cell' };
@@ -50,7 +58,8 @@ async function openNew(groupId: string): Promise<void> {
   go(`#terminal/${v.id}`);
 }
 
-type Item = { id?: string; name: string; cwd: string; command: string };
+type Item = { id?: string; name: string; kind: 'local' | 'ssh' | 'tunnel'; cwd: string; command: string; target: string; identity: string; forward: string };
+const blankItem = (): Item => ({ name: '', kind: 'local', cwd: '', command: '', target: '', identity: '', forward: '' });
 
 /** 그룹 실행: 저장된 터미널을 모두 열고(이미 돌고 있는 것은 건너뜀) 열린 것들을 나눠 보여 준다 */
 async function runGroup(g: TerminalGroup): Promise<void> {
@@ -70,7 +79,7 @@ function GroupForm({ snap, group, onDone }: { snap: StateSnapshot; group?: Termi
   const projects = snap.projects.filter((p) => p.path);
   const [name, setName] = useState(group?.name ?? '');
   const [cwd, setCwd] = useState(group?.cwd ?? '');
-  const [items, setItems] = useState<Item[]>(() => (group?.items ?? []).map((x) => ({ id: x.id, name: x.name, cwd: x.cwd ?? '', command: x.command ?? '' })));
+  const [items, setItems] = useState<Item[]>(() => (group?.items ?? []).map((x) => ({ id: x.id, name: x.name, kind: x.kind ?? 'local', cwd: x.cwd ?? '', command: x.command ?? '', target: x.target ?? '', identity: x.identity ?? '', forward: x.forward ?? '' })));
   const open = group ? (snap.terminals?.terminals ?? []).filter((v) => v.groupId === group.id && v.alive) : [];
   const pick = (path: string) => {
     setCwd(path);
@@ -82,12 +91,21 @@ function GroupForm({ snap, group, onDone }: { snap: StateSnapshot; group?: Termi
   const fromOpen = () => setItems((l) => {
     const have = new Set(l.map((x) => x.id).filter(Boolean));
     const base = group?.cwd ?? '';
-    const add = open.filter((v) => !v.presetId || !have.has(v.presetId)).map((v) => ({ name: v.name, cwd: v.cwd === base ? '' : v.cwd.startsWith(`${base}/`) ? v.cwd.slice(base.length + 1) : v.cwd, command: '' }));
+    const add = open.filter((v) => !v.presetId || !have.has(v.presetId)).map((v): Item => ({ ...blankItem(), name: v.name, kind: v.kind ?? 'local', target: v.target ?? '', forward: v.forward ?? '', cwd: v.kind && v.kind !== 'local' ? '' : v.cwd === base ? '' : v.cwd.startsWith(`${base}/`) ? v.cwd.slice(base.length + 1) : v.cwd }));
     return [...l, ...add];
+  });
+  /** ~/.ssh/config 의 서버를 SSH 항목으로(이미 있는 별칭은 건너뜀) */
+  const fromSshConfig = () => void act(async () => {
+    const hosts = await api<{ alias: string; hostname?: string; user?: string; port?: number }[]>('/api/terminals/ssh-config');
+    if (!hosts.length) { toast(t('~/.ssh/config 에 서버(Host)가 없습니다')); return; }
+    setItems((l) => {
+      const have = new Set(l.filter((x) => x.kind !== 'local').map((x) => x.target));
+      return [...l, ...hosts.filter((h) => !have.has(h.alias)).map((h): Item => ({ ...blankItem(), kind: 'ssh', name: h.alias, target: h.alias }))];
+    });
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const list = items.filter((x) => x.name.trim() || x.command.trim()).map((x) => ({ ...x, name: x.name.trim() || x.command.trim().split(/\s+/)[0]! }));
+    const list = items.filter((x) => x.name.trim() || x.command.trim() || x.target.trim()).map((x) => ({ ...x, name: x.name.trim() || x.target.trim() || x.command.trim().split(/\s+/)[0]! }));
     void act(async () => {
       if (group) await api(`/api/terminal-groups/${group.id}`, 'PUT', { name, cwd, items: list });
       else {
@@ -116,15 +134,24 @@ function GroupForm({ snap, group, onDone }: { snap: StateSnapshot; group?: Termi
       <div className="tm-items">
         <div className="tm-items-h">{t('저장된 터미널')} <span className="tm-hint">{t('「그룹 실행 ▶」을 누르면 모두 열고 시작 명령을 실행합니다')}</span></div>
         {items.map((x, i) => (
-          <div key={x.id ?? `n${i}`} className="tm-item-row">
+          <div key={x.id ?? `n${i}`} className={`tm-item-row k-${x.kind}`}>
+            <select value={x.kind} onChange={(e) => setItem(i, { kind: e.target.value as Item['kind'] })} aria-label={t('종류')}>
+              <option value="local">{t('로컬')}</option><option value="ssh">SSH</option><option value="tunnel">{t('터널')}</option>
+            </select>
             <input value={x.name} onChange={(e) => setItem(i, { name: e.target.value })} placeholder={t('이름 (예: api)')} maxLength={60} aria-label={t('이름')} />
-            <input className="mono" value={x.cwd} onChange={(e) => setItem(i, { cwd: e.target.value })} placeholder={t('하위 폴더 (선택)')} aria-label={t('폴더')} />
-            <input className="mono wide" value={x.command} onChange={(e) => setItem(i, { command: e.target.value })} placeholder={t('시작 명령 (예: npm run dev)')} aria-label={t('시작 명령')} />
+            {x.kind === 'local'
+              ? <input className="mono" value={x.cwd} onChange={(e) => setItem(i, { cwd: e.target.value })} placeholder={t('하위 폴더 (선택)')} aria-label={t('폴더')} />
+              : <input className="mono" value={x.target} onChange={(e) => setItem(i, { target: e.target.value })} placeholder={t('user@host:22 또는 별칭')} aria-label={t('접속 대상')} />}
+            {x.kind === 'tunnel'
+              ? <input className="mono wide" value={x.forward} onChange={(e) => setItem(i, { forward: e.target.value })} placeholder={t('포워딩 (예: L 5432:localhost:5432 · D 1080)')} aria-label={t('포워딩')} />
+              : <input className="mono wide" value={x.command} onChange={(e) => setItem(i, { command: e.target.value })} placeholder={x.kind === 'ssh' ? t('접속 뒤 명령 (선택, 예: cd /srv/app)') : t('시작 명령 (예: npm run dev)')} aria-label={t('시작 명령')} />}
+            {x.kind !== 'local' && <input className="mono wide" value={x.identity} onChange={(e) => setItem(i, { identity: e.target.value })} placeholder={t('키 파일 (선택, 예: ~/.ssh/id_ed25519)')} aria-label={t('키 파일')} />}
             <button type="button" className="tm-x on" title={t('빼기')} aria-label={t('빼기')} onClick={() => setItems((l) => l.filter((_, j) => j !== i))}>×</button>
           </div>
         ))}
         <div className="tm-form-acts">
-          <button type="button" className="btn" disabled={items.length >= 20} onClick={() => setItems((l) => [...l, { name: '', cwd: '', command: '' }])}>{t('+ 추가')}</button>
+          <button type="button" className="btn" disabled={items.length >= 20} onClick={() => setItems((l) => [...l, blankItem()])}>{t('+ 추가')}</button>
+          <button type="button" className="btn" disabled={items.length >= 20} onClick={fromSshConfig}>{t('~/.ssh/config 불러오기')}</button>
           {open.length > 0 && <button type="button" className="btn" onClick={fromOpen}>{t('지금 열린 터미널 불러오기 ({n})', { n: open.length })}</button>}
         </div>
       </div>
@@ -197,6 +224,7 @@ export function TermSidebar({ snap, cur }: { snap: StateSnapshot; cur?: string }
               {!folded[g.id] && terms.map((v) => (
                 <div key={v.id} className={`sb-item tm-item${cur === v.id ? ' on' : ''}${v.alive ? '' : ' dim'}`}>
                   <span className={`tm-dot${v.alive ? ' live' : ''}`} aria-hidden="true" />
+                  <KindIcon kind={v.kind} />
                   {isRenaming(ren, 'term', v.id, 'side')
                     ? <NameEdit value={v.name} onSave={(n) => saveName('term', v.id, n)} />
                     : <a href={`#terminal/${v.id}`} className="sb-name" onDoubleClick={(e) => { e.preventDefault(); renameTerm(v); }} title={t('두 번 누르면 이름 바꾸기')}>{v.name}</a>}
@@ -223,6 +251,8 @@ function TermPane({ id }: { id: string }) {
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<'connecting' | 'open' | 'closed' | 'exited'>('connecting');
   const [retry, setRetry] = useState(0);
+  const [xterm, setXterm] = useState<Terminal | null>(null);
+  const [searching, setSearching] = useState(false);
 
   useEffect(() => {
     const el = host.current;
@@ -248,16 +278,25 @@ function TermPane({ id }: { id: string }) {
       else if (m.t === 'x') { exited = true; setState('exited'); term.write(`\r\n\x1b[2m[${t('프로세스가 끝났습니다 (코드 {code})', { code: m.code ?? 0 })}]\x1b[0m\r\n`); }
     };
     ws.onclose = () => { if (!exited) setState('closed'); };
-    const dataSub = term.onData((d) => send({ t: 'i', d }));
+    // 입력: 동시 입력이 켜져 있으면 대상 칸 모두에(termTools.fanOut)
+    const dataSub = term.onData((d) => fanOut(id, d));
+    panes.set(id, { send: (d) => send({ t: 'i', d }), term, openSearch: () => setSearching(true) });
+    // ⌘F(맥)·Ctrl+Shift+F: 출력 검색
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type === 'keydown' && e.key.toLowerCase() === 'f' && (e.metaKey || (e.ctrlKey && e.shiftKey))) { e.preventDefault(); setSearching(true); return false; }
+      return true;
+    });
+    setXterm(term);
     const ro = new ResizeObserver(() => sendSize());
     ro.observe(el);
     try { localStorage.setItem(LAST, id); } catch { /* 저장 안 됨 */ }
-    return () => { ro.disconnect(); dataSub.dispose(); ws.close(); term.dispose(); };
+    return () => { ro.disconnect(); dataSub.dispose(); ws.close(); if (panes.get(id)?.term === term) panes.delete(id); setXterm(null); term.dispose(); };
   }, [id, retry]);
 
   return (
     <div className="tm-pane">
       {state === 'closed' && <div className="tm-banner">{t('연결이 끊겼습니다.')} <button type="button" className="link-btn" onClick={() => { setState('connecting'); setRetry((n) => n + 1); }}>{t('다시 연결')}</button></div>}
+      {searching && xterm && <SearchBar term={xterm} onClose={() => setSearching(false)} />}
       <div ref={host} className="tm-xterm" />
     </div>
   );
@@ -292,6 +331,9 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
   const [drag, setDrag] = useState<string | null>(null);
   const [hover, setHover] = useState<{ id: string; side: Side } | null>(null);
   const [mobile, setMobile] = useState(() => matchMedia('(max-width: 760px)').matches);
+  const bc = useBox(broadcast);
+  const [snipOpen, setSnipOpen] = useState(false);
+  const [filesFor, setFilesFor] = useState<string | null>(null);
   useEffect(() => { const q = matchMedia('(max-width: 760px)'); const h = () => setMobile(q.matches); q.addEventListener('change', h); return () => q.removeEventListener('change', h); }, []);
   useEffect(() => { const f = () => setLayouts(loadLayouts()); addEventListener('storage', f); return () => removeEventListener('storage', f); }, []);
 
@@ -372,16 +414,23 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
 
   const shown = new Set(leaves(root));
   const multi = shown.size > 1;
+  // 동시 입력 대상 = 지금 화면에 보이는 칸들
+  const shownKey = [...shown].join(',');
+  useEffect(() => { const cur = broadcast.get(); if (cur.targets.join(',') !== shownKey) broadcast.set({ ...cur, targets: [...shown] }); }, [shownKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sshOn = v.kind === 'ssh' || v.kind === 'tunnel';
+  const filesTerm = filesFor ? byId.get(filesFor) : undefined;
+  const saveOut = () => { const p = panes.get(v.id); if (p) saveText(v.name, paneText(p.term)); };
   const cell = (pid: string) => {
     const p = byId.get(pid);
     if (!p) return null;
     const hi = hover?.id === pid ? hover.side : null;
     return (
-      <section key={pid} className={`tm-cell${pid === v.id && multi ? ' act' : ''}${drag === pid ? ' tm-moving' : ''}`} onMouseDown={() => { if (pid !== v.id) go(`#terminal/${pid}`); }}>
+      <section key={pid} className={`tm-cell${pid === v.id && multi ? ' act' : ''}${drag === pid ? ' tm-moving' : ''}${bc.on && multi ? ' bc' : ''}`} onMouseDown={() => { if (pid !== v.id) go(`#terminal/${pid}`); }}>
         {multi && (
           <div className="tm-cell-h" draggable onDragStart={(e) => startDrag(e, p)} onDragEnd={endDrag} title={t('끌어서 다른 칸 옆으로 옮기기')}>
             <span className="tm-grip" aria-hidden="true">⠿</span>
             <span className={`tm-dot${p.alive ? ' live' : ''}`} aria-hidden="true" />
+            <KindIcon kind={p.kind} />
             {isRenaming(ren, 'term', pid, 'cell')
               ? <NameEdit value={p.name} onSave={(n) => saveName('term', pid, n)} />
               : <span className="tm-cell-name" onDoubleClick={() => renaming.set({ kind: 'term', id: pid, where: 'cell' })} title={t('두 번 누르면 이름 바꾸기')}>{p.name}</span>}
@@ -415,6 +464,7 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
                 : multi ? t('화면에 보이는 탭 — 다른 칸 가장자리로 끌어 놓으면 그쪽으로 옮깁니다 · 두 번 누르면 이름 바꾸기')
                 : t('화면에 보이는 탭 — 칸이 하나뿐이라 옮길 곳이 없습니다. 화면을 나누려면 다른 탭을 이 칸 가장자리로 끌어 오세요 · 두 번 누르면 이름 바꾸기')}>
               <span className={`tm-dot${x.alive ? ' live' : ''}`} aria-hidden="true" />
+              <KindIcon kind={x.kind} />
               {isRenaming(ren, 'term', x.id, 'tab') ? <NameEdit value={x.name} onSave={(n) => saveName('term', x.id, n)} /> : <span className="tm-tab-name">{x.name}</span>}
               <button type="button" className="tm-tab-x" title={t('터미널 닫기')} aria-label={t('터미널 닫기')} onClick={(e) => { e.stopPropagation(); close(x); }}>×</button>
             </div>
@@ -422,6 +472,11 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
           {g && <button type="button" className="tm-tab-add" title={t('+ 새 터미널')} aria-label={t('+ 새 터미널')} onClick={() => void openNew(g.id)}>+</button>}
         </div>
         <span className="tm-acts">
+          {g && <button type="button" className={`tm-tool${snipOpen ? ' on' : ''}`} title={t('명령 조각 — 자주 쓰는 명령을 눌러서 넣기')} onClick={() => setSnipOpen(!snipOpen)}>⌘ {t('조각')}</button>}
+          {multi && !mobile && <button type="button" className={`tm-tool${bc.on ? ' hot' : ''}`} aria-pressed={bc.on} title={t('동시 입력 — 켜면 보이는 칸 모두에 같은 키가 들어갑니다')} onClick={() => broadcast.set({ ...bc, on: !bc.on })}>⇶ {bc.on ? t('동시 입력 켜짐') : t('동시 입력')}</button>}
+          {sshOn && <button type="button" className={`tm-tool${filesFor ? ' on' : ''}`} title={t('파일 — 이 서버의 파일을 보고 받고 올리기')} onClick={() => setFilesFor(filesFor ? null : v.id)}>📁 {t('파일')}</button>}
+          <button type="button" className="tm-ib" title={t('출력 찾기 (⌘F)')} aria-label={t('출력 찾기 (⌘F)')} onClick={() => panes.get(v.id)?.openSearch()}>🔍</button>
+          <button type="button" className="tm-ib" title={t('출력 저장(.txt)')} aria-label={t('출력 저장(.txt)')} onClick={saveOut}>⤓</button>
           {g && !mobile && <button type="button" className="tm-ib" title={t('옆으로 나누기')} aria-label={t('옆으로 나누기')} onClick={() => addSplit('right')}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M12 4v16" /></svg>
           </button>}
@@ -430,10 +485,15 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
           </button>}
         </span>
       </header>
+      {snipOpen && g && <SnippetsPanel snap={snap} groupId={g.id} focusId={v.id} onClose={() => setSnipOpen(false)} />}
+      {bc.on && multi && <div className="tm-bc-bar">{t('동시 입력 중 — 보이는 {n}칸 모두에 같은 키가 들어갑니다', { n: shown.size })} <button type="button" className="link-btn" onClick={() => broadcast.set({ ...bc, on: false })}>{t('끄기')}</button></div>}
       {drag && <div className="tm-drag-hint">{shown.has(drag) && shown.size === 1
         ? t('이 탭은 이미 유일한 칸에 보이고 있어 옮길 곳이 없습니다. 화면을 나누려면 다른 탭을 이 칸 가장자리로 끌어 오세요')
         : t('놓을 칸의 왼쪽·오른쪽·위·아래 가장자리에 놓으면 그쪽에 붙고, 가운데에 놓으면 그 칸과 바뀝니다')}</div>}
-      <div className="tm-panes">{mobile ? cell(v.id) : root && render(root)}</div>
+      <div className="tm-body">
+        <div className="tm-panes">{mobile ? cell(v.id) : root && render(root)}</div>
+        {filesTerm && (filesTerm.kind === 'ssh' || filesTerm.kind === 'tunnel') && <FilePanel key={filesTerm.id} term={filesTerm} onClose={() => setFilesFor(null)} />}
+      </div>
     </div>
   );
 }

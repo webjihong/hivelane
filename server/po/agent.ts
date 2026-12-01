@@ -22,6 +22,7 @@ import { archiveForCleanup } from '../projects/cleanwatch.ts';
 import { readPatch } from '../projects/archive.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY } from '../store.ts';
 import type { AccountManager } from '../accounts.ts';
+import type { TerminalManager } from '../terminals.ts';
 
 /** 모델이 ToolSearch 없이 바로 쓰도록 항상 로드 */
 const T: typeof tool = (n, d, s, h, x) => tool(n, d, s, h, { ...x, alwaysLoad: true });
@@ -48,6 +49,7 @@ export interface PoTools {
   updateStanding(teamId: string, p: { name?: string; brief?: string; check_command?: string | null; check_interval_sec?: number | null; project?: string | null; template_id?: string }): Promise<string>;
   endStanding(teamId: string, reason: string): Promise<string>;
   scanGitCleanup(project: string): Promise<string>;
+  terminalList(): string; terminalRead(id: string, lines?: number): string; terminalCheck(target: string, command: string): Promise<string>; terminalType(id: string, text: string): string;
   gitCleanup(p: { project: string; ids: string[]; discard_changes?: boolean; reason: string }): Promise<string>;
   sendToTeam(teamId: string, msg: string): string; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; archiveTeam(teamId: string, reason: string): Promise<string>;
 }
@@ -58,6 +60,8 @@ export class PoAgent {
   private eventTimer: NodeJS.Timeout | null = null;
   private handle: TurnHandle | null = null;
   busy = false;
+  /** 터미널(서버 index 에서 넣는다) — 총괄이 보고·읽기 전용 점검·입력만 */
+  terminals: TerminalManager | null = null;
   /** 이번 총괄 턴에 사용자 메시지가 있는가(직속 팀 생성·종료는 사용자가 시킨 턴에만) */
   private userTurn = false;
   private cancelled = false;
@@ -263,6 +267,24 @@ ${chat}
         }
         return `제안 ${prop.id} 를 만들었다. 사용자가 화면에서 승인하면 팀이 생긴다.`;
       },
+      terminalList: () => this.terminals?.describeForAi() ?? '터미널 기능이 없습니다.',
+      terminalRead: (id, lines) => { if (!this.terminals) return '터미널 기능이 없습니다.'; try { return this.terminals.readText(id, lines ?? 200) || '(출력 없음)'; } catch (e) { return e instanceof Error ? e.message : String(e); } },
+      terminalCheck: async (target, command) => {
+        if (!this.terminals) return '터미널 기능이 없습니다.';
+        try {
+          const r = await this.terminals.check(target, command);
+          store.addChat({ role: 'event', body: `🔎 총괄 점검 · ${truncate(command, 120)}` });
+          return r;
+        } catch (e) { return e instanceof Error ? e.message : String(e); }
+      },
+      terminalType: (id, text) => {
+        if (!this.terminals) return '터미널 기능이 없습니다.';
+        try {
+          this.terminals.typeInto(id, text.replace(/[\r\n]+$/, ''), false);
+          store.addChat({ role: 'event', body: `⌨️ 총괄이 터미널에 명령을 입력해 두었습니다(실행은 Enter 를 눌러야 함): ${truncate(text, 200)}` });
+          return '입력만 해 두었다. 사용자가 터미널에서 확인하고 Enter 를 눌러야 실행된다.';
+        } catch (e) { return e instanceof Error ? e.message : String(e); }
+      },
       systemStatus: async () => {
         const meter = new CpuMeter();
         await new Promise((r) => setTimeout(r, 1000));
@@ -352,7 +374,7 @@ ${chat}
   }
 }
 
-const PO_TOOL_NAMES = ['list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team'].map((n) => `mcp__hivelane__${n}`);
+const PO_TOOL_NAMES = ['list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type'].map((n) => `mcp__hivelane__${n}`);
 
 /** 총괄의 Bash 는 진단·조회용. 프로세스 종료·시스템 변경은 사람 몫. */
 export const PO_BLOCKED = ['\\b(kill|pkill|killall)\\b', '\\blaunchctl\\s+(unload|load|bootout|bootstrap|remove|kill|stop|disable)', '\\b(shutdown|reboot|halt)\\b', '\\bdefaults\\s+write\\b', '\\bnpm\\s+(i|install|ci|uninstall)\\b', '\\bbrew\\s+(install|uninstall|upgrade|remove)\\b', '\\btailscale\\s+(up|down|serve|funnel|logout)'];
@@ -404,6 +426,10 @@ function poMcpServer(impl: PoTools) {
     T('pause_team', '팀을 멈춘다(근거 필요)', { team_id: z.string(), reason: z.string() }, async (a) => text(await impl.pauseTeam(a.team_id, a.reason))),
     T('resume_team', '멈춘 팀을 재개', { team_id: z.string() }, async (a) => text(await impl.resumeTeam(a.team_id))),
     T('pin_team', '「멈추지 않음」 설정/해제', { team_id: z.string(), on: z.boolean() }, async (a) => text(impl.pinTeam(a.team_id, a.on))),
+    T('terminal_list', '사용자의 터미널: 그룹·저장된 서버(SSH·터널)·열린 터미널(id·접속 대상·폴더·실행 중 여부). 서버 상태·로그 질문엔 먼저 이것', {}, async () => text(impl.terminalList())),
+    T('terminal_read', '열린 터미널의 최근 출력(글자만). 사용자가 터미널에 띄워 둔 로그·에러를 볼 때', { terminal_id: z.string(), lines: z.number().int().min(1).max(2000).optional() }, async (a) => text(impl.terminalRead(a.terminal_id, a.lines))),
+    T('terminal_check', '터미널의 서버(SSH)나 폴더(로컬)에서 읽기만 하는 점검 명령을 따로 실행하고 결과를 받는다(사용자 화면에는 안 찍힘). 허용: uptime·df·free·top -b·ps·systemctl status·journalctl·docker ps/logs·kubectl get/describe/logs·tail·grep·ss·curl -I 등. 바꾸는 명령(재시작·삭제·쓰기·;·&&·>)은 거절된다. target = 열린 터미널 id 또는 저장된 SSH 항목 id(tp-…). SSH 는 사용자가 그 서버에 로그인해 둔 연결이나 키를 쓴다', { target: z.string(), command: z.string().max(1000) }, async (a) => text(await impl.terminalCheck(a.target, a.command))),
+    T('terminal_type', '고치는 명령(재시작·배포 등)이 필요할 때: 사용자의 터미널에 명령을 입력만 해 둔다(Enter 는 누르지 않음). 사용자가 확인하고 실행한다. 왜 필요한지 대화에 먼저 설명할 것', { terminal_id: z.string(), command: z.string().max(2000) }, async (a) => text(impl.terminalType(a.terminal_id, a.command))),
   ];
   return createSdkMcpServer({ name: 'hivelane', version: VERSION, tools });
 }

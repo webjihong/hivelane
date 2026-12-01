@@ -321,7 +321,20 @@ export interface ScriptView {
 
 /** 터미널 그룹: 이름 + 시작 폴더(그룹의 「+ 터미널」은 이 폴더에서 시작) */
 /** 그룹에 저장해 둔 터미널: 「그룹 실행」 때 이 이름으로 열고, 폴더(비우면 그룹 폴더 · 상대 경로면 그룹 폴더 기준)에서 시작 명령을 실행한다 */
-export interface TerminalPreset { id: string; name: string; cwd?: string; command?: string }
+export type TerminalKind = 'local' | 'ssh' | 'tunnel';
+export interface TerminalPreset {
+  id: string; name: string; cwd?: string; command?: string;
+  /** 로컬 셸(기본) · SSH 서버 · 포트 포워딩 터널 */
+  kind?: TerminalKind;
+  /** SSH·터널: 접속 대상 「user@host:port」 또는 ~/.ssh/config 별칭 */
+  target?: string;
+  /** SSH·터널: 키 파일(비우면 ssh 기본·ssh-agent) */
+  identity?: string;
+  /** 터널: 「L 5432:localhost:5432」·「R 8080:localhost:3000」·「D 1080」 */
+  forward?: string;
+}
+/** 명령 조각: 누르면 지금 터미널에 입력(run 이면 Enter 까지). {이름} 자리는 넣을 때 물어본다. groupId 가 없으면 모든 그룹 */
+export interface TerminalSnippet { id: string; name: string; command: string; groupId: string | null; run: boolean }
 export interface TerminalGroup { id: string; name: string; cwd: string; order: number; /** 저장된 터미널(없으면 빈 목록) */ items?: TerminalPreset[] }
 /** 서버가 들고 있는 터미널 하나(서버가 다시 시작하면 사라진다) */
 export interface TerminalView {
@@ -331,6 +344,11 @@ export interface TerminalView {
   seq: number;
   /** 그룹에 저장된 터미널로 연 것이면 그 항목 id(「그룹 실행」이 이미 열린 것을 건너뛸 때 본다) */
   presetId?: string | null;
+  kind?: TerminalKind;
+  /** SSH·터널 접속 대상 */
+  target?: string | null;
+  /** 터널 포워딩 */
+  forward?: string | null;
   name: string;
   cwd: string;
   pid: number;
@@ -340,7 +358,7 @@ export interface TerminalView {
   cols: number;
   rows: number;
 }
-export interface TerminalsView { groups: TerminalGroup[]; terminals: TerminalView[]; /** node-pty 를 못 불러왔으면 이유 */ unavailable: string | null; /** tmux 로 돌아서 서버가 다시 시작해도 터미널이 살아 있는가 */ persistent?: boolean }
+export interface TerminalsView { groups: TerminalGroup[]; terminals: TerminalView[]; /** node-pty 를 못 불러왔으면 이유 */ unavailable: string | null; /** tmux 로 돌아서 서버가 다시 시작해도 터미널이 살아 있는가 */ persistent?: boolean; snippets?: TerminalSnippet[] }
 
 /** 설치 방식: Homebrew cask · DMG 로 옮긴 맥 앱 · 저장소에서 직접 */
 export type InstallKind = 'brew' | 'app' | 'source';
