@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { StateSnapshot, TerminalGroup, TerminalPreset, TerminalSnippet, TerminalView } from '../../shared/types.ts';
 import { t } from './i18n.ts';
 import { act, api, box, go, refreshState, useBox } from './store.ts';
+import { joinTarget, splitTarget } from './sshTarget.ts';
 import { KeysPanel, loadKeys, sshKeys } from './termTools.tsx';
 import { addGroupReq, editGroupReq, openFilesReq, openNew, runGroup } from './Terminals.tsx';
 
@@ -215,24 +216,42 @@ function HostsTab({ groups, all, terms, q }: { groups: TerminalGroup[]; all: Sav
 }
 
 /** 새 호스트·호스트 고치기(SSH) — 이름·주소·키·그룹·접속 뒤 명령 */
+/** 호스트 추가·고치기 — 오른쪽 패널, 주소 · 일반 · SSH 포트 · 인증 칸으로 나눈다 */
 function HostForm({ groups }: { groups: TerminalGroup[] }) {
   const req = useBox(editHostReq);
   const keys = useBox(sshKeys);
   const real = groups.filter((g) => g.id !== QUICK);
-  const [f, setF] = useState({ name: '', target: '', identity: '', group: '', newGroup: '', command: '' });
+  const blank = { name: '', host: '', port: '22', user: '', identity: '', group: '', newGroup: '', command: '' };
+  const [f, setF] = useState(blank);
+  const [keyMenu, setKeyMenu] = useState(false);
+  const [customKey, setCustomKey] = useState(false);
   useEffect(() => {
     if (!req) return;
     const it = req.item;
-    setF({ name: it?.name ?? '', target: it?.target ?? '', identity: it?.identity ?? '', group: it?.group.id ?? real[0]?.id ?? '__new', newGroup: '', command: it?.command ?? '' });
+    const tg = splitTarget(it?.target ?? '');
+    setF({ ...blank, name: it?.name ?? '', host: tg.host, port: tg.port || '22', user: tg.user, identity: it?.identity ?? '', group: it?.group.id ?? real[0]?.id ?? '__new', command: it?.command ?? '' });
+    setKeyMenu(false);
+    setCustomKey(false);
+    if (sshKeys.get() === null) void loadKeys();
   }, [req]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!req) return null;
   const close = () => editHostReq.set(null);
+  const target = joinTarget(f.user, f.host, f.port);
+  const portOk = !f.port.trim() || (/^\d{1,5}$/.test(f.port.trim()) && +f.port > 0 && +f.port < 65536);
+  // 주소 칸에 user@host:port 를 통째로 붙여 넣으면 나눠 담는다
+  const setHost = (v: string) => {
+    if (/[@]|:\d+$/.test(v.trim())) {
+      const tg = splitTarget(v);
+      setF({ ...f, host: tg.host, user: tg.user || f.user, port: tg.port || f.port });
+    } else setF({ ...f, host: v });
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (!target || !portOk) return;
     void act(async () => {
       let g = real.find((x) => x.id === f.group);
       if (!g) g = await api<TerminalGroup>('/api/terminal-groups', 'POST', { name: f.newGroup.trim() || t('서버'), cwd: '' });
-      const item: TerminalPreset = { id: req.item && req.item.group.id === g.id ? req.item.id : '', name: f.name.trim() || f.target.trim(), kind: 'ssh', target: f.target.trim(), identity: f.identity.trim() || undefined, command: f.command.trim() || undefined };
+      const item: TerminalPreset = { id: req.item && req.item.group.id === g.id ? req.item.id : '', name: f.name.trim() || f.host.trim(), kind: 'ssh', target, identity: f.identity.trim() || undefined, command: f.command.trim() || undefined };
       if (req.item && req.item.group.id !== g.id) await saveItems(req.item.group, (req.item.group.items ?? []).filter((x) => x.id !== req.item!.id));
       const cur = g.items ?? [];
       await saveItems(g, req.item && req.item.group.id === g.id ? cur.map((x) => (x.id === req.item!.id ? item : x)) : [...cur, item]);
@@ -245,34 +264,88 @@ function HostForm({ groups }: { groups: TerminalGroup[] }) {
     if (!it || !confirm(t('「{name}」 호스트를 지울까요? 열려 있는 터미널은 그대로입니다.', { name: it.name }))) return;
     void act(async () => { await saveItems(it.group, (it.group.items ?? []).filter((x) => x.id !== it.id)); await refreshState(); close(); }, t('호스트를 지웠습니다'));
   };
+  const importKey = async (file: File) => {
+    setKeyMenu(false);
+    const text = await file.text();
+    await act(async () => {
+      await api('/api/ssh-keys/import', 'POST', { name: file.name, text });
+      await loadKeys();
+      setF((cur) => ({ ...cur, identity: `~/.ssh/${file.name}` }));
+    }, t('가져왔습니다: ~/.ssh/{name}', { name: file.name }));
+  };
+  const keyInfo = keys?.find((k) => `~/.ssh/${k.name}` === f.identity || k.path === f.identity);
   return (
-    <div className="d2-modal" role="dialog" aria-label={req.item ? t('호스트 고치기') : t('새 호스트')} onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <form className="d2-form" onSubmit={submit}>
-        <h3>{req.item ? t('호스트 고치기') : t('새 호스트')}</h3>
-        <label>{t('주소')}<input className="mono" autoFocus value={f.target} onChange={(e) => setF({ ...f, target: e.target.value })} placeholder="ec2-user@10.0.0.5:22" required /></label>
-        <label>{t('이름')}<input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder={t('비우면 주소')} /></label>
-        <label>{t('키')}
-          <select value={keys?.some((k) => `~/.ssh/${k.name}` === f.identity) || !f.identity ? f.identity : '__custom'} onChange={(e) => setF({ ...f, identity: e.target.value === '__custom' ? f.identity || '~/.ssh/' : e.target.value })}>
-            <option value="">{t('없음(ssh 기본·에이전트)')}</option>
-            {(keys ?? []).map((k) => <option key={k.name} value={`~/.ssh/${k.name}`}>🔑 {k.name}{k.type ? ` · ${k.type}` : ''}</option>)}
-            <option value="__custom">{t('직접 입력…')}</option>
-          </select>
-        </label>
-        {f.identity && !keys?.some((k) => `~/.ssh/${k.name}` === f.identity) && <input className="mono" value={f.identity} onChange={(e) => setF({ ...f, identity: e.target.value })} aria-label={t('키 파일')} />}
-        <label>{t('그룹')}
-          <select value={f.group} onChange={(e) => setF({ ...f, group: e.target.value })}>
-            {real.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-            <option value="__new">{t('+ 새 그룹…')}</option>
-          </select>
-        </label>
-        {f.group === '__new' && <input value={f.newGroup} onChange={(e) => setF({ ...f, newGroup: e.target.value })} placeholder={t('새 그룹 이름 (예: 운영 서버)')} aria-label={t('새 그룹 이름')} />}
-        <label>{t('접속 뒤 명령 (선택)')}<input className="mono" value={f.command} onChange={(e) => setF({ ...f, command: e.target.value })} placeholder="cd /srv/app" /></label>
-        <div className="d2-form-acts">
+    <div className="d2-modal d2-side" role="dialog" aria-label={req.item ? t('호스트 고치기') : t('새 호스트')} onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+      <form className="d2-drawer" onSubmit={submit}>
+        <header className="d2-drawer-h">
+          <h3>{req.item ? t('호스트 고치기') : t('새 호스트')}</h3>
+          <button type="button" className="tm-ib" aria-label={t('닫기')} onClick={close}>✕</button>
+        </header>
+        <div className="d2-drawer-b">
+          <section className="d2-fs">
+            <h4>{t('주소')}</h4>
+            <div className="d2-addr">
+              <span className="d2-av grp" aria-hidden="true">▤</span>
+              <input className="mono" autoFocus value={f.host} onChange={(e) => setHost(e.target.value)} placeholder={t('IP 또는 호스트 이름')} aria-label={t('주소')} required />
+            </div>
+          </section>
+          <section className="d2-fs">
+            <h4>{t('일반')}</h4>
+            <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder={t('이름 (비우면 주소)')} aria-label={t('이름')} />
+            <select value={f.group} onChange={(e) => setF({ ...f, group: e.target.value })} aria-label={t('그룹')}>
+              {real.map((g) => <option key={g.id} value={g.id}>▦ {g.name}</option>)}
+              <option value="__new">{t('+ 새 그룹…')}</option>
+            </select>
+            {f.group === '__new' && <input value={f.newGroup} onChange={(e) => setF({ ...f, newGroup: e.target.value })} placeholder={t('새 그룹 이름 (예: 운영 서버)')} aria-label={t('새 그룹 이름')} />}
+          </section>
+          <section className="d2-fs">
+            <div className="d2-port">
+              <b>{t('SSH 포트')}</b>
+              <input className={`mono${portOk ? '' : ' bad'}`} inputMode="numeric" value={f.port} onChange={(e) => setF({ ...f, port: e.target.value.replace(/\D/g, '').slice(0, 5) })} placeholder="22" aria-label={t('SSH 포트')} />
+            </div>
+            <hr />
+            <h4>{t('인증')}</h4>
+            <div className="d2-ico-in"><span aria-hidden="true">👤</span><input className="mono" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value.replace(/[@\s]/g, '') })} placeholder={t('사용자 이름 (예: ec2-user)')} aria-label={t('사용자 이름')} /></div>
+            {f.identity ? (
+              <div className="d2-keychip">
+                <span aria-hidden="true">🔑</span>
+                {customKey || !keyInfo
+                  ? <input className="mono" value={f.identity} onChange={(e) => setF({ ...f, identity: e.target.value })} aria-label={t('키 파일')} />
+                  : <span className="d2-keychip-t"><b className="mono">{keyInfo.name}</b><small>{[keyInfo.type, keyInfo.bits].filter(Boolean).join(' ')}{keyInfo.permOk ? '' : ` · ⚠ ${t('권한')}`}</small></span>}
+                <button type="button" className="tm-ib" aria-label={t('키 빼기')} title={t('키 빼기')} onClick={() => { setF({ ...f, identity: '' }); setCustomKey(false); }}>✕</button>
+              </div>
+            ) : (
+              <div className="d2-keyadd">
+                <button type="button" className="d2-link" onClick={() => setKeyMenu(!keyMenu)} aria-expanded={keyMenu}>+ {t('키 · 인증서')}</button>
+                {keyMenu && (
+                  <div className="d2-menu" role="menu" onMouseLeave={() => setKeyMenu(false)}>
+                    {keys === null && <div className="d2-menu-note">{t('불러오는 중…')}</div>}
+                    {(keys ?? []).map((k) => (
+                      <button type="button" role="menuitem" key={k.name} onClick={() => { setF({ ...f, identity: `~/.ssh/${k.name}` }); setKeyMenu(false); }}>
+                        <span aria-hidden="true">🔑</span><span className="d2-menu-t"><b className="mono">{k.name}</b><small>{[k.type, k.bits].filter(Boolean).join(' ') || t('키')}</small></span>
+                      </button>
+                    ))}
+                    {!!keys?.length && <hr />}
+                    <label role="menuitem" className="d2-menu-i"><span aria-hidden="true">⤒</span>{t('키 파일 가져오기 (.pem)')}<input type="file" hidden onChange={(e) => { const file = e.target.files?.[0]; if (file) void importKey(file); e.target.value = ''; }} /></label>
+                    <button type="button" role="menuitem" onClick={() => { setF({ ...f, identity: '~/.ssh/' }); setCustomKey(true); setKeyMenu(false); }}><span aria-hidden="true">✎</span>{t('경로 직접 입력…')}</button>
+                  </div>
+                )}
+              </div>
+            )}
+            <p className="d2-note">🔒 {t('비밀번호는 저장하지 않습니다. 비밀번호로 들어가는 서버는 접속할 때 터미널에서 입력하세요. 키를 고르지 않으면 ssh 기본 키·에이전트를 씁니다.')}</p>
+          </section>
+          <section className="d2-fs">
+            <h4>{t('접속 뒤 명령 (선택)')}</h4>
+            <input className="mono" value={f.command} onChange={(e) => setF({ ...f, command: e.target.value })} placeholder="cd /srv/app" aria-label={t('접속 뒤 명령 (선택)')} />
+          </section>
+          {target && <div className="d2-preview mono">ssh {f.identity ? `-i ${f.identity} ` : ''}{f.port && f.port !== '22' ? `-p ${f.port} ` : ''}{target.replace(/:\d+$/, '')}</div>}
+        </div>
+        <footer className="d2-form-acts">
           {req.item && <button type="button" className="btn d2-del" onClick={remove}>{t('지우기')}</button>}
           <span className="d2-sp" />
           <button type="button" className="btn" onClick={close}>{t('취소')}</button>
-          <button type="submit" className="btn primary" disabled={!f.target.trim()}>{t('저장')}</button>
-        </div>
+          <button type="submit" className="btn primary" disabled={!target || !portOk}>{t('저장')}</button>
+        </footer>
       </form>
     </div>
   );
