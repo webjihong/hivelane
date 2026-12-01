@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -153,4 +153,45 @@ describe('다시 그리기 정리', () => {
     const raw = 'a\x1b[c\x1b[>c\x1b[?2026$p\x1b[6n\x1b]11;?\x07\x1b[31mred\x1b[0m\r\nb';
     expect(stripQueries(raw)).toBe('a\x1b[31mred\x1b[0m\r\nb');
   });
+});
+
+describe('터미널 그룹 저장·실행', () => {
+  it('저장된 터미널로 그룹을 실행하면 이름·폴더대로 열고, 이미 열린 것은 건너뛴다 · 지금 열린 터미널을 저장할 수 있다', async () => {
+    const { store } = testEnv();
+    const root = mkdtempSync(join(tmpdir(), 'hl-grp-'));
+    for (const d of ['api', 'site']) mkdirSync(join(root, d));
+    const log = { killed: 0, resized: [] as [number, number][] };
+    const cwds: string[] = [];
+    const spawn: SpawnPty = (sh, args, opts) => { cwds.push(opts.cwd); return fakeSpawn(log)(sh, args, opts); };
+    const m = new TerminalManager({ store, onChange: () => {}, spawn });
+    const g = m.createGroup({ name: '로컬 서버', cwd: root });
+    const saved = m.updateGroup(g.id, { items: [{ name: 'api', cwd: 'api', command: 'npm run dev' }, { name: 'site', cwd: 'site' }, { name: 'admin' }] });
+    expect(saved.items!.map((x) => x.name)).toEqual(['api', 'site', 'admin']);
+    expect(saved.items!.every((x) => x.id.startsWith('tp-'))).toBe(true);
+    const r1 = await m.runGroup(g.id);
+    expect(r1.opened.map((v) => v.name)).toEqual(['api', 'site', 'admin']);
+    expect(cwds).toEqual([join(root, 'api'), join(root, 'site'), root]);
+    const r2 = await m.runGroup(g.id);
+    expect(r2).toEqual({ opened: [], skipped: 3 });
+    // 이름 바꾸고 하나 더 연 뒤 「지금 열린 터미널 저장」 — 기존 항목의 시작 명령은 남는다
+    m.rename(r1.opened[0]!.id, 'api-server');
+    await m.create({ groupId: g.id, name: 'worker' });
+    const g2 = m.saveOpenAsItems(g.id);
+    expect(g2.items!.map((x) => [x.name, x.cwd, x.command])).toEqual([['api-server', 'api', 'npm run dev'], ['site', 'site', ''], ['admin', '', ''], ['worker', '', '']]);
+    expect(() => m.updateGroup(g.id, { items: [{ name: ' ' }] })).toThrow(/이름/);
+  });
+
+  it.skipIf(!tmuxBin)('tmux 에서는 시작 명령을 세션에 바로 입력한다', async () => {
+    const { store, cfg } = testEnv();
+    const tmux = realTmux(tmuxBin!, join(cfg.home, 'tmux'), `hl-test-cmd-${process.pid}`);
+    try {
+      const m = new TerminalManager({ store, onChange: () => {}, tmux, shell: '/bin/sh' });
+      const g = m.createGroup({ name: 'g', cwd: '' });
+      m.updateGroup(g.id, { items: [{ name: 'calc', command: 'echo HL_$((7*6))' }] });
+      const { opened } = await m.runGroup(g.id);
+      await new Promise((r) => setTimeout(r, 1200));
+      expect(tmux.run(['capture-pane', '-p', '-t', opened[0]!.id]).out).toContain('HL_42');
+      m.stopAll();
+    } finally { tmux.run(['kill-server']); }
+  }, 20000);
 });

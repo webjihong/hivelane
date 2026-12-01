@@ -569,10 +569,13 @@ export function createApp(d: AppDeps): Hono<Env> {
   const term = () => { if (!d.terminals) throw new HttpError(404, st('터미널을 쓸 수 없는 서버입니다')); return d.terminals; };
   app.get('/api/terminals', (c) => c.json(term().view()));
   app.post('/api/terminal-groups', async (c) => { const b = await body(c, z.object({ name: z.string().min(1).max(60), cwd: z.string().max(1000).nullable().optional() })); return c.json(term().createGroup(b)); });
-  app.put('/api/terminal-groups/:id', async (c) => { const b = await body(c, z.object({ name: z.string().min(1).max(60).optional(), cwd: z.string().max(1000).nullable().optional() })); return c.json(term().updateGroup(c.req.param('id'), b)); });
+  const presetZ = z.object({ id: z.string().max(50).optional(), name: z.string().max(60), cwd: z.string().max(1000).optional(), command: z.string().max(2000).optional() });
+  app.put('/api/terminal-groups/:id', async (c) => { const b = await body(c, z.object({ name: z.string().min(1).max(60).optional(), cwd: z.string().max(1000).nullable().optional(), items: z.array(presetZ).max(20).optional() })); return c.json(term().updateGroup(c.req.param('id'), b)); });
+  app.post('/api/terminal-groups/:id/run', async (c) => { const b = await body(c, z.object({ cols: z.number().int().optional(), rows: z.number().int().optional() })); return c.json(await term().runGroup(c.req.param('id'), b)); });
+  app.post('/api/terminal-groups/:id/save-open', (c) => c.json(term().saveOpenAsItems(c.req.param('id'))));
   app.delete('/api/terminal-groups/:id', (c) => { term().deleteGroup(c.req.param('id')); return c.json({ ok: true }); });
   app.post('/api/terminal-groups/order', async (c) => { const b = await body(c, z.object({ ids: z.array(z.string().max(40)).max(200) })); term().reorderGroups(b.ids); return c.json({ ok: true }); });
-  app.post('/api/terminals', async (c) => { const b = await body(c, z.object({ groupId: z.string().max(40), name: z.string().max(60).optional(), cols: z.number().int().optional(), rows: z.number().int().optional() })); return c.json(await term().create(b)); });
+  app.post('/api/terminals', async (c) => { const b = await body(c, z.object({ groupId: z.string().max(40), presetId: z.string().max(50).optional(), name: z.string().max(60).optional(), cols: z.number().int().optional(), rows: z.number().int().optional() })); return c.json(await term().create(b)); });
   app.put('/api/terminals/:id', async (c) => { const b = await body(c, z.object({ name: z.string().min(1).max(60) })); return c.json(term().rename(c.req.param('id'), b.name)); });
   app.delete('/api/terminals/:id', (c) => { term().close(c.req.param('id')); return c.json({ ok: true }); });
 

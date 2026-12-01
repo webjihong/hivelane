@@ -320,13 +320,17 @@ export interface ScriptView {
 }
 
 /** 터미널 그룹: 이름 + 시작 폴더(그룹의 「+ 터미널」은 이 폴더에서 시작) */
-export interface TerminalGroup { id: string; name: string; cwd: string; order: number }
+/** 그룹에 저장해 둔 터미널: 「그룹 실행」 때 이 이름으로 열고, 폴더(비우면 그룹 폴더 · 상대 경로면 그룹 폴더 기준)에서 시작 명령을 실행한다 */
+export interface TerminalPreset { id: string; name: string; cwd?: string; command?: string }
+export interface TerminalGroup { id: string; name: string; cwd: string; order: number; /** 저장된 터미널(없으면 빈 목록) */ items?: TerminalPreset[] }
 /** 서버가 들고 있는 터미널 하나(서버가 다시 시작하면 사라진다) */
 export interface TerminalView {
   id: string;
   groupId: string;
   /** 그룹 안 번호(기본 이름에 붙는다) */
   seq: number;
+  /** 그룹에 저장된 터미널로 연 것이면 그 항목 id(「그룹 실행」이 이미 열린 것을 건너뛸 때 본다) */
+  presetId?: string | null;
   name: string;
   cwd: string;
   pid: number;

@@ -12,8 +12,8 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import type { TerminalGroup, TerminalsView, TerminalView } from '../shared/types.ts';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import type { TerminalGroup, TerminalPreset, TerminalsView, TerminalView } from '../shared/types.ts';
 import { logger } from './log.ts';
 import type { Store } from './store.ts';
 
@@ -51,7 +51,7 @@ interface Live {
   /** tmux 세션으로 도는가(서버가 다시 떠도 산다) */
   tmux: boolean;
 }
-type SavedSession = Pick<TerminalView, 'id' | 'groupId' | 'seq' | 'name' | 'cwd' | 'createdAt' | 'cols' | 'rows'>;
+type SavedSession = Pick<TerminalView, 'id' | 'groupId' | 'seq' | 'name' | 'cwd' | 'createdAt' | 'cols' | 'rows' | 'presetId'>;
 export type TermMessage = { t: 'o'; d: string } | { t: 'x'; code: number };
 
 /** 화면에 보낼 오류 — key 는 한국어 원문(서버 번역 st 의 키), vars 는 {이름} 자리 값 */
@@ -174,13 +174,14 @@ export class TerminalManager {
     return g;
   }
 
-  updateGroup(id: string, patch: { name?: string; cwd?: string | null }): TerminalGroup {
+  updateGroup(id: string, patch: { name?: string; cwd?: string | null; items?: Partial<TerminalPreset>[] }): TerminalGroup {
     const all = this.groups();
     const i = all.findIndex((x) => x.id === id);
     if (i < 0) throw new TermError('그룹이 없습니다', 404);
     const g = { ...all[i]! };
     if (patch.name !== undefined) { const n = patch.name.trim(); if (!n) throw new TermError('그룹 이름을 적으세요'); g.name = n; }
     if (patch.cwd !== undefined) g.cwd = normalizeCwd(patch.cwd);
+    if (patch.items !== undefined) g.items = normalizeItems(patch.items);
     all[i] = g;
     this.saveGroups(all);
     return g;
@@ -210,7 +211,7 @@ export class TerminalManager {
 
   private saveSessions(): void {
     if (!this.tmux) return;
-    const s: SavedSession[] = [...this.live.values()].filter((l) => l.tmux && l.view.alive).map(({ view: v }) => ({ id: v.id, groupId: v.groupId, seq: v.seq, name: v.name, cwd: v.cwd, createdAt: v.createdAt, cols: v.cols, rows: v.rows }));
+    const s: SavedSession[] = [...this.live.values()].filter((l) => l.tmux && l.view.alive).map(({ view: v }) => ({ id: v.id, groupId: v.groupId, seq: v.seq, name: v.name, cwd: v.cwd, createdAt: v.createdAt, cols: v.cols, rows: v.rows, presetId: v.presetId ?? null }));
     this.d.store.setKv(KV_SESSIONS, s);
   }
 
@@ -232,11 +233,17 @@ export class TerminalManager {
     return n;
   }
 
-  async create(input: { groupId: string; name?: string; cols?: number; rows?: number }): Promise<TerminalView> {
+  async create(input: { groupId: string; name?: string; cols?: number; rows?: number; presetId?: string }): Promise<TerminalView> {
     const g = this.group(input.groupId);
+    const preset = input.presetId ? (g.items ?? []).find((x) => x.id === input.presetId) : undefined;
+    if (input.presetId && !preset) throw new TermError('저장된 터미널이 없습니다', 404);
     await this.spawner();
     let cwd: string;
     try { cwd = normalizeCwd(g.cwd); } catch { cwd = homedir(); }
+    if (preset?.cwd?.trim()) {
+      const c = preset.cwd.trim();
+      cwd = normalizeCwd(isAbsolute(c) || c.startsWith('~') ? c : join(cwd, c));
+    }
     const inGroup = this.list().filter((v) => v.groupId === g.id);
     const n = inGroup.length ? Math.max(...inGroup.map((v) => v.seq)) + 1 : 1;
     const shell = this.d.shell ?? (process.env.SHELL || '/bin/zsh');
@@ -252,10 +259,12 @@ export class TerminalManager {
         pid = Number(this.tmux.run(['display-message', '-p', '-t', id, '#{pane_pid}']).out.trim()) || 0;
       } else log.warn(`tmux 세션을 만들지 못해 직접 셸로 엽니다: ${r.out}`);
     }
-    const view: TerminalView = { id, groupId: g.id, seq: n, name: input.name?.trim() || `${g.name} ${n}`, cwd, pid, alive: true, exitCode: null, createdAt: new Date().toISOString(), cols, rows };
+    const view: TerminalView = { id, groupId: g.id, seq: n, name: input.name?.trim() || preset?.name || `${g.name} ${n}`, cwd, pid, alive: true, exitCode: null, createdAt: new Date().toISOString(), cols, rows, presetId: preset?.id ?? null };
     const l: Live = { view, pty: null, buf: '', subs: new Set(), tmux: useTmux };
     this.live.set(id, l);
     await this.connect(l, shell);
+    const command = preset?.command?.trim();
+    if (command) this.startCommand(l, command);
     this.saveSessions();
     log.info(`터미널 열림 ${id} · ${g.name} · ${cwd}${useTmux ? ' · tmux' : ''}`);
     this.d.onChange();
@@ -292,6 +301,60 @@ export class TerminalManager {
       this.saveSessions();
       this.d.onChange();
     });
+  }
+
+  /** 시작 명령: tmux 면 세션에 바로 입력(send-keys), 아니면 셸이 처음 출력(프롬프트)한 뒤 입력 */
+  private startCommand(l: Live, command: string): void {
+    if (l.tmux && this.tmux) {
+      // 셸이 프롬프트를 그리기 전에 넣으면 명령이 화면에 두 번 찍힌다 → 창에 글자가 생길 때까지(최대 3초) 기다렸다 넣는다
+      const tmux = this.tmux, id = l.view.id;
+      const started = Date.now();
+      const tick = () => {
+        if (!this.live.has(id)) return;
+        const ready = tmux.run(['capture-pane', '-p', '-t', id]).out.trim().length > 0;
+        if (ready || Date.now() - started > 3000) { setTimeout(() => tmux.run(['send-keys', '-t', id, command, 'Enter']), ready ? 150 : 0); return; }
+        setTimeout(tick, 100);
+      };
+      tick();
+      return;
+    }
+    let sent = false;
+    const send = () => { if (sent) return; sent = true; try { l.pty?.write(`${command}\r`); } catch { /* 끝남 */ } };
+    const off = (m: TermMessage) => { if (m.t === 'o') { l.subs.delete(off); setTimeout(send, 250); } };
+    l.subs.add(off);
+    setTimeout(() => { l.subs.delete(off); send(); }, 2500).unref?.();
+  }
+
+  /** 그룹 실행: 저장된 터미널을 모두 연다(같은 항목으로 이미 열려 돌고 있는 것은 건너뜀) */
+  async runGroup(groupId: string, size?: { cols?: number; rows?: number }): Promise<{ opened: TerminalView[]; skipped: number }> {
+    const g = this.group(groupId);
+    const items = g.items ?? [];
+    if (!items.length) throw new TermError('이 그룹에 저장된 터미널이 없습니다');
+    const running = new Set(this.list().filter((v) => v.groupId === g.id && v.alive && v.presetId).map((v) => v.presetId!));
+    const opened: TerminalView[] = [];
+    for (const it of items) {
+      if (running.has(it.id)) continue;
+      opened.push(await this.create({ groupId: g.id, presetId: it.id, cols: size?.cols, rows: size?.rows }));
+    }
+    return { opened, skipped: items.length - opened.length };
+  }
+
+  /** 지금 열린 터미널을 그룹의 저장된 터미널로(이름·폴더). 이미 저장된 항목에서 연 터미널은 그 항목의 시작 명령을 그대로 둔다 */
+  saveOpenAsItems(groupId: string): TerminalGroup {
+    const g = this.group(groupId);
+    const prev = new Map((g.items ?? []).map((x) => [x.id, x]));
+    const open = [...this.live.values()].filter((l) => l.view.groupId === g.id && l.view.alive).sort((a, b) => a.view.createdAt.localeCompare(b.view.createdAt));
+    if (!open.length) throw new TermError('이 그룹에 열린 터미널이 없습니다');
+    const items: TerminalPreset[] = open.map((l) => {
+      const before = l.view.presetId ? prev.get(l.view.presetId) : undefined;
+      const rel = relative(g.cwd, l.view.cwd);
+      const item: TerminalPreset = { id: before?.id ?? `tp-${randomUUID().slice(0, 8)}`, name: l.view.name, cwd: rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : rel ? l.view.cwd : '', command: before?.command ?? '' };
+      l.view.presetId = item.id;
+      return item;
+    });
+    const saved = this.updateGroup(g.id, { items });
+    this.saveSessions();
+    return saved;
   }
 
   private get(id: string): Live {
@@ -376,6 +439,16 @@ export function stripQueries(s: string): string {
     .replace(/\x1b\[\?u/g, '') // 키보드 모드 묻기
     .replace(/\x1b\][\d;]*\?(?:\x07|\x1b\\)/g, '') // 색 묻기 OSC 10/11/4 …;?
     .replace(/\x1bP\+q[^\x1b]*\x1b\\/g, ''); // XTGETTCAP
+}
+
+/** 저장된 터미널 목록 정리: 이름 필수, 폴더·명령은 다듬기, id 없으면 새로(최대 20개) */
+export function normalizeItems(items: Partial<TerminalPreset>[]): TerminalPreset[] {
+  if (items.length > 20) throw new TermError('저장된 터미널은 20개까지입니다');
+  return items.map((x) => {
+    const name = (x.name ?? '').trim();
+    if (!name) throw new TermError('저장된 터미널 이름을 적으세요');
+    return { id: x.id && /^tp-[\w-]{1,40}$/.test(x.id) ? x.id : `tp-${randomUUID().slice(0, 8)}`, name: name.slice(0, 60), cwd: (x.cwd ?? '').trim().slice(0, 1000), command: (x.command ?? '').trim().slice(0, 2000) };
+  });
 }
 
 function clamp(n: number, lo: number, hi: number): number { return Math.max(lo, Math.min(hi, Math.round(Number.isFinite(n) ? n : lo))); }
