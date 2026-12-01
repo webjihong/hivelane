@@ -1102,3 +1102,72 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .td-chip { display: inline-block; font-size: 11px; background: var(--surface-2); border-radius: 6px; padding: 1px 6px; margin: 1px 4px 1px 0; }
 @media (max-width: 760px) { .td { padding: 16px; } .td-keys th:nth-child(3), .td-keys td:nth-child(3) { display: none; } }
 .td-keys .link-btn { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
+/* 터미널 대시보드 2(호스트 중심) */
+.d2 { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.d2-bar { position: relative; display: flex; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.d2-bar input { flex: 1; font: inherit; font-size: 14px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); outline: none; }
+.d2-bar input:focus { border-color: var(--accent); }
+.d2-bar .btn { padding: 0 16px; font-size: 13px; }
+.d2-suggest { position: absolute; left: 16px; right: 100px; top: 52px; z-index: 30; list-style: none; margin: 0; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.18); }
+.d2-suggest button { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 7px 10px; border-radius: 7px; text-align: left; font: inherit; font-size: 13px; color: var(--fg); cursor: pointer; }
+.d2-suggest button:hover { background: var(--surface-2); }
+.d2-wrap { flex: 1; min-height: 0; display: flex; }
+.d2-nav { width: 168px; flex: none; padding: 12px 8px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; background: var(--surface); }
+.d2-nav button { display: flex; align-items: center; justify-content: space-between; border: 0; background: none; padding: 9px 12px; border-radius: 8px; font: inherit; font-size: 13.5px; color: var(--fg); cursor: pointer; text-align: left; }
+.d2-nav button span { font-size: 11px; color: var(--muted); }
+.d2-nav button:hover { background: var(--surface-2); }
+.d2-nav button.on { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 700; }
+.d2-main { flex: 1; min-width: 0; overflow-y: auto; padding: 16px 22px 40px; }
+.d2-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.d2-tools .muted { font-size: 12px; }
+.d2-tools select { font: inherit; font-size: 12.5px; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); }
+.d2-sp { flex: 1; }
+.d2-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.d2-seg button { border: 0; background: var(--surface); color: var(--muted); padding: 4px 10px; cursor: pointer; font-size: 14px; }
+.d2-seg button.on { background: var(--surface-2); color: var(--fg); }
+.d2-running { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; font-size: 12px; }
+.d2-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); color: var(--fg); text-decoration: none; font-size: 12px; }
+.d2-chip:hover { border-color: var(--accent); }
+.d2-h { font-size: 13.5px; margin: 18px 0 10px; display: flex; align-items: center; gap: 8px; }
+.d2-filter { font-size: 11.5px; border: 1px solid var(--accent); color: var(--accent); background: none; border-radius: 10px; padding: 1px 8px; cursor: pointer; }
+.d2-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.d2-card { position: relative; display: flex; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; min-width: 0; transition: border-color .1s, box-shadow .1s; }
+.d2-card:hover { border-color: var(--accent); box-shadow: 0 3px 12px rgba(0,0,0,.06); }
+.d2-card.sel { border-color: var(--accent); }
+.d2-card-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; border: 0; background: none; padding: 12px 14px; text-align: left; cursor: pointer; font: inherit; color: var(--fg); }
+.d2-card-t { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.d2-card-t b { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.d2-card-t span { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.d2-card-acts { display: flex; gap: 2px; padding-right: 8px; opacity: 0; transition: opacity .1s; }
+.d2-card:hover .d2-card-acts, .d2-card:focus-within .d2-card-acts { opacity: 1; }
+.d2-card .tm-ib, .d2-table .tm-ib { color: var(--muted); }
+.d2-card .tm-ib:hover, .d2-table .tm-ib:hover { background: var(--surface-2); color: var(--fg); }
+.d2-av { width: 36px; height: 36px; flex: none; border-radius: 9px; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 15px; }
+.d2-av.grp { background: #1f4d6b; font-size: 16px; position: relative; }
+.d2-live-n { position: absolute; top: -5px; right: -5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #2fb36b; color: #fff; font: 700 10px/16px var(--font, system-ui); font-style: normal; text-align: center; box-shadow: 0 0 0 2px var(--panel, #fff); }
+.d2-suggest .d2-av { width: 22px; height: 22px; font-size: 11px; border-radius: 6px; }
+.d2-live { width: 8px; height: 8px; border-radius: 50%; background: var(--good, #1F8A4C); flex: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--good, #1F8A4C) 25%, transparent); }
+.d2-card .d2-live { position: absolute; top: 10px; right: 10px; }
+.d2-card.on { border-color: color-mix(in srgb, var(--good, #1F8A4C) 55%, var(--line)); }
+.d2-table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 13px; }
+.d2-table th, .d2-table td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.d2-table th { font-size: 11px; color: var(--muted); font-weight: 600; background: var(--surface-2); }
+.d2-table tr:last-child td { border-bottom: 0; }
+.d2-table tr.on td:first-child { box-shadow: inset 3px 0 0 var(--good, #1F8A4C); }
+.d2-row-main { display: flex; align-items: center; gap: 10px; border: 0; background: none; cursor: pointer; font: inherit; color: var(--fg); padding: 0; }
+.d2-row-main .d2-av { width: 26px; height: 26px; font-size: 12px; border-radius: 7px; }
+.d2-row-acts { text-align: right; white-space: nowrap; }
+.d2-snips input, .d2-snips select { width: 100%; box-sizing: border-box; font: inherit; font-size: 12.5px; padding: 5px 7px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+.d2-snips td:nth-child(2) { width: 45%; }
+.d2-switch { width: 38px; height: 22px; border-radius: 11px; border: 0; background: var(--line); position: relative; cursor: pointer; padding: 0; }
+.d2-switch span { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .12s; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+.d2-switch.on { background: var(--good, #1F8A4C); }
+.d2-switch.on span { left: 19px; }
+.d2-modal { position: fixed; inset: 0; z-index: 60; background: rgba(10, 14, 17, .45); display: grid; place-items: center; padding: 20px; }
+.d2-form { width: min(440px, 100%); background: var(--surface); color: var(--fg); border-radius: 14px; padding: 20px 22px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 20px 50px rgba(0,0,0,.3); }
+.d2-form h3 { margin: 0 0 4px; font-size: 16px; }
+.d2-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.d2-form input, .d2-form select { font: inherit; font-size: 13.5px; color: var(--fg); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+.d2-form-acts { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.d2-del { color: var(--crit, #C0392B); }
+@media (max-width: 760px) { .d2-wrap { flex-direction: column; } .d2-nav { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 6px; } .d2-nav button { white-space: nowrap; } .d2-card-acts { opacity: 1; } .d2-main { padding: 12px; } }

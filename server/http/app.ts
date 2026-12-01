@@ -573,6 +573,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.post('/api/terminal-groups', async (c) => { const b = await body(c, z.object({ name: z.string().min(1).max(60), cwd: z.string().max(1000).nullable().optional() })); return c.json(term().createGroup(b)); });
   const presetZ = z.object({ id: z.string().max(50).optional(), name: z.string().max(60), kind: z.enum(['local', 'ssh', 'tunnel']).optional(), cwd: z.string().max(1000).optional(), command: z.string().max(2000).optional(), target: z.string().max(300).optional(), identity: z.string().max(500).optional(), forward: z.string().max(200).optional() });
   app.get('/api/terminals/ssh-config', (c) => c.json(readSshConfig()));
+  app.post('/api/terminals/quick', async (c) => { const b = await body(c, z.object({ target: z.string().min(1).max(300), identity: z.string().max(500).optional(), cols: z.number().int().optional(), rows: z.number().int().optional() })); return c.json(await term().quickConnect(b)); });
   /* SSH 키(PEM): ~/.ssh 에 그대로 두고 보기·가져오기·권한 고치기·에이전트에 넣기(지우기는 없음) */
   const keyUse = (path: string) => term().groups().flatMap((g) => (g.items ?? []).filter((it) => it.identity && expandKeyPath(it.identity) === path).map((it) => `${g.name} › ${it.name}`));
   const keyErr = (e: unknown) => new HttpError(400, e instanceof Error ? e.message : String(e));

@@ -25,6 +25,8 @@ const KV = 'terminal_groups';
 /** tmux 로 살아 있는 터미널의 이름·그룹 등(서버가 다시 뜨면 이걸로 되찾는다) */
 const KV_SESSIONS = 'terminal_sessions';
 const KV_SNIPPETS = 'terminal_snippets';
+/** 빠른 연결로 연 터미널이 들어가는 그룹 */
+export const QUICK_GROUP = 'tg-quick';
 
 /** node-pty 의 필요한 모양만(테스트에서 가짜를 넣을 수 있게) */
 export interface Pty {
@@ -254,9 +256,20 @@ export class TerminalManager {
     return n;
   }
 
-  async create(input: { groupId: string; name?: string; cols?: number; rows?: number; presetId?: string }): Promise<TerminalView> {
+  /** 빠른 연결: 저장하지 않은 SSH 대상으로 바로 연다(「빠른 연결」 그룹 — 없으면 만든다) */
+  async quickConnect(input: { target: string; identity?: string; cols?: number; rows?: number }): Promise<TerminalView> {
+    try { parseTarget(input.target); } catch { throw new TermError('「{name}」 접속 대상이 올바르지 않습니다(예: deploy@10.0.0.5:22 · ~/.ssh/config 별칭)', 400, { name: input.target }); }
+    let g = this.groups().find((x) => x.id === QUICK_GROUP);
+    if (!g) {
+      g = { id: QUICK_GROUP, name: '빠른 연결', cwd: homedir(), order: -1 };
+      this.saveGroups([g, ...this.groups()]);
+    }
+    return this.create({ groupId: g.id, cols: input.cols, rows: input.rows, adhoc: { id: 'adhoc', name: input.target.trim(), kind: 'ssh', target: input.target.trim(), identity: input.identity?.trim() || undefined } });
+  }
+
+  async create(input: { groupId: string; name?: string; cols?: number; rows?: number; presetId?: string; adhoc?: TerminalPreset }): Promise<TerminalView> {
     const g = this.group(input.groupId);
-    const preset = input.presetId ? (g.items ?? []).find((x) => x.id === input.presetId) : undefined;
+    const preset = input.adhoc ?? (input.presetId ? (g.items ?? []).find((x) => x.id === input.presetId) : undefined);
     if (input.presetId && !preset) throw new TermError('저장된 터미널이 없습니다', 404);
     await this.spawner();
     let cwd: string;
@@ -291,7 +304,7 @@ export class TerminalManager {
         pid = Number(this.tmux.run(['display-message', '-p', '-t', id, '#{pane_pid}']).out.trim()) || 0;
       } else log.warn(`tmux 세션을 만들지 못해 직접 셸로 엽니다: ${r.out}`);
     }
-    const view: TerminalView = { id, groupId: g.id, seq: n, name: input.name?.trim() || preset?.name || `${g.name} ${n}`, cwd, pid, alive: true, exitCode: null, createdAt: new Date().toISOString(), cols, rows, presetId: preset?.id ?? null, kind, target: kind === 'local' ? null : preset!.target!.trim(), forward: kind === 'tunnel' ? preset!.forward!.trim() : null };
+    const view: TerminalView = { id, groupId: g.id, seq: n, name: input.name?.trim() || preset?.name || `${g.name} ${n}`, cwd, pid, alive: true, exitCode: null, createdAt: new Date().toISOString(), cols, rows, presetId: input.adhoc ? null : preset?.id ?? null, kind, target: kind === 'local' ? null : preset!.target!.trim(), forward: kind === 'tunnel' ? preset!.forward!.trim() : null };
     const l: Live = { view, pty: null, buf: '', subs: new Set(), tmux: useTmux, argv, identity: preset?.identity?.trim() || undefined };
     this.live.set(id, l);
     await this.connect(l, shell);
