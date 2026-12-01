@@ -16,7 +16,7 @@ h2 { font-size: 28px; margin: 64px 0 16px; }
 .btn.primary { background: var(--teal); border-color: var(--teal); color: #fff; }
 .small { font-size: 14px; color: var(--muted); }
 .shot { width: 100%; max-width: 1000px; margin-top: 32px; border-radius: 12px; border: 1px solid var(--line); box-shadow: 0 20px 60px rgba(11, 116, 128, 0.15); }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-top: 48px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 48px; }
 .grid article { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
 .grid h3 { margin: 0 0 6px; font-size: 17px; }
 .grid h3::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 8px; background: var(--honey); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }

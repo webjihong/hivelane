@@ -5,6 +5,20 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3).
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.2.0 — 2026-12-01
+
+### Organizations (workspaces)
+- Split unrelated work into **organizations**. Each one has its own **Lead** (conversation, session, brief, model), **standing and task teams**, **projects**, **proposals** and **Lead memory**. Records search, timelines and change history default to the current organization; the Lead looks across all of them only when you ask for "all". The resource engine, AI accounts, notification channels, terminals and shared tools stay common.
+- **Switcher:** colored squares at the top of the far-left strip, **⌘1–9**, a picker at the top of the list on phones, and **Overview** (working teams, questions waiting for you, CPU/memory and today's cost per organization — never their content). Notifications show the organization name and open in it.
+- **Per-organization priority:** a priority weight (100 = normal), "urgent goes first regardless of organization" (on by default) and "guarantee at least one team" (on by default; not in the red zone) — set in Settings › Organizations.
+- **Between organizations:** blocked by default. A Lead forwards a message to another organization's Lead (`forward_to_org`) only when you tell it to, and can't act on other organizations' teams. Memory can be **Shared** (read by every Lead, deleted only by you).
+- **Split for the first time — Settings › Organizations › "Back up and split":** nothing changes until you press it. Before splitting, the **database is backed up automatically** (`~/.hivelane/backups/pre-orgs-….db`), the current Lead writes a summary of ongoing and pending work (kept as a file) and continues in a new session, and the assignment happens in one transaction. It waits while teams are working. **You can undo it any time with "Merge organizations"** (which backs up again first) or by restoring the backup.
+- Remote (phone): switching, overview, answering and talking to the Lead. Creating, moving, splitting and merging organizations are Mac-only.
+- Upgrading is safe: on first start everything goes into one organization and works exactly as before.
+
+### Image generation for teams
+- New team tool **image_generate**: teams create PNGs (icons, sprites, concept art) with **Codex on this Mac, signed in with your ChatGPT subscription** — no API key. Files are saved only inside the team's work folder; Codex runs read-only; per-call and daily limits, a time limit and one-at-a-time queueing; clear messages for usage limits and `codex login`. Every call is logged on the team page. Turn it on in Settings › Image generation (Codex).
+
 ## 1.1.1 — 2026-12-01
 
 ### Added

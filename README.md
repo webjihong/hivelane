@@ -121,7 +121,15 @@ The **Terminal** icon on the far left (under AI) opens a terminal that lives in 
 
 For details, see [User guide › Terminal](docs/GUIDE.md#10-terminal).
 
-### 10. And more
+### 10. Organizations: one Lead per area of work
+
+Keep unrelated work apart — say, your company platform and a side game. Each **organization** has its own Lead, standing and task teams, projects and Lead memory, and its records search stays inside it, so nothing leaks between them and no tokens are wasted on context that doesn't matter. Switch with the colored squares on the far left (⌘1–9), see every organization's progress at a glance in **Overview**, and give each one its own **priority policy** (weight, "urgent goes first", "at least one team"). The resource engine, AI accounts and notifications stay shared.
+
+The first split is a button — Settings › Organizations › **Back up and split** — and it **backs up the database first**; **Merge organizations** undoes it. See [User guide › Organizations](docs/GUIDE.md#12-organizations-workspaces).
+
+### 11. And more
+
+- **Image generation for teams**: teams can create icons, sprites and concept art with Codex on your Mac (ChatGPT subscription, no API key), saved straight into their work folder. See [User guide › Image generation](docs/GUIDE.md#11-image-generation-codex).
 
 - **PRs, repositories, scripts**: See checks and reviews on open PRs and merge them, and run frequently used terminal commands with a button (from your phone, too).
 - **Safety rails**: Teams can't write outside their own working folder, and dangerous commands like `git push --force` and `rm -rf` are blocked. Production database and deploy commands only run after **human approval**. Commits and pushes must be allowed per project.
