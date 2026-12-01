@@ -19,6 +19,9 @@ const SHOTS = [
   { file: 'team-detail.png', hash: `#team-${T.pay}/detail`, w: 1440, h: 900 },
   { file: 'standing-team.png', hash: `#team-${T.ops}`, w: 1440, h: 900 },
   { file: 'backup.png', hash: '#settings/backup', w: 1440, h: 900 },
+  { file: 'orgs.png', hash: '#orgs', w: 1440, h: 900 },
+  { file: 'team-finish.png', hash: `#team-${T.coupon}`, w: 1440, h: 900 },
+  { file: 'image-gen.png', hash: '#settings/images', w: 1440, h: 900 },
   { file: 'mobile.png', hash: '#now', w: 390, h: 844, mobile: true },
   { file: 'mobile-team.png', hash: `#team-${T.pay}`, w: 390, h: 844, mobile: true },
 ];

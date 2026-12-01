@@ -20,7 +20,8 @@
 ```
 
 - **Channel dots**: blinking green = working · red = needs your decision / failed / down · yellow circle = paused · dotted = queued · gray = idle. The number next to it is unread replies.
-- **Phone**: the first screen is the channel list. The bottom tabs are Chat · PR · Scripts · Settings.
+- **Far-left strip**: **AI** (this screen) with your **organizations** right under it (colored squares, ⌘1–9; a green ring means that organization is working) and **Terminal**. See [12. Organizations](#12-organizations-workspaces).
+- **Phone**: the first screen is the channel list (pick the organization at the top). The bottom tabs are Chat · PR · Terminal · Scripts · Settings.
 
 ### Inbox
 
@@ -191,6 +192,8 @@ The icon strip on the far left switches between **AI** (Lead, teams, everything 
 
 ## 11. Image generation (Codex)
 
+<img src="images/en/image-gen.png" alt="Settings › Image generation (Codex)" width="900" />
+
 Teams can create images (icons, sprites, concept art…) with the **image_generate** tool. The drawing is done by **Codex on this Mac, signed in with your ChatGPT subscription** — no API key.
 
 - **Turn it on:** Settings › **Image generation (Codex)** › *Enable image generation*. Choose who may use it (all teams, or selected projects and teams), a **daily limit** (all teams combined), a **per-call limit** and a **time limit**. The codex path is detected automatically (`/opt/homebrew/bin/codex` or the one inside the ChatGPT app); you can set it by hand. Teams get the tool from their next turn.
@@ -202,9 +205,11 @@ Teams can create images (icons, sprites, concept art…) with the **image_genera
 
 ## 12. Organizations (workspaces)
 
+<img src="images/en/orgs.png" alt="Organization switcher and Overview" width="900" />
+
 Split unrelated work — e.g. a company platform and a game — into **organizations**. Each organization has its own **Lead** (conversation, session, brief), **standing and task teams**, **projects**, **proposals** and **Lead memory**; searches, timelines and change history default to that organization. The resource engine, AI accounts, notification channels, terminals and shared tools (image generation) stay common.
 
-- **Switch:** the colored squares at the top of the far-left strip (⌘1–9). On a phone, use the organization picker at the top of the list. **▦ Overview** shows each organization's working teams, questions waiting for you, CPU/memory and today's cost — never their content. A link to another organization's team (e.g. from a notification) switches automatically.
+- **Switch:** the colored squares at the top of the far-left strip (⌘1–9). On a phone, use the organization picker at the top of the list. **▦ Overview** shows each organization's working and active teams, questions waiting for you, CPU/memory and total cost — never their content — and ends with a **+ Create organization** card. A link to another organization's team (e.g. from a notification) switches automatically.
 - **Split for the first time:** Settings › **Organizations** › *Split into organizations*. Check the draft (organizations, project → organization, unassigned teams/proposals, Lead memory: an organization or **Shared**), then **Back up and split**. Nothing changes before you press it. The database is backed up to `~/.hivelane/backups/pre-orgs-….db`, the current Lead writes a summary of ongoing and pending work (kept as a file in the Lead folder) and continues in a new session; the other organizations' Leads start fresh. It waits if teams are working.
 - **Per-organization priority:** in each organization card — **priority weight** (100 = normal; higher starts first and is paused last), **urgent goes first regardless of organization** (on by default) and **guarantee at least one team** (if none of its teams is running, its team goes first when a slot opens; not in the red zone). Also the Lead model, auto-approve and the organization's **Lead brief**.
 - **Between organizations:** blocked by default. A Lead only forwards a message to another organization's Lead (`forward_to_org`) when you tell it to in that conversation, and searches everything only when you ask for "all".

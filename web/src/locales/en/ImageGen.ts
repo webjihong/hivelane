@@ -1,7 +1,7 @@
 /** 이미지 생성(Codex) — ImageGen.tsx · Team.tsx · App.tsx */
 export default {
   '이미지 생성(Codex)': 'Image generation (Codex)',
-  '{n}장': '{n} images',
+  '{n}장': '{n} image(s)',
   '팀이 image_generate 도구로 그림을 만듭니다 · 이 맥의 Codex(ChatGPT 구독 로그인) 사용 · API 키 없음': 'Teams create images with the image_generate tool · uses Codex on this Mac (ChatGPT subscription login) · no API key',
   '사용': 'Usage',
   '이미지 생성 켜기': 'Enable image generation',

@@ -65,4 +65,5 @@ export default {
   '만들기': 'Create',
   '만든 뒤 설정 › 조직에서 색·우선순위·총괄 지시서를 정합니다': 'Then set its color, priority and Lead brief in Settings › Organizations',
   '조직 만들기는 맥에서만 할 수 있습니다.': 'Creating organizations is only possible on the Mac.',
+  '진행 중 {n}@org': '{n} active',
 } as Record<string, string>;

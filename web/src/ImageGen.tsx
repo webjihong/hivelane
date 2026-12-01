@@ -5,7 +5,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { ImageGenConfig, ImageGenRecord, ImageGenView, StateSnapshot } from '../../shared/types.ts';
 import { locale, t } from './i18n.ts';
-import { act, api, toast } from './store.ts';
+import { act, api, snapshot, toast, useBox } from './store.ts';
 import { Section } from './ui.tsx';
 
 const when = (iso: string) => new Date(iso).toLocaleString(locale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -48,7 +48,9 @@ export function ImageRecords({ rows, teamNames }: { rows: ImageGenRecord[]; team
   );
 }
 
-export function ImageGenSection({ snap, ro }: { snap: StateSnapshot; ro: boolean }) {
+export function ImageGenSection({ snap: scoped, ro }: { snap: StateSnapshot; ro: boolean }) {
+  // 이미지 생성은 모든 조직 공통 설정 → 고른 조직만이 아니라 전체 프로젝트·팀을 보여 준다
+  const snap = useBox(snapshot) ?? scoped;
   const [v, setV] = useState<ImageGenView | null>(null);
   const [path, setPath] = useState('');
   const load = () => api<ImageGenView>('/api/image-gen').then((x) => { setV(x); setPath(x.config.codexPath ?? ''); }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), 'crit'));

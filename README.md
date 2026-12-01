@@ -71,6 +71,10 @@ Each team has its own channel where you can see, in real time, its stage (**Plan
 
 The **Inbox** gathers only **what needs your answer**, plus the teams that are working. You answer a team's question right there with option buttons. When answers or reports arrive, you're notified via macOS notifications, phone push notifications or Slack.
 
+<img src="docs/images/en/team-finish.png" alt="A task team that reported done, with an End task team button" width="900" />
+
+A task team that finishes doesn't close itself: you check the result and press **End task team** (in the team channel or the Lead chat), or just give the next instruction. Finished teams can be brought **back to task teams** later, and the Lead can create and merge GitHub PRs for you when you ask.
+
 ### 4. Standing teams, always on call
 
 <img src="docs/images/en/standing-team.png" alt="Asking a standing team (ops check team) directly and getting the conclusion first" width="900" />
@@ -123,13 +127,18 @@ For details, see [User guide › Terminal](docs/GUIDE.md#10-terminal).
 
 ### 10. Organizations: one Lead per area of work
 
+<img src="docs/images/en/orgs.png" alt="Organization switcher under the AI button and the Overview with a card per organization" width="900" />
+
 Keep unrelated work apart — say, your company platform and a side game. Each **organization** has its own Lead, standing and task teams, projects and Lead memory, and its records search stays inside it, so nothing leaks between them and no tokens are wasted on context that doesn't matter. Switch with the colored squares on the far left (⌘1–9), see every organization's progress at a glance in **Overview**, and give each one its own **priority policy** (weight, "urgent goes first", "at least one team"). The resource engine, AI accounts and notifications stay shared.
 
 The first split is a button — Settings › Organizations › **Back up and split** — and it **backs up the database first**; **Merge organizations** undoes it. See [User guide › Organizations](docs/GUIDE.md#12-organizations-workspaces).
 
 ### 11. And more
 
-- **Image generation for teams**: teams can create icons, sprites and concept art with Codex on your Mac (ChatGPT subscription, no API key), saved straight into their work folder. See [User guide › Image generation](docs/GUIDE.md#11-image-generation-codex).
+- **Image generation for teams**: teams can create icons, sprites and concept art with Codex on your Mac (ChatGPT subscription, no API key), saved straight into their work folder, with daily limits and a log per call. See [User guide › Image generation](docs/GUIDE.md#11-image-generation-codex).
+
+  <img src="docs/images/en/image-gen.png" alt="Settings › Image generation (Codex): enable, limits, who can use it, recent images" width="900" />
+- **Updates**: Hivelane checks for new versions; Homebrew installs update with one **Update now** button.
 
 - **PRs, repositories, scripts**: See checks and reviews on open PRs and merge them, and run frequently used terminal commands with a button (from your phone, too).
 - **Safety rails**: Teams can't write outside their own working folder, and dangerous commands like `git push --force` and `rm -rf` are blocked. Production database and deploy commands only run after **human approval**. Commits and pushes must be allowed per project.

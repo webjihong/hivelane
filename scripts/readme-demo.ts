@@ -81,4 +81,31 @@ store.addChat({ role: 'po', body: L(`**결론: 「큰 기능 팀」(PM · 개발
 store.addChat({ role: 'user', body: L('지금 팀들 상황 정리해 줘', 'Give me a status update on all teams') });
 store.addChat({ role: 'po', body: L(`**결론: 3개 팀 중 1개는 일하는 중, 1개는 답을 기다리고, 1개는 끝났습니다.**\n\n| 팀 | 상태 | 할 일 |\n|---|---|---|\n| ${pay.id} | 구현 중 | 2/5 |\n| ${csv.id} | 사람 확인 필요 | 2/3 |\n| ${done.id} | 완료 | 3/3 |\n\n- CSV 팀이 「상세 주소를 가릴지」 묻고 있습니다. 답해 주시면 바로 이어 갑니다.`, `**Conclusion: of 3 teams, 1 is working, 1 is waiting for your answer and 1 is done.**\n\n| Team | Status | Tasks |\n|---|---|---|\n| ${pay.id} | Building | 2/5 |\n| ${csv.id} | Needs you | 2/3 |\n| ${done.id} | Done | 3/3 |\n\n- The CSV team is asking whether to mask street details. Answer and it continues right away.`) });
 
-console.log(JSON.stringify({ pay: pay.id, csv: csv.id, done: done.id, ops: ops.id }));
+// 5) 완료 보고 → 「업무팀 작업종료」 확인을 기다리는 팀
+const coupon = team(L('쿠폰 만료 3일 전 알림 메일 보내기', 'Email customers 3 days before a coupon expires'), shop.id, 'tpl-dev', L('쿠폰 만료 3일 전에 알림 메일을 보내라. 하루 한 번, 중복 없이.', 'Send a reminder email 3 days before a coupon expires. Once a day, no duplicates.'));
+store.setChecklist(coupon.id, L(['만료 예정 쿠폰 조회', '메일 템플릿', '하루 한 번 작업 + 중복 방지', '테스트'], ['Query coupons about to expire', 'Email template', 'Daily job + no duplicates', 'Tests']));
+for (const i of [0, 1, 2, 3]) store.checkItem(coupon.id, i, true);
+const couponReport = L('**결론: 쿠폰 만료 3일 전 알림 메일이 매일 오전 9시에 나갑니다.**\n\n- 작업: `jobs/couponReminder.ts`(하루 한 번, 보낸 쿠폰은 기록해 중복 없음)\n- 메일 템플릿 `mail/coupon-expiring.html`\n- 테스트 8개 추가, 전체 통과', '**Conclusion: coupon-expiry reminders now go out every day at 9am.**\n\n- Job: `jobs/couponReminder.ts` (once a day, sent coupons are recorded so nothing is sent twice)\n- Email template `mail/coupon-expiring.html`\n- Added 8 tests, all passing');
+store.addMessage({ team_id: coupon.id, from_label: 'PM', to_label: 'PO', kind: 'report', body: couponReport });
+store.addSummary({ team_id: coupon.id, stage: '최종', body: couponReport });
+store.updateTeam(coupon.id, { state: 'waiting_human', stage: 4, cost_usd: 0.92, started_at: ago(95), question: JSON.stringify({ text: L('업무를 끝냈다고 보고했습니다. 결과를 확인하고 「업무팀 작업종료」를 누르면 끝난 팀으로 갑니다. 더 할 일이 있으면 그대로 지시하세요.', 'The team reported the work as done. Check the result and press “End task team” to move it to finished teams. If there is more to do, just give the next instruction.'), options: [L('업무팀 작업종료', 'End task team')], asked_at: ago(3), kind: 'close' }) });
+store.addChat({ role: 'event', body: L(`「${coupon.name}」 업무 완료 보고 · 결과를 확인하고 종료하세요`, `“${coupon.name}” reported done · check the result and end it`), team_id: coupon.id, tone: 'good', links: [{ label: L('업무팀 작업종료', 'End task team'), href: `action:finish-team:${coupon.id}` }, { label: L('팀 채널 열기', 'Open team channel'), href: `#team-${coupon.id}` }] });
+
+// 6) 조직: 쇼핑몰(지금까지의 것) · 게임 · 마케팅 — 조직마다 총괄·팀·기억이 따로
+store.updateOrg('o-default', { name: L('쇼핑몰', 'Shop'), color: '#e8833a' });
+const game = store.insertOrg({ name: L('게임', 'Game'), color: '#2f80ed' });
+store.insertOrg({ name: L('마케팅', 'Marketing'), color: '#16a085' });
+const gameRepo = store.insertProject({ name: 'planet-game', path: repo('planet-game'), base_ref: 'main', deps_strategy: 'none', heavy_patterns: [], blocked_patterns: [], memory_paths: [], default_template_id: 'tpl-dev', org_id: game.id });
+const art = orch.createStanding({ ...(EN ? { roles: store.getTemplate('tpl-ops')!.roles.map((r) => ({ ...r, name: r.key === 'pm' ? 'PM' : 'Artist' })) } : {}), name: L('아트 디렉션', 'Art direction'), project_id: gameRepo.id, template_id: 'tpl-ops', brief: L('게임 아이콘·스프라이트를 image_generate 로 만들고 스타일을 맞춘다.', 'Create game icons and sprites with image_generate and keep the style consistent.') });
+const level = team(L('1스테이지 보스 패턴 3종', 'Three boss patterns for stage 1'), gameRepo.id, 'tpl-dev', L('1스테이지 보스 공격 패턴 3가지를 만들어라.', 'Make three attack patterns for the stage 1 boss.'));
+store.updateTeam(level.id, { state: 'paused', pause_kind: 'user', paused_reason: L('데모', 'demo'), stage: 1, cost_usd: 0.41, started_at: ago(30) });
+// 이미지 생성(Codex) 켜기 + 기록
+store.setKv('image_gen', { enabled: true, codexPath: null, dailyLimit: 30, perCallMax: 4, timeoutSec: 300, scope: 'selected', projectIds: [gameRepo.id], teamIds: [] });
+const img = (min: number, prompt: string, files: string[], ms: number) => store.db.prepare('INSERT INTO image_gen_log (at, team_id, project_id, by, prompt, out_dir, files, n_requested, n_made, ms, ok, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)').run(ago(min), art.id, gameRepo.id, 'PM', prompt, 'Assets/Art/Inbox', JSON.stringify(files), files.length, files.length, ms);
+img(42, 'Pixel-art mineral ore icon, dark rock with glowing teal crystal veins, transparent background', ['Assets/Art/Inbox/icon_ore_01.png'], 47_000);
+img(25, 'Same style: copper ore and gold ore icons, 32x32 look, transparent background', ['Assets/Art/Inbox/icon_ore_copper.png', 'Assets/Art/Inbox/icon_ore_gold.png'], 88_000);
+img(8, 'Drill upgrade icon set, level 1 to 3, matching the ore icons', ['Assets/Art/Inbox/icon_drill_1.png', 'Assets/Art/Inbox/icon_drill_2.png', 'Assets/Art/Inbox/icon_drill_3.png'], 131_000);
+store.addChat({ role: 'po', body: L('**결론: 아트 디렉션 팀이 광물 아이콘 3종과 드릴 업그레이드 아이콘을 만들었습니다.**\n\n- 저장: `Assets/Art/Inbox/`(투명 PNG)\n- 같은 스타일로 맞추려고 첫 아이콘을 참조로 넣었습니다', '**Conclusion: the Art direction team made three ore icons and the drill upgrade icons.**\n\n- Saved to `Assets/Art/Inbox/` (transparent PNG)\n- The first icon was used as a reference to keep the style consistent'), org_id: game.id });
+store.setKv('orgs_migrated', { at: ago(600), orgs: { A: 'o-default', B: game.id } });
+
+console.log(JSON.stringify({ pay: pay.id, csv: csv.id, done: done.id, ops: ops.id, coupon: coupon.id, art: art.id }));

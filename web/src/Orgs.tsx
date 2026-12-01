@@ -93,7 +93,7 @@ export function OrgsOverview({ full }: { full: StateSnapshot }) {
               <b>{o.name}</b>
               <span className="org-stats">
                 <span>{t('일하는 팀 {n}', { n: running })}</span>
-                <span>{t('진행 중 {n}', { n: active })}</span>
+                <span>{t('진행 중 {n}@org', { n: active })}</span>
                 <span className={need ? 'hot' : ''}>{t('내 답 필요 {n}', { n: need })}</span>
                 <span>CPU {Math.round(use?.cpu ?? 0)}% · {t('메모리 {m}MB', { m: Math.round(use?.rss ?? 0) })}</span>
                 <span title={t('진행 중·최근 끝난 팀의 누적 비용')}>{t('누적 ${c}', { c: cost.toFixed(2) })}</span>
