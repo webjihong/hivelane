@@ -121,6 +121,16 @@ export function setOrg(id: string): void {
   void refreshChat();
 }
 
+/**
+ * 사용자가 조직을 고를 때(전환기·⌘1~9·목록 고르기). 팀 채널·터미널·전체 보기에 있었으면 그 조직의 「지금 볼 것」으로 간다
+ * (다른 조직 팀 채널에 머물면 화면이 그 팀의 조직으로 되돌아가 「눌러도 안 바뀌는」 것처럼 보였다)
+ */
+export function switchOrg(id: string): void {
+  const r = route.get();
+  if (r.name === 'team' || r.name === 'terminal' || r.name === 'orgs') go('#now');
+  setOrg(id);
+}
+
 /** 고른 조직 것만 남긴 상태(팀·제안·프로젝트·스크립트·PR). 터미널·자원·계정은 공통이라 그대로 */
 export function scopeSnap(s: StateSnapshot | null, org: string): StateSnapshot | null {
   if (!s?.orgs?.length) return s;

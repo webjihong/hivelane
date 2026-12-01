@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import type { Model, OrgMigrationDraft, OrgView, StateSnapshot } from '../../shared/types.ts';
 import { t } from './i18n.ts';
-import { act, api, currentOrg, go, refreshState, setOrg, snapshot, toast, useBox } from './store.ts';
+import { act, api, currentOrg, go, refreshState, setOrg, snapshot, switchOrg, toast, useBox } from './store.ts';
 import { Section } from './ui.tsx';
 
 const COLORS = ['#e8833a', '#2f80ed', '#16a085', '#8e44ad', '#c0392b', '#d4a017', '#27ae60', '#2c3e50'];
@@ -18,7 +18,7 @@ export function orgNeeds(snap: StateSnapshot, orgId: string): number {
 }
 
 /** 맨 왼쪽 아이콘 줄 위쪽: 조직 동그라미(⌘1~9) + 전체 보기 */
-export function OrgRail({ full, onPick }: { full: StateSnapshot; onPick?: () => void }) {
+export function OrgRail({ full }: { full: StateSnapshot }) {
   const cur = useBox(currentOrg);
   const orgs = full.orgs ?? [];
   useEffect(() => {
@@ -28,7 +28,7 @@ export function OrgRail({ full, onPick }: { full: StateSnapshot; onPick?: () => 
       const n = Number(e.key);
       if (!Number.isInteger(n) || n < 1 || n > orgs.length) return;
       e.preventDefault();
-      setOrg(orgs[n - 1]!.id);
+      switchOrg(orgs[n - 1]!.id);
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
@@ -39,7 +39,7 @@ export function OrgRail({ full, onPick }: { full: StateSnapshot; onPick?: () => 
       {orgs.map((o, i) => {
         const need = orgNeeds(full, o.id);
         return (
-          <button key={o.id} type="button" role="tab" aria-selected={cur === o.id} className={`org-dot${cur === o.id ? ' on' : ''}`} style={{ background: o.color }} title={`${o.name}${i < 9 ? ` (⌘${i + 1})` : ''}`} onClick={() => { setOrg(o.id); onPick?.(); }}>
+          <button key={o.id} type="button" role="tab" aria-selected={cur === o.id} className={`org-dot${cur === o.id ? ' on' : ''}`} style={{ background: o.color }} title={`${o.name}${i < 9 ? ` (⌘${i + 1})` : ''}`} onClick={() => switchOrg(o.id)}>
             {o.icon || initial(o.name)}
             {need > 0 && <span className="rail-badge">{need}</span>}
           </button>
@@ -61,7 +61,7 @@ export function OrgPicker() {
   return (
     <label className="org-pick" style={{ ['--oc' as string]: o.color }}>
       <span className="org-pick-dot" aria-hidden="true" />
-      <select value={o.id} onChange={(e) => setOrg(e.target.value)} aria-label={t('조직')}>
+      <select value={o.id} onChange={(e) => switchOrg(e.target.value)} aria-label={t('조직')}>
         {orgs.map((x) => <option key={x.id} value={x.id}>{x.name}{orgNeeds(full, x.id) ? ` (${orgNeeds(full, x.id)})` : ''}</option>)}
       </select>
     </label>
@@ -241,7 +241,7 @@ export function OtherOrgsNote({ full }: { full: StateSnapshot }) {
   if (!others.length) return null;
   return (
     <div className="org-other">
-      {others.map(({ o, n }) => <button key={o.id} type="button" className="org-other-b" style={{ ['--oc' as string]: o.color }} onClick={() => setOrg(o.id)}><span className="org-pick-dot" aria-hidden="true" />{t('「{name}」 내 답 필요 {n}', { name: o.name, n })}</button>)}
+      {others.map(({ o, n }) => <button key={o.id} type="button" className="org-other-b" style={{ ['--oc' as string]: o.color }} onClick={() => switchOrg(o.id)}><span className="org-pick-dot" aria-hidden="true" />{t('「{name}」 내 답 필요 {n}', { name: o.name, n })}</button>)}
     </div>
   );
 }

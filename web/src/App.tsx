@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { StateSnapshot } from '../../shared/types.ts';
 import { AgentDrawer } from './AgentDrawer.tsx';
 import { nowCount } from './chan.ts';
@@ -12,7 +12,7 @@ import { Sidebar } from './Sidebar.tsx';
 import { TeamChannel } from './TeamChannel.tsx';
 import { Templates } from './Templates.tsx';
 import { lastTerminalHash, TermMain, TermSidebar } from './Terminals.tsx';
-import { api, conn, currentOrg, go, openAgent, route, scopeSnap, setOrg, snapshot, toasts, useBox, type Route } from './store.ts';
+import { api, conn, currentOrg, openAgent, route, scopeSnap, setOrg, snapshot, toasts, useBox, type Route } from './store.ts';
 import { OrgRail, OrgSettings, OrgsOverview, OtherOrgsNote } from './Orgs.tsx';
 import { t } from './i18n.ts';
 
@@ -49,7 +49,7 @@ function Rail({ snap, full, r }: { snap: StateSnapshot; full: StateSnapshot; r: 
         {termOn && need > 0 && <span className="rail-badge">{need}</span>}
       </a>
       {/* 조직은 AI(총괄·팀) 쪽 구분이라 AI 아래에 붙인다 · 터미널은 조직과 무관(공통) */}
-      <OrgRail full={full} onPick={termOn ? () => go(aiHref()) : undefined} />
+      <OrgRail full={full} />
       <a href={termOn ? '#terminal' : lastTerminalHash()} className={`rail-btn${termOn ? ' on' : ''}`} title={t('터미널')} aria-current={termOn ? 'page' : undefined}>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M7 9l3 3-3 3M12.5 15H17" /></svg>
         <span>{t('터미널')}</span>
@@ -98,12 +98,18 @@ export function App() {
   // 화면은 고른 조직 것만(팀·제안·프로젝트·스크립트·PR). 터미널·자원·계정은 공통
   const snap = useMemo(() => scopeSnap(full, org), [full, org]);
   const r = useBox(route);
-  // 다른 조직의 팀 링크(알림 등)를 열면 그 조직으로 · 보관된 조직을 보고 있었으면 첫 조직으로
+  // 다른 조직의 팀 링크(알림 등)를 열면 그 조직으로 — 팀 채널에 「들어갈 때」 한 번만(사용자가 조직을 바꾸면 되돌리지 않는다)
+  const alignedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!full?.orgs?.length) return;
-    if (r.name === 'team') { const tm = full.teams.find((x) => x.id === r.id); if (tm && (tm.org_id ?? 'o-default') !== org) setOrg(tm.org_id ?? 'o-default'); }
-    if (!full.orgs.some((o) => o.id === org)) setOrg(full.orgs[0]!.id);
-  }, [r, full, org]);
+    if (r.name !== 'team') { alignedFor.current = null; return; }
+    if (alignedFor.current === r.id) return;
+    const tm = full?.teams.find((x) => x.id === r.id);
+    if (!tm) return;
+    alignedFor.current = r.id;
+    if ((tm.org_id ?? 'o-default') !== currentOrg.get()) setOrg(tm.org_id ?? 'o-default');
+  }, [r, full]);
+  // 보관된(없는) 조직을 보고 있었으면 첫 조직으로
+  useEffect(() => { if (full?.orgs?.length && !full.orgs.some((o) => o.id === org)) setOrg(full.orgs[0]!.id); }, [full, org]);
   const agent = useBox(openAgent);
   const c = useBox(conn);
   const mobile = useMobile();
