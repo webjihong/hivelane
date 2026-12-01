@@ -10,4 +10,5 @@ export default {
   '업무팀으로 복귀': 'Back to task teams',
   '끝난 팀입니다.': 'This team has finished.',
   '이어서 하려면 총괄에게 새 업무로 맡기세요.': 'To continue, hand it to the Lead as new work.',
+  '업무팀 작업종료': 'End task team',
 } as Record<string, string>;
