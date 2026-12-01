@@ -11,6 +11,7 @@ import { Scripts } from './Scripts.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { TeamChannel } from './TeamChannel.tsx';
 import { Templates } from './Templates.tsx';
+import { lastTerminalHash, TermMain, TermSidebar } from './Terminals.tsx';
 import { api, conn, openAgent, route, snapshot, toasts, useBox, type Route } from './store.ts';
 import { t } from './i18n.ts';
 
@@ -31,15 +32,40 @@ function Toasts() {
 }
 
 /** 휴대폰 하단 탭: 대화(채널 목록) · PR · 설정 */
+/** 맨 왼쪽 아이콘 줄(데스크톱): AI(대화·팀) · 터미널 — 슬랙의 작업 공간 줄처럼 왼쪽 목록을 바꾼다 */
+const AI_LAST = 'hl.ai.last';
+function Rail({ snap, r }: { snap: StateSnapshot; r: Route }) {
+  const termOn = r.name === 'terminal';
+  useEffect(() => { if (!termOn) { try { localStorage.setItem(AI_LAST, location.hash || '#now'); } catch { /* 저장 안 됨 */ } } }, [termOn, r]);
+  const aiHref = () => { try { return localStorage.getItem(AI_LAST) || '#now'; } catch { return '#now'; } };
+  const { need } = nowCount(snap);
+  const live = snap.terminals?.terminals.filter((v) => v.alive).length ?? 0;
+  return (
+    <nav className="rail" aria-label={t('작업 공간')}>
+      <a href={termOn ? aiHref() : '#now'} className={`rail-btn${termOn ? '' : ' on'}`} title={t('AI 팀')} aria-current={termOn ? undefined : 'page'}>
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><g strokeLinejoin="round" strokeWidth="1.6"><polygon points="7.6,4.2 10.9,6.1 10.9,9.9 7.6,11.8 4.3,9.9 4.3,6.1" fill="none" stroke="currentColor" /><polygon points="16.4,4.2 19.7,6.1 19.7,9.9 16.4,11.8 13.1,9.9 13.1,6.1" fill="none" stroke="currentColor" /><polygon points="12,11.8 15.3,13.7 15.3,17.5 12,19.4 8.7,17.5 8.7,13.7" fill="#F2B33D" stroke="#F2B33D" /></g></svg>
+        <span>AI</span>
+        {termOn && need > 0 && <span className="rail-badge">{need}</span>}
+      </a>
+      <a href={termOn ? '#terminal' : lastTerminalHash()} className={`rail-btn${termOn ? ' on' : ''}`} title={t('터미널')} aria-current={termOn ? 'page' : undefined}>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M7 9l3 3-3 3M12.5 15H17" /></svg>
+        <span>{t('터미널')}</span>
+        {live > 0 && <span className="rail-badge dim">{live}</span>}
+      </a>
+    </nav>
+  );
+}
+
 function BottomNav({ snap, r }: { snap: StateSnapshot; r: Route }) {
   const { need, news } = nowCount(snap);
-  const chatOn = !['prs', 'scripts', 'finished', 'settings', 'templates'].includes(r.name);
+  const chatOn = !['prs', 'scripts', 'finished', 'settings', 'templates', 'terminal'].includes(r.name);
   const runningScripts = snap.scripts.filter((s) => s.running_run_id).length;
   const openPrs = snap.prs.filter((p) => p.state === 'OPEN').length;
   return (
-    <nav className="bnav b4" aria-label={t('화면')}>
+    <nav className="bnav b5" aria-label={t('화면')}>
       <a href="#list" className={chatOn ? 'on' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" /></svg>{t('대화')}{need + news > 0 && <span className="badge">{need + news}</span>}</a>
       <a href="#prs" className={r.name === 'prs' ? 'on' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M6 8.5v7M18 15.5V10a3 3 0 0 0-3-3h-4" /></svg>PR{openPrs > 0 && <span className="badge dim">{openPrs}</span>}</a>
+      <a href={r.name === 'terminal' ? '#terminal' : lastTerminalHash()} className={r.name === 'terminal' ? 'on' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M7 9l3 3-3 3M12.5 15H17" /></svg>{t('터미널')}</a>
       <a href="#scripts" className={r.name === 'scripts' ? 'on' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 9l3 3-3 3M12 15h5" /></svg>{t('스크립트')}{runningScripts > 0 && <span className="badge dot" />}</a>
       <a href="#settings" className={r.name === 'settings' || r.name === 'templates' ? 'on' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>{t('설정')}</a>
     </nav>
@@ -94,7 +120,8 @@ export function App() {
   if (!snap) return <div className="boot muted">{c === 'down' ? t('서버에 연결하지 못했습니다 · 다시 시도 중') : t('불러오는 중…')}</div>;
 
   // 휴대폰: 첫 화면은 채널 목록. 데스크톱: 첫 화면은 「지금 볼 것」
-  const showList = mobile && (r.name === 'home' || r.name === 'list');
+  const term = r.name === 'terminal';
+  const showList = mobile && (r.name === 'home' || r.name === 'list' || (term && !r.id));
   let main: ReactElement;
   if (r.name === 'settings') { const tab = (['projects', 'standing', 'notify', 'remote', 'search', 'storage', 'display', 'accounts', 'backup'].includes(r.tab ?? '') ? r.tab : 'engine') as SettingsTab; main = <div className="page"><SettingsLayout cur={tab}><Settings snap={snap} tab={tab} /></SettingsLayout></div>; }
   else if (r.name === 'templates') main = <div className="page"><SettingsLayout cur="templates"><Templates snap={snap} /></SettingsLayout></div>;
@@ -103,13 +130,15 @@ export function App() {
   else if (r.name === 'prs') main = <div className="page"><PrSection key={r.focus ?? ''} snap={snap} focus={r.focus} /></div>;
   else if (r.name === 'po') main = <Chat snap={snap} />;
   else if (r.name === 'team') main = <TeamChannel key={r.id} id={r.id} snap={snap} detail={!!r.detail} />;
+  else if (r.name === 'terminal') main = <TermMain snap={snap} id={r.id} />;
   else main = <div className="page"><Now snap={snap} /></div>;
 
   return (
     <>
-      <div className={`app${mobile ? ' m' : ''}${showList ? ' m-list' : ''}`}>
-        {(!mobile || showList) && <Sidebar snap={snap} />}
-        {!showList && <main className="app-main">{mobile && r.name !== 'po' && r.name !== 'team' && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
+      <div className={`app${mobile ? ' m' : ' has-rail'}${showList ? ' m-list' : ''}${term ? ' is-term' : ''}`}>
+        {!mobile && <Rail snap={snap} r={r} />}
+        {(!mobile || showList) && (term ? <TermSidebar snap={snap} cur={r.id} /> : <Sidebar snap={snap} />)}
+        {!showList && <main className="app-main">{mobile && r.name !== 'po' && r.name !== 'team' && !term && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
       </div>
       {mobile && <BottomNav snap={snap} r={r} />}
       {agent && <AgentDrawer key={agent} id={agent} snap={snap} />}

@@ -26,6 +26,8 @@ import { Orchestrator } from './teams/orchestrator.ts';
 import { createApp } from './http/app.ts';
 import { applyPendingRestore, BackupManager } from './backup/index.ts';
 import { UpdateChecker } from './updates.ts';
+import { TerminalManager } from './terminals.ts';
+import { attachTerminalWs } from './http/termws.ts';
 
 const cfg = loadConfig();
 ensureDirs(cfg);
@@ -90,7 +92,9 @@ backups.start();
 // 새 버전 확인(GitHub 최신 릴리스, 시작 때·6시간마다) → 화면·메뉴 막대에 안내, 버전마다 알림 한 번
 const updates = new UpdateChecker({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'update' }), notify: (title, body) => void notifier.send({ title, body, level: 'info', url: '/#home', tag: 'update' }) });
 updates.start();
-const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, accounts, backups, updates });
+// 터미널(node-pty) — 그룹은 설정에 남고, 터미널은 서버가 켜져 있는 동안만
+const terminals = new TerminalManager({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'terminals' }) });
+const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, accounts, backups, updates, terminals });
 const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (info) => {
   log.info(`Hivelane 관제실 http://${cfg.host}:${info.port} · 데이터 ${cfg.home}`);
 });
@@ -98,6 +102,8 @@ const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (
 const remoteServer = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: cfg.remotePort }, (info) => {
   log.info(`원격(tailscale serve) 리스너 127.0.0.1:${info.port}`);
 });
+// 터미널 입출력(WebSocket) — 두 리스너 모두(원격은 주인 계정만)
+attachTerminalWs([server as unknown as import('node:http').Server, remoteServer as unknown as import('node:http').Server], { store, terminals, port: cfg.port, remotePort: cfg.remotePort });
 
 // 맥이 잠들면 팀이 멈춘다: 서버가 살아 있는 동안 잠자기 방지(전원 연결 시)
 let caffeinate: ChildProcess | null = null;
@@ -112,7 +118,8 @@ if (underLaunchd) {
   const updTimer = setInterval(() => {
     const next = diskVersion();
     if (next === VERSION || next === '0.0.0') return;
-    const busy = store.listTeams("state IN ('running','reviving')").length > 0 || po.busy;
+    // 열린 터미널도 「일하는 중」 — 다시 시작하면 셸이 꺼진다
+    const busy = store.listTeams("state IN ('running','reviving')").length > 0 || po.busy || terminals.aliveCount() > 0;
     if (busy) return;
     log.info(`새 버전 ${next} 감지(지금 ${VERSION}) · 일하는 팀이 없어 다시 시작`);
     clearInterval(updTimer);
@@ -127,6 +134,7 @@ async function shutdown(sig: string) {
   log.info(`${sig} 받음 · 종료`);
   engine.stop();
   updates.stop();
+  terminals.stopAll();
   ollama.stop();
   backups.stop();
   caffeinate?.kill();

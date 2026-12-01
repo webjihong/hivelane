@@ -319,6 +319,25 @@ export interface ScriptView {
   last_run: ScriptRunView | null;
 }
 
+/** 터미널 그룹: 이름 + 시작 폴더(그룹의 「+ 터미널」은 이 폴더에서 시작) */
+export interface TerminalGroup { id: string; name: string; cwd: string; order: number }
+/** 서버가 들고 있는 터미널 하나(서버가 다시 시작하면 사라진다) */
+export interface TerminalView {
+  id: string;
+  groupId: string;
+  /** 그룹 안 번호(기본 이름에 붙는다) */
+  seq: number;
+  name: string;
+  cwd: string;
+  pid: number;
+  alive: boolean;
+  exitCode: number | null;
+  createdAt: string;
+  cols: number;
+  rows: number;
+}
+export interface TerminalsView { groups: TerminalGroup[]; terminals: TerminalView[]; /** node-pty 를 못 불러왔으면 이유 */ unavailable: string | null }
+
 /** 설치 방식: Homebrew cask · DMG 로 옮긴 맥 앱 · 저장소에서 직접 */
 export type InstallKind = 'brew' | 'app' | 'source';
 
@@ -339,6 +358,8 @@ export interface StateSnapshot {
   version: string;
   /** 새 버전 확인(없으면 아직 확인 기능이 없는 서버) */
   update?: UpdateView;
+  /** 터미널 그룹·열린 터미널(없으면 터미널 기능이 없는 옛 서버) */
+  terminals?: TerminalsView;
   access: 'local' | 'remote';
   settings: Settings;
   resource: ResourceView;

@@ -9,6 +9,7 @@ import type { AuthLogin } from '../po/auth.ts';
 import type { AccountManager } from '../accounts.ts';
 import type { BackupManager } from '../backup/index.ts';
 import type { UpdateChecker } from '../updates.ts';
+import { TermError, type TerminalManager } from '../terminals.ts';
 import type { GitCleanWatcher } from '../projects/cleanwatch.ts';
 import { readPatch } from '../projects/archive.ts';
 import { run } from '../util.ts';
@@ -37,7 +38,7 @@ import type { Priority, StateSnapshot, TemplateRole } from '../../shared/types.t
 
 const log = logger('http');
 
-export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoAgent; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; auth?: AuthLogin; gitClean?: GitCleanWatcher; ollama?: OllamaManager; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker }
+export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoAgent; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; auth?: AuthLogin; gitClean?: GitCleanWatcher; ollama?: OllamaManager; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager }
 type Env = { Bindings: HttpBindings; Variables: { access: 'local' | 'remote'; login: string | null } };
 
 /** 지시·답·총괄 대화 한 번에 보낼 수 있는 글자 수(긴 로그·명세 붙여넣기도 되게) · 상시 지시서 */
@@ -128,6 +129,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.onError((e, c) => {
     if (e instanceof HttpError) return c.json({ error: e.message }, e.status);
     if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
+    if (e instanceof TermError) return c.json({ error: st(e.key, e.vars) }, e.status);
     if (e instanceof z.ZodError) return c.json({ error: st('입력값이 올바르지 않습니다'), detail: e.issues.map((i) => `${i.path.join('.')}: ${i.message}`) }, 400);
     log.error(`${c.req.method} ${c.req.path}`, e);
     return c.json({ error: e instanceof Error ? e.message : st('서버 오류') }, 500);
@@ -138,7 +140,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   /* ---------- 상태·스트림 ---------- */
   app.get('/api/state', (c) => {
     const snap: StateSnapshot = {
-      version: VERSION, update: d.updates?.view(), access: c.get('access'), settings: store.getSettings(), resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(),
+      version: VERSION, update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings: store.getSettings(), resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(),
       teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id) })), finishedCount: store.finishedCount(), proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, vapidPublicKey: notifier.vapidPublicKey(),
     };
     return c.json(snap);
@@ -562,6 +564,17 @@ export function createApp(d: AppDeps): Hono<Env> {
   /* ---------- 새 버전 ---------- */
   app.get('/api/update', (c) => { if (!d.updates) throw new HttpError(404, 'no update checker'); return c.json(d.updates.view()); });
   app.post('/api/update/check', async (c) => { if (!d.updates) throw new HttpError(404, 'no update checker'); return c.json(await d.updates.check()); });
+
+  /* ---------- 터미널(원격도 주인 계정이면 입력 허용 — 사람이 직접 고른 정책) ---------- */
+  const term = () => { if (!d.terminals) throw new HttpError(404, st('터미널을 쓸 수 없는 서버입니다')); return d.terminals; };
+  app.get('/api/terminals', (c) => c.json(term().view()));
+  app.post('/api/terminal-groups', async (c) => { const b = await body(c, z.object({ name: z.string().min(1).max(60), cwd: z.string().max(1000).nullable().optional() })); return c.json(term().createGroup(b)); });
+  app.put('/api/terminal-groups/:id', async (c) => { const b = await body(c, z.object({ name: z.string().min(1).max(60).optional(), cwd: z.string().max(1000).nullable().optional() })); return c.json(term().updateGroup(c.req.param('id'), b)); });
+  app.delete('/api/terminal-groups/:id', (c) => { term().deleteGroup(c.req.param('id')); return c.json({ ok: true }); });
+  app.post('/api/terminal-groups/order', async (c) => { const b = await body(c, z.object({ ids: z.array(z.string().max(40)).max(200) })); term().reorderGroups(b.ids); return c.json({ ok: true }); });
+  app.post('/api/terminals', async (c) => { const b = await body(c, z.object({ groupId: z.string().max(40), name: z.string().max(60).optional(), cols: z.number().int().optional(), rows: z.number().int().optional() })); return c.json(await term().create(b)); });
+  app.put('/api/terminals/:id', async (c) => { const b = await body(c, z.object({ name: z.string().min(1).max(60) })); return c.json(term().rename(c.req.param('id'), b.name)); });
+  app.delete('/api/terminals/:id', (c) => { term().close(c.req.param('id')); return c.json({ ok: true }); });
 
   /* ---------- 화면 ---------- */
   if (existsSync(cfg.webDist)) {
