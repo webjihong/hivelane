@@ -4,6 +4,7 @@ import type { AuthLoginView, PrView, RepoView, StateSnapshot, TeamView } from '.
 import { GitCleanPanel } from './GitClean.tsx';
 import { DOT_LABEL, dotOf, isActiveTask, isDoneTask, isStandingCh, nowCount, sideNote } from './chan.ts';
 import { act, api, clock, conn, refreshState, route, useBox, type Route } from './store.ts';
+import { OrgPicker } from './Orgs.tsx';
 import { locale, t, tn } from './i18n.ts';
 
 const ZONE = { green: t('여유'), yellow: t('주의'), red: t('과부하') } as const;
@@ -233,6 +234,7 @@ export function Sidebar({ snap }: { snap: StateSnapshot }) {
 
   return (
     <nav className="sb" aria-label={t('채널')}>
+      <OrgPicker />
       <div className="sb-top">
         <a href="#now" className="sb-logo" aria-label={t('Hivelane 지금 볼 것')}>
           <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><g strokeLinejoin="round" strokeWidth="1.6"><polygon points="7.6,4.2 10.9,6.1 10.9,9.9 7.6,11.8 4.3,9.9 4.3,6.1" fill="none" stroke="#7FC8C8" /><polygon points="16.4,4.2 19.7,6.1 19.7,9.9 16.4,11.8 13.1,9.9 13.1,6.1" fill="none" stroke="#7FC8C8" /><polygon points="12,11.8 15.3,13.7 15.3,17.5 12,19.4 8.7,17.5 8.7,13.7" fill="#F2B33D" stroke="#F2B33D" /></g></svg>

@@ -101,8 +101,8 @@ export class Orchestrator {
 
   private createFromProposalTx(proposalId: string, p: NonNullable<ReturnType<Store['getProposal']>>, roles: TemplateRole[], projectId: string | null, priority: Priority, budget: number | null): TeamRow {
     const { store } = this.deps;
-    const task = store.insertTask({ project_id: projectId, title: p.title, instruction: p.instruction, brief: p.brief, priority, template_id: p.template_id, budget_usd: budget });
-    const team = store.insertTeam({ task_id: task.id, project_id: projectId, name: p.title, managed_by: 'po', lifetime: 'task', state: 'queued', priority, budget_usd: budget });
+    const task = store.insertTask({ org_id: p.org_id ?? null, project_id: projectId, title: p.title, instruction: p.instruction, brief: p.brief, priority, template_id: p.template_id, budget_usd: budget });
+    const team = store.insertTeam({ org_id: p.org_id ?? null, task_id: task.id, project_id: projectId, name: p.title, managed_by: 'po', lifetime: 'task', state: 'queued', priority, budget_usd: budget });
     this.createAgents(team, roles, store.getProject(projectId), false, '');
     store.updateProposal(proposalId, { status: 'approved', task_id: task.id, roles, priority, project_id: projectId, budget_usd: budget });
     store.addMessage({ team_id: team.id, from_label: 'PO', to_label: 'PM', kind: 'instruction', body: p.brief });
@@ -111,12 +111,12 @@ export class Orchestrator {
     return team;
   }
 
-  createStanding(input: { name: string; project_id: string | null; template_id: string | null; roles?: TemplateRole[]; brief: string; check_command?: string | null; check_interval_sec?: number | null; readable_team_ids?: string[] }): TeamRow {
+  createStanding(input: { org_id?: string | null; name: string; project_id: string | null; template_id: string | null; roles?: TemplateRole[]; brief: string; check_command?: string | null; check_interval_sec?: number | null; readable_team_ids?: string[] }): TeamRow {
     const { store } = this.deps;
     const tplId = store.getTemplate(input.template_id) ? input.template_id : input.roles ? null : 'tpl-ops';
     const roles = normalizeRoles(input.roles ?? store.getTemplate(input.template_id)?.roles ?? store.getTemplate('tpl-ops')!.roles);
     const team = store.insertTeam({
-      name: input.name, project_id: input.project_id, managed_by: 'user', lifetime: 'standing', standing_brief: input.brief, state: 'idle', priority: 'urgent',
+      org_id: input.org_id ?? null, name: input.name, project_id: input.project_id, managed_by: 'user', lifetime: 'standing', standing_brief: input.brief, state: 'idle', priority: 'urgent',
       check_command: input.check_command || null, check_interval_sec: input.check_interval_sec || null, readable_team_ids: JSON.stringify(input.readable_team_ids ?? []),
     });
     this.createAgents(team, roles, store.getProject(input.project_id), true, input.brief);
@@ -590,6 +590,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
 
   private readTeamRecords(teamId: string, otherId: string, q: string): string {
     const { store } = this.deps;
+    if (store.orgOfTeam(otherId) !== store.orgOfTeam(teamId)) return '다른 조직의 팀 기록은 읽을 수 없다.';
     const allowed = parseJson<string[]>(store.getTeam(teamId)?.readable_team_ids, []);
     if (!allowed.includes(otherId)) return `팀 ${otherId} 의 기록은 읽을 수 없다(허용 목록: ${allowed.join(', ') || '없음'}).`;
     const d = store.teamDetail(otherId);

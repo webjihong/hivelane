@@ -95,4 +95,12 @@ export default {
   '저장소에서 git pull 후 npm run service:restart 를 실행하세요.': 'In the repository, run git pull and then npm run service:restart.',
   'Homebrew 로 설치한 경우에만 앱에서 바로 업데이트할 수 있습니다': 'Updating from the app only works when Hivelane was installed with Homebrew',
   'brew 를 찾지 못했습니다(/opt/homebrew/bin/brew)': 'Could not find brew (/opt/homebrew/bin/brew)',
+  '조직이 없습니다': 'No such organization',
+  '첫 조직은 보관할 수 없습니다': 'The first organization cannot be archived',
+  '프로젝트·팀이 남아 있는 조직은 보관할 수 없습니다. 먼저 다른 조직으로 옮기세요.': 'An organization that still has projects or teams cannot be archived. Move them to another organization first.',
+  '프로젝트가 있는 팀은 프로젝트를 옮기면 함께 옮겨집니다': 'Teams with a project move together with their project',
+  '이미 나눴습니다. 다시 나누려면 먼저 「조직 합치기」를 하세요.': 'Already split. To split again, first use “Merge organizations”.',
+  '일하는 팀·총괄이 있어 나누지 않았습니다({n}팀). 일이 끝난 뒤 다시 누르세요.': 'Not split because teams or the Lead are working ({n} teams). Try again when they finish.',
+  '조직을 나눴습니다 · 백업 {backup} · 이전 대화 요약 {file}': 'Organizations split · backup {backup} · summary of the previous conversation {file}',
+  '일하는 팀·총괄이 있어 합치지 않았습니다. 일이 끝난 뒤 다시 누르세요.': 'Not merged because teams or the Lead are working. Try again when they finish.',
 } as Record<string, string>;

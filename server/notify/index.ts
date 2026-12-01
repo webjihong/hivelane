@@ -67,6 +67,14 @@ export class AppNotifier implements Notifier {
     try { names = this.store.teamNames(); } catch { /* DB 없음 */ }
     const look = (id: string) => (names[id] ? { name: names[id]! } : undefined);
     const n: Notice = { ...n0, title: withTeamNames(n0.title, look), body: withTeamNames(n0.body, look) };
+    // 조직이 여러 개면 팀 알림 제목에 조직 이름 · 누르면 그 조직으로
+    try {
+      const teamId = n.scope?.startsWith('team:') ? n.scope.slice(5) : null;
+      if (teamId && this.store.listOrgs().length > 1) {
+        const org = this.store.getOrg(this.store.orgOfTeam(teamId));
+        if (org) { n.title = `[${org.name}] ${n.title}`; if (n.url?.startsWith('/') && !n.url.includes('org=')) n.url = `/?org=${org.id}${n.url.replace(/^\/\??/, n.url.includes('?') ? '&' : '')}`; }
+      }
+    } catch { /* 조직 표 없음 */ }
     if (n.scope && this.viewing(n.scope)) { log.info(`알림 생략(보고 있는 대화) · ${n.title}`); return; }
     bus.emitEvent({ type: 'notice', notice: { title: n.title, body: n.body, url: n.url, level: n.level, tag: n.tag } });
     await Promise.allSettled([this.slack(n), this.push(n)]);

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from '../server/http/app.ts';
 import { NullNotifier } from '../server/notify/index.ts';
 import { Engine } from '../server/po/engine.ts';
-import { PoAgent } from '../server/po/agent.ts';
+import { PoHub } from '../server/po/hub.ts';
 import { HeavySlots } from '../server/po/slots.ts';
 import { Search } from '../server/search/index.ts';
 import { Orchestrator, type TurnRunner } from '../server/teams/orchestrator.ts';
@@ -17,7 +17,7 @@ function app(webDist?: string) {
   const orch = new Orchestrator({ cfg, store, runner, slots, notifier });
   const search = new Search(store);
   const engine = new Engine({ store, orch, slots, sampler: { cpu: () => 10, mem: async () => 30, procs: async () => [] } });
-  const po = new PoAgent({ cfg, store, runner, orch, search, notifier });
+  const po = new PoHub({ cfg, store, runner, orch, search, notifier });
   const a = createApp({ cfg, store, orch, engine, po, search, notifier });
   /** 실제 리스너처럼 요청: remote=true 면 tailscale serve 전용 포트로 들어온 것 */
   const req = (path: string, o: { method?: string; body?: unknown; remote?: boolean; login?: string; host?: string; origin?: string; csrf?: boolean; contentType?: string } = {}) => {
@@ -36,6 +36,32 @@ function app(webDist?: string) {
 }
 
 describe('HTTP 접근 제어', () => {
+  it('조직: 원격은 전환·대화만, 만들기·옮기기·나누기·합치기는 맥에서만 · 대화는 고른 조직 것만', async () => {
+    const { req, store } = app();
+    store.saveSettings({ ownerLogin: 'owner@example.com' });
+    const remote = { remote: true, login: 'owner@example.com' };
+    const st0 = await (await req('/api/state', remote)).json();
+    expect(st0.orgs.map((o: { id: string }) => o.id)).toEqual(['o-default']);
+    expect((await req('/api/orgs', { ...remote, method: 'POST', body: { name: 'B' } })).status).toBe(403);
+    expect((await req('/api/orgs/migrate', { ...remote, method: 'POST', body: { orgs: [{ key: 'A', name: 'A', color: '#e8833a' }], projects: {} } })).status).toBe(403);
+    expect((await req('/api/orgs/merge', { ...remote, method: 'POST' })).status).toBe(403);
+    const r = await req('/api/orgs', { method: 'POST', body: { name: '게임', color: '#2f80ed' } });
+    expect(r.status).toBe(200);
+    const b = await r.json();
+    expect((await req(`/api/orgs/${b.id}`, { ...remote, method: 'PATCH', body: { weight: 200 } })).status).toBe(403);
+    expect((await req(`/api/orgs/${b.id}`, { method: 'PATCH', body: { weight: 200, urgent_first: false } })).status).toBe(200);
+    expect(store.getOrg(b.id)).toMatchObject({ weight: 200, urgent_first: false, guarantee: true });
+    // 총괄 대화: 조직마다 따로(원격도 고른 조직의 대화를 본다)
+    store.addChat({ role: 'po', body: '기본 조직 답', org_id: 'o-default' });
+    store.addChat({ role: 'po', body: '게임 조직 답', org_id: b.id });
+    const chatB = await (await req(`/api/chat?org=${b.id}`, remote)).json();
+    expect(chatB.map((c: { body: string }) => c.body)).toEqual(['게임 조직 답']);
+    const chatA = await (await req('/api/chat', remote)).json();
+    expect(chatA.map((c: { body: string }) => c.body)).toContain('기본 조직 답');
+    expect(chatA.map((c: { body: string }) => c.body)).not.toContain('게임 조직 답');
+    expect((await req(`/api/orgs/o-default/archive`, { method: 'POST' })).status).toBe(409);
+  });
+
   it('로컬은 전부, 원격 포트는 주인 계정만 + 설정 변경 불가', async () => {
     const { req, store } = app();
     expect((await req('/api/state')).status).toBe(200);

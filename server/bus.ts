@@ -21,7 +21,7 @@ export type BusEvent =
   | { type: 'notice'; notice: { title: string; body: string; url?: string; level?: string; tag?: string } };
 
 export interface AgentEventRow { id: number; agent_id: string; team_id: string | null; kind: string; name: string | null; body: string; created_at: string }
-export interface ChatRow { id: number; role: string; body: string; proposal_id: string | null; links: string | null; tone: string | null; team_id: string | null; created_at: string }
+export interface ChatRow { id: number; role: string; body: string; proposal_id: string | null; links: string | null; tone: string | null; team_id: string | null; created_at: string; org_id?: string | null }
 export interface ResourceSnapshot { cpu: number; mem: number; zone: Zone; heavyRunning: number; heavyWaiting: number; takenAt: string }
 export type Zone = 'green' | 'yellow' | 'red';
 

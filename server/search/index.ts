@@ -166,7 +166,8 @@ export class Search {
     return n;
   }
 
-  async search(q: string, opts: { projectId?: string | null; teamIds?: string[] | null; limit?: number } = {}): Promise<Hit[]> {
+  /** orgId 를 주면 그 조직 기록 + 공통 메모만 */
+  async search(q: string, opts: { projectId?: string | null; teamIds?: string[] | null; limit?: number; orgId?: string | null } = {}): Promise<Hit[]> {
     const limit = opts.limit ?? 20;
     const term = q.trim();
     if (!term) return [];
@@ -174,6 +175,7 @@ export class Search {
     const args: unknown[] = [];
     if (opts.projectId) { filters.push('project_id = ?'); args.push(opts.projectId); }
     if (opts.teamIds) { filters.push(`team_id IN (${opts.teamIds.map(() => '?').join(',') || "''"})`); args.push(...opts.teamIds); }
+    if (opts.orgId) { filters.push('rowid IN (SELECT rowid FROM fts_map WHERE org_id = ? OR org_id IS NULL)'); args.push(opts.orgId); }
     const where = filters.length ? ' AND ' + filters.join(' AND ') : '';
     const hits: (Hit & { rowid?: number })[] = [];
     const words = term.split(/\s+/).filter(Boolean);

@@ -1,8 +1,22 @@
 import { useEffect, useState } from 'react';
 import type { KnowledgeView } from '../../shared/types.ts';
-import { act, api } from './store.ts';
+import { act, api, snapshot, useBox } from './store.ts';
 import { ConfirmButton, RichText, hhmm } from './ui.tsx';
 import { t } from './i18n.ts';
+
+/** 조직이 여러 개면 기억이 어느 조직 것인지(공통 = 모든 총괄이 읽음) · 맥에서는 바꿀 수 있음 */
+function OrgTag({ k, onChanged }: { k: KnowledgeView; onChanged: () => void }) {
+  const snap = useBox(snapshot);
+  const orgs = snap?.orgs ?? [];
+  if (orgs.length < 2) return null;
+  const move = (v: string) => void act(async () => { await api(`/api/knowledge/${encodeURIComponent(k.id)}`, 'PATCH', { org_id: v === 'common' ? null : v }); onChanged(); }, t('옮겼습니다'));
+  return (
+    <select className="kn-org" value={k.org_id ?? 'common'} disabled={snap?.access === 'remote'} onClick={(e) => e.stopPropagation()} onChange={(e) => move(e.target.value)} aria-label={t('조직')}>
+      {orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+      <option value="common">{t('공통')}</option>
+    </select>
+  );
+}
 
 function Item({ k, onChanged }: { k: KnowledgeView; onChanged: () => void }) {
   const [edit, setEdit] = useState(false);
@@ -21,6 +35,7 @@ function Item({ k, onChanged }: { k: KnowledgeView; onChanged: () => void }) {
           <b>{k.name}</b>
           <div className="muted small">{k.when_to_use || (k.kind === 'note' ? k.body.slice(0, 90) : '')}</div>
         </div>
+        <OrgTag k={k} onChanged={onChanged} />
         <span className="muted small kn-meta">{k.uses ? `${t('{n}회 사용', { n: k.uses })} · ` : ''}{hhmm(k.updated_at)}</span>
       </div>
       {(open || edit) && (

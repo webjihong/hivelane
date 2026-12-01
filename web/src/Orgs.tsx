@@ -1,0 +1,247 @@
+/**
+ * 조직(워크스페이스): 왼쪽 위 전환기 · 전체 보기 · 설정(조직별 우선순위·총괄 지시서) · 이관(백업하고 나누기)·합치기.
+ * 조직마다 총괄·직속 팀·업무 팀·기억이 따로이고, 자원 엔진·AI 계정·알림 채널·터미널은 공통이다.
+ */
+import { useEffect, useState } from 'react';
+import type { Model, OrgMigrationDraft, OrgView, StateSnapshot } from '../../shared/types.ts';
+import { t } from './i18n.ts';
+import { act, api, currentOrg, go, refreshState, setOrg, snapshot, toast, useBox } from './store.ts';
+import { Section } from './ui.tsx';
+
+const COLORS = ['#e8833a', '#2f80ed', '#16a085', '#8e44ad', '#c0392b', '#d4a017', '#27ae60', '#2c3e50'];
+const initial = (name: string) => [...name.trim()][0]?.toUpperCase() ?? '?';
+
+/** 조직마다 내 답이 필요한 수: 사람 확인 대기 팀 + 대기 중 제안 + 안 읽은 총괄 답 */
+export function orgNeeds(snap: StateSnapshot, orgId: string): number {
+  const mine = (x: { org_id?: string | null }) => (x.org_id ?? 'o-default') === orgId;
+  return snap.teams.filter((tm) => mine(tm) && tm.state === 'waiting_human').length + snap.proposals.filter((p) => mine(p) && p.status === 'pending').length + (snap.poByOrg?.[orgId]?.unread ?? 0);
+}
+
+/** 맨 왼쪽 아이콘 줄 위쪽: 조직 동그라미(⌘1~9) + 전체 보기 */
+export function OrgRail({ full }: { full: StateSnapshot }) {
+  const cur = useBox(currentOrg);
+  const orgs = full.orgs ?? [];
+  useEffect(() => {
+    if (orgs.length < 2) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      const n = Number(e.key);
+      if (!Number.isInteger(n) || n < 1 || n > orgs.length) return;
+      e.preventDefault();
+      setOrg(orgs[n - 1]!.id);
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [orgs.map((o) => o.id).join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (orgs.length < 2) return null;
+  return (
+    <div className="org-rail" role="tablist" aria-label={t('조직')}>
+      <a href="#orgs" className="org-all" title={t('전체 보기')} aria-label={t('전체 보기')}>▦</a>
+      {orgs.map((o, i) => {
+        const need = orgNeeds(full, o.id);
+        return (
+          <button key={o.id} type="button" role="tab" aria-selected={cur === o.id} className={`org-dot${cur === o.id ? ' on' : ''}`} style={{ background: o.color }} title={`${o.name}${i < 9 ? ` (⌘${i + 1})` : ''}`} onClick={() => setOrg(o.id)}>
+            {o.icon || initial(o.name)}
+            {need > 0 && <span className="rail-badge">{need}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 휴대폰·목록 위쪽: 조직 고르기 */
+export function OrgPicker() {
+  const cur = useBox(currentOrg);
+  const full = useBox(snapshot);
+  const orgs = full?.orgs ?? [];
+  if (!full) return null;
+  if (orgs.length < 2) return null;
+  const o = orgs.find((x) => x.id === cur) ?? orgs[0]!;
+  return (
+    <label className="org-pick" style={{ ['--oc' as string]: o.color }}>
+      <span className="org-pick-dot" aria-hidden="true" />
+      <select value={o.id} onChange={(e) => setOrg(e.target.value)} aria-label={t('조직')}>
+        {orgs.map((x) => <option key={x.id} value={x.id}>{x.name}{orgNeeds(full, x.id) ? ` (${orgNeeds(full, x.id)})` : ''}</option>)}
+      </select>
+    </label>
+  );
+}
+
+/** 전체 보기: 조직별 진행 중 팀·질문·비용·자원만(대화·보고 내용은 섞지 않음) */
+export function OrgsOverview({ full }: { full: StateSnapshot }) {
+  const orgs = full.orgs ?? [];
+  return (
+    <Section title={t('전체 보기')} sub={t('조직마다 진행 상황만 · 내용은 각 조직에서')}>
+      <div className="org-cards">
+        {orgs.map((o) => {
+          const mine = full.teams.filter((tm) => (tm.org_id ?? 'o-default') === o.id && tm.state !== 'archived');
+          const running = mine.filter((tm) => tm.state === 'running').length;
+          const active = mine.filter((tm) => !['done', 'failed', 'archived'].includes(tm.state)).length;
+          const today = new Date().toISOString().slice(0, 10);
+          const cost = mine.filter((tm) => (tm.last_activity_at ?? '').startsWith(today)).reduce((a, tm) => a + tm.cost_usd, 0);
+          const use = full.orgUsage?.[o.id];
+          const need = orgNeeds(full, o.id);
+          return (
+            <button key={o.id} type="button" className="org-card" style={{ ['--oc' as string]: o.color }} onClick={() => { setOrg(o.id); go('#now'); }}>
+              <span className="org-dot big" style={{ background: o.color }}>{o.icon || initial(o.name)}</span>
+              <b>{o.name}</b>
+              <span className="org-stats">
+                <span>{t('일하는 팀 {n}', { n: running })}</span>
+                <span>{t('진행 중 {n}', { n: active })}</span>
+                <span className={need ? 'hot' : ''}>{t('내 답 필요 {n}', { n: need })}</span>
+                <span>CPU {Math.round(use?.cpu ?? 0)}% · {t('메모리 {m}MB', { m: Math.round(use?.rss ?? 0) })}</span>
+                <span>{t('오늘 ${c}', { c: cost.toFixed(2) })}</span>
+              </span>
+              {full.poByOrg?.[o.id]?.busy && <span className="muted small">{t('총괄이 일하는 중')}</span>}
+            </button>
+          );
+        })}
+      </div>
+    </Section>
+  );
+}
+
+function OrgEditor({ o, ro, snap }: { o: OrgView; ro: boolean; snap: StateSnapshot }) {
+  const [f, setF] = useState(o);
+  useEffect(() => setF(o), [o]);
+  const save = (patch: Partial<OrgView>, msg?: string) => act(async () => { await api(`/api/orgs/${o.id}`, 'PATCH', patch); await refreshState(); }, msg ?? t('저장했습니다'));
+  const blur = (k: keyof OrgView) => () => { if (f[k] !== o[k]) void save({ [k]: f[k] }); };
+  const archive = () => { if (confirm(t('「{name}」 조직을 보관할까요?', { name: o.name }))) void act(async () => { await api(`/api/orgs/${o.id}/archive`, 'POST', {}); await refreshState(); }, t('보관했습니다')); };
+  return (
+    <div className="panel org-ed" style={{ ['--oc' as string]: o.color }}>
+      <div className="org-ed-h">
+        <span className="org-dot" style={{ background: f.color }}>{f.icon || initial(f.name)}</span>
+        <input value={f.name} disabled={ro} onChange={(e) => setF({ ...f, name: e.target.value })} onBlur={blur('name')} aria-label={t('조직 이름')} />
+        <span className="org-colors">{COLORS.map((c) => <button key={c} type="button" disabled={ro} className={`org-c${f.color === c ? ' on' : ''}`} style={{ background: c }} aria-label={c} onClick={() => { setF({ ...f, color: c }); void save({ color: c }); }} />)}</span>
+        {o.id !== 'o-default' && !ro && <button type="button" className="btn" onClick={archive}>{t('보관')}</button>}
+      </div>
+      <div className="set-row"><label>{t('우선순위 가중치')}<small>{t('100 = 보통 · 높을수록 자리가 날 때 먼저 돌고 맥이 바쁠 때 나중에 멈춤')}</small></label>
+        <span className="set-v"><input type="number" min={10} max={500} step={10} disabled={ro} value={f.weight} onChange={(e) => setF({ ...f, weight: Number(e.target.value) })} onBlur={blur('weight')} /></span></div>
+      <div className="set-row"><label>{t('긴급은 조직과 상관없이 먼저')}<small>{t('끄면 이 조직의 긴급 팀도 가중치를 따름')}</small></label>
+        <span className="set-v"><input className="switch" type="checkbox" disabled={ro} checked={f.urgent_first} onChange={(e) => { setF({ ...f, urgent_first: e.target.checked }); void save({ urgent_first: e.target.checked }); }} /></span></div>
+      <div className="set-row"><label>{t('최소 1팀 보장')}<small>{t('이 조직에 도는 팀이 없으면 자리가 날 때 이 조직 팀을 먼저 · 빨강 구간에선 적용 안 함')}</small></label>
+        <span className="set-v"><input className="switch" type="checkbox" disabled={ro} checked={f.guarantee} onChange={(e) => { setF({ ...f, guarantee: e.target.checked }); void save({ guarantee: e.target.checked }); }} /></span></div>
+      <div className="set-row"><label>{t('총괄 모델')}<small>{t('비우면 총괄·엔진 설정을 따름')}</small></label>
+        <span className="set-v"><select disabled={ro} value={f.po_model ?? ''} onChange={(e) => { const v = (e.target.value || null) as Model | null; setF({ ...f, po_model: v }); void save({ po_model: v }); }}><option value="">{t('전체 설정')}</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option></select></span></div>
+      <div className="set-row"><label>{t('팀 구성 자동 승인')}</label>
+        <span className="set-v"><select disabled={ro} value={f.auto_approve === null ? '' : f.auto_approve ? 'on' : 'off'} onChange={(e) => { const v = e.target.value === '' ? null : e.target.value === 'on'; setF({ ...f, auto_approve: v }); void save({ auto_approve: v }); }}><option value="">{t('전체 설정')}</option><option value="on">{t('켜기')}</option><option value="off">{t('끄기')}</option></select></span></div>
+      <label className="org-brief">{t('총괄 지시서(이 조직)')}<small className="muted">{t('이 조직 총괄이 늘 지킬 것 · 기획 문서 경로 등')}</small>
+        <textarea rows={4} disabled={ro} value={f.po_brief} onChange={(e) => setF({ ...f, po_brief: e.target.value })} onBlur={blur('po_brief')} /></label>
+      <div className="muted small">{t('프로젝트 {p} · 진행 중 팀 {n}', { p: snap.projects.filter((p) => (p.org_id ?? 'o-default') === o.id).length, n: snap.teams.filter((tm) => (tm.org_id ?? 'o-default') === o.id && tm.state !== 'archived').length })}</div>
+    </div>
+  );
+}
+
+/** 이관(처음 한 번): 초안 고치기 → 백업하고 나누기 */
+function Migration({ full, ro }: { full: StateSnapshot; ro: boolean }) {
+  const [d, setD] = useState<OrgMigrationDraft | null>(null);
+  const [orgs, setOrgs] = useState<{ key: string; name: string; color: string; po_brief?: string; default?: boolean }[]>([]);
+  const [proj, setProj] = useState<Record<string, string>>({});
+  const [teams, setTeams] = useState<Record<string, string>>({});
+  const [props, setProps] = useState<Record<string, string>>({});
+  const [know, setKnow] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const load = () => api<OrgMigrationDraft>('/api/orgs/migration').then((x) => {
+    setD(x);
+    setOrgs(x.orgs.map((o, i) => ({ key: o.key, name: o.name, color: o.color, default: i === 0 })));
+    setProj(Object.fromEntries(x.projects.map((p) => [p.id, p.org])));
+    setTeams(Object.fromEntries(x.unassigned.teams.map((tm) => [tm.id, x.orgs[0]!.key])));
+    setProps(Object.fromEntries(x.unassigned.proposals.map((p) => [p.id, x.orgs[0]!.key])));
+    setKnow(Object.fromEntries(x.knowledge.map((k) => [k.id, k.org ?? 'common'])));
+  }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), 'crit'));
+  useEffect(() => { void load(); }, []);
+  if (!d) return <div className="panel muted">{t('불러오는 중…')}</div>;
+  if (d.migrated) return null;
+  const plan = () => ({ orgs, projects: proj, teams, proposals: props, knowledge: know });
+  const keyOpts = (extra?: [string, string]) => <>{orgs.map((o) => <option key={o.key} value={o.key}>{o.name}</option>)}{extra && <option value={extra[0]}>{extra[1]}</option>}</>;
+  const addOrg = () => { const key = String.fromCharCode(65 + orgs.length); setOrgs([...orgs, { key, name: t('새 조직 {k}', { k: key }), color: COLORS[orgs.length % COLORS.length]! }]); };
+  const run = () => {
+    if (!confirm(t('DB 를 백업하고 조직을 나눌까요?\n\n· 지금 총괄 대화는 「{name}」에 남고, 진행 중인 일·미결 요약을 받아 새 세션으로 이어 갑니다.\n· 다른 조직 총괄은 새로 시작합니다.\n· 「조직 합치기」로 되돌릴 수 있습니다.', { name: orgs.find((o) => o.default)?.name ?? orgs[0]!.name }))) return;
+    setBusy(true);
+    void act(async () => {
+      const r = await api<{ backup: string; summary: string }>('/api/orgs/migrate', 'POST', plan());
+      await refreshState();
+      toast(t('백업: {b}', { b: r.backup }), 'info');
+    }, t('조직을 나눴습니다')).finally(() => setBusy(false));
+  };
+  const saveDraft = () => act(async () => { await api('/api/orgs/migration', 'PUT', plan()); }, t('초안을 저장했습니다'));
+  return (
+    <div className="panel org-mig">
+      <h3>{t('조직 나누기(처음 한 번)')}</h3>
+      <p className="muted small">{t('지금은 모든 것이 한 조직에 있습니다. 아래 초안을 확인하고 「백업하고 나누기」를 누르면 나뉩니다. 누르기 전에는 아무것도 바뀌지 않습니다.')}</p>
+      <h4>{t('조직')}</h4>
+      <table className="org-tbl"><tbody>
+        {orgs.map((o, i) => (
+          <tr key={o.key}>
+            <td><input type="color" value={o.color} disabled={ro} onChange={(e) => setOrgs(orgs.map((x, j) => (j === i ? { ...x, color: e.target.value } : x)))} aria-label={t('색')} /></td>
+            <td><input value={o.name} disabled={ro} onChange={(e) => setOrgs(orgs.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} aria-label={t('조직 이름')} /></td>
+            <td><label className="small"><input type="radio" name="org-def" disabled={ro} checked={!!o.default} onChange={() => setOrgs(orgs.map((x, j) => ({ ...x, default: j === i })))} /> {t('지금 총괄 대화를 이어받음')}</label></td>
+            <td><input className="org-brief-in" placeholder={t('총괄 지시서(선택)')} value={o.po_brief ?? ''} disabled={ro} onChange={(e) => setOrgs(orgs.map((x, j) => (j === i ? { ...x, po_brief: e.target.value } : x)))} /></td>
+            <td>{orgs.length > 1 && !o.default && <button type="button" className="tm-ib" disabled={ro} aria-label={t('빼기')} onClick={() => setOrgs(orgs.filter((_, j) => j !== i))}>×</button>}</td>
+          </tr>
+        ))}
+      </tbody></table>
+      {!ro && <button type="button" className="btn" onClick={addOrg}>+ {t('조직 추가')}</button>}
+      <h4>{t('프로젝트 → 조직')} <small className="muted">{t('그 프로젝트의 직속 팀·업무 팀·기록이 함께 갑니다')}</small></h4>
+      <table className="org-tbl"><tbody>{d.projects.map((p) => (
+        <tr key={p.id}><td>{p.name}</td><td><select disabled={ro} value={proj[p.id] ?? orgs[0]!.key} onChange={(e) => setProj({ ...proj, [p.id]: e.target.value })}>{keyOpts()}</select></td>
+          <td className="muted small">{d.standing.filter((s) => s.project_id === p.id).map((s) => s.name).join(', ')}</td></tr>
+      ))}</tbody></table>
+      {(d.unassigned.teams.length > 0 || d.unassigned.proposals.length > 0) && <>
+        <h4>{t('미분류 — 프로젝트 없는 팀·제안')}</h4>
+        <table className="org-tbl"><tbody>
+          {d.unassigned.teams.map((tm) => <tr key={tm.id}><td>{tm.name} <span className="muted small">{tm.lifetime === 'standing' ? t('직속') : t('업무')} · {tm.state}</span></td><td><select disabled={ro} value={teams[tm.id]} onChange={(e) => setTeams({ ...teams, [tm.id]: e.target.value })}>{keyOpts()}</select></td></tr>)}
+          {d.unassigned.proposals.map((p) => <tr key={p.id}><td>{p.title} <span className="muted small">{t('제안')} · {p.status}</span></td><td><select disabled={ro} value={props[p.id]} onChange={(e) => setProps({ ...props, [p.id]: e.target.value })}>{keyOpts()}</select></td></tr>)}
+        </tbody></table>
+      </>}
+      <h4>{t('총괄 기억')} <small className="muted">{t('공통 = 모든 조직 총괄이 읽음(지우기는 사용자만)')}</small></h4>
+      <table className="org-tbl"><tbody>{d.knowledge.map((k) => (
+        <tr key={k.id}><td>{k.name} <span className="muted small">{k.kind === 'skill' ? t('스킬') : t('메모')}</span></td><td><select disabled={ro} value={know[k.id] ?? 'common'} onChange={(e) => setKnow({ ...know, [k.id]: e.target.value })}>{keyOpts(['common', t('공통')])}</select></td></tr>
+      ))}</tbody></table>
+      {d.busyTeams > 0 && <div className="rg warn small">{t('지금 일하는 팀이 {n}개 있습니다. 일이 끝난 뒤에 나눌 수 있습니다.', { n: d.busyTeams })}</div>}
+      {!ro && <div className="org-mig-acts">
+        <button type="button" className="btn" onClick={() => void saveDraft()}>{t('초안 저장')}</button>
+        <button type="button" className="btn primary" disabled={busy || d.busyTeams > 0} onClick={run}>{busy ? t('나누는 중…(총괄 요약 포함 1~2분)') : t('백업하고 나누기')}</button>
+      </div>}
+    </div>
+  );
+}
+
+/** 설정 › 조직 */
+export function OrgSettings({ snap, full, ro }: { snap: StateSnapshot; full: StateSnapshot; ro: boolean }) {
+  const orgs = full.orgs ?? [];
+  const [name, setName] = useState('');
+  const add = () => { const n = name.trim(); if (!n) return; void act(async () => { const o = await api<OrgView>('/api/orgs', 'POST', { name: n, color: COLORS[orgs.length % COLORS.length] }); setName(''); await refreshState(); setOrg(o.id); }, t('조직을 만들었습니다')); };
+  const merge = () => { if (confirm(t('모든 조직을 첫 조직 하나로 합칠까요? 먼저 DB 를 백업합니다. 다른 조직은 보관됩니다.'))) void act(async () => { const r = await api<{ backup: string }>('/api/orgs/merge', 'POST', {}); await refreshState(); setOrg('o-default'); toast(t('백업: {b}', { b: r.backup }), 'info'); }, t('조직을 합쳤습니다')); };
+  const move = (kind: 'projects' | 'teams', id: string, org: string) => act(async () => { await api(`/api/${kind}/${id}/org`, 'POST', { org_id: org }); await refreshState(); }, t('옮겼습니다'));
+  const loose = full.teams.filter((tm) => !tm.project_id && tm.state !== 'archived');
+  return (
+    <Section title={t('조직')} sub={t('조직마다 총괄·직속 팀·업무 팀·기억이 따로 · 자원 엔진·AI 계정·알림·터미널은 공통')}>
+      {ro && <div className="ro-note">{t('조직 만들기·옮기기·나누기는 맥에서만 할 수 있습니다.')}</div>}
+      <Migration full={full} ro={ro} />
+      <div className="org-eds">{orgs.map((o) => <OrgEditor key={o.id} o={o} ro={ro} snap={full} />)}</div>
+      {!ro && <div className="panel org-add"><input value={name} placeholder={t('새 조직 이름')} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} /><button type="button" className="btn" onClick={add}>+ {t('조직 만들기')}</button></div>}
+      {orgs.length > 1 && <div className="panel"><h3>{t('옮기기')}</h3>
+        <table className="org-tbl"><tbody>
+          {full.projects.map((p) => <tr key={p.id}><td>{p.name} <span className="muted small">{t('프로젝트')}</span></td><td><select disabled={ro} value={p.org_id ?? 'o-default'} onChange={(e) => void move('projects', p.id, e.target.value)}>{orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></td></tr>)}
+          {loose.map((tm) => <tr key={tm.id}><td>{tm.name} <span className="muted small">{t('프로젝트 없는 팀')}</span></td><td><select disabled={ro} value={tm.org_id ?? 'o-default'} onChange={(e) => void move('teams', tm.id, e.target.value)}>{orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></td></tr>)}
+        </tbody></table>
+      </div>}
+      {orgs.length > 1 && !ro && <div className="panel"><h3>{t('되돌리기')}</h3><p className="muted small">{t('모든 프로젝트·팀·기록·대화를 첫 조직으로 합치고 다른 조직은 보관합니다. 먼저 DB 를 백업합니다(~/.hivelane/backups).')}</p><button type="button" className="btn" onClick={merge}>{t('조직 합치기')}</button></div>}
+      <div className="muted small org-note">{t('지금 보고 있는 조직: {name}', { name: orgs.find((o) => o.id === currentOrg.get())?.name ?? '-' })} · {t('프로젝트 {n}개', { n: snap.projects.length })}</div>
+    </Section>
+  );
+}
+
+/** 「지금 볼 것」 위: 다른 조직에서 내 답이 필요한 것 한 줄 */
+export function OtherOrgsNote({ full }: { full: StateSnapshot }) {
+  const cur = useBox(currentOrg);
+  const others = (full.orgs ?? []).filter((o) => o.id !== cur).map((o) => ({ o, n: orgNeeds(full, o.id) })).filter((x) => x.n > 0);
+  if (!others.length) return null;
+  return (
+    <div className="org-other">
+      {others.map(({ o, n }) => <button key={o.id} type="button" className="org-other-b" style={{ ['--oc' as string]: o.color }} onClick={() => setOrg(o.id)}><span className="org-pick-dot" aria-hidden="true" />{t('「{name}」 내 답 필요 {n}', { name: o.name, n })}</button>)}
+    </div>
+  );
+}

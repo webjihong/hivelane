@@ -32,16 +32,17 @@ import { logger } from '../log.ts';
 import { st } from '../i18n.ts';
 import type { Notifier } from '../notify/index.ts';
 import type { Engine } from '../po/engine.ts';
-import type { PoAgent } from '../po/agent.ts';
+import type { PoHub } from '../po/hub.ts';
+import { applyMigration, backupDb, busyCount, mergeAll, migrationDraft, OrgError, saveHandoff, type MigratePlan } from '../orgs.ts';
 import { diffText, initRepo, inspectRepo } from '../projects/git.ts';
 import type { Search } from '../search/index.ts';
-import { DEFAULT_BLOCKED, DEFAULT_HEAVY, type Store } from '../store.ts';
+import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG, type Store } from '../store.ts';
 import { ConflictError, type Orchestrator } from '../teams/orchestrator.ts';
 import type { Priority, StateSnapshot, TemplateRole } from '../../shared/types.ts';
 
 const log = logger('http');
 
-export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoAgent; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; auth?: AuthLogin; gitClean?: GitCleanWatcher; ollama?: OllamaManager; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; imageGen?: ImageGen }
+export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; auth?: AuthLogin; gitClean?: GitCleanWatcher; ollama?: OllamaManager; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; imageGen?: ImageGen }
 type Env = { Bindings: HttpBindings; Variables: { access: 'local' | 'remote'; login: string | null } };
 
 /** 지시·답·총괄 대화 한 번에 보낼 수 있는 글자 수(긴 로그·명세 붙여넣기도 되게) · 상시 지시서 */
@@ -127,6 +128,8 @@ export function createApp(d: AppDeps): Hono<Env> {
     c.set('login', login);
     await next();
   };
+  /** 화면이 고른 조직(헤더 x-hivelane-org 또는 ?org=). 없거나 모르는 조직이면 기본 조직 */
+  const orgOf = (c: Context<Env>): string => { const o = c.req.query('org') ?? c.req.header('x-hivelane-org'); return o && store.getOrg(o) ? o : DEFAULT_ORG; };
   const localOnly = (c: Context<Env>) => { if (c.get('access') !== 'local') throw new HttpError(403, st('이 작업은 맥에서만 할 수 있습니다(원격은 보기만)')); };
 
   app.onError((e, c) => {
@@ -144,7 +147,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.get('/api/state', (c) => {
     const snap: StateSnapshot = {
       version: VERSION, update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings: store.getSettings(), resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(),
-      teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id) })), finishedCount: store.finishedCount(), proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, vapidPublicKey: notifier.vapidPublicKey(),
+      teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id) })), finishedCount: store.finishedCount(), proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, vapidPublicKey: notifier.vapidPublicKey(),
     };
     return c.json(snap);
   });
@@ -200,7 +203,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   });
 
   /* ---------- PO 대화 ---------- */
-  app.get('/api/chat', (c) => c.json(store.chat(Number(c.req.query('limit') ?? 200), c.req.query('before') ? Number(c.req.query('before')) : undefined)));
+  app.get('/api/chat', (c) => c.json(store.chat(Number(c.req.query('limit') ?? 200), c.req.query('before') ? Number(c.req.query('before')) : undefined, orgOf(c))));
   app.get('/api/system/diag', async (c) => {
     const { CpuMeter, cwdsOf, diagnoseData, listProcDetails, memPercent } = await import('../po/resources.ts');
     const { cpus, loadavg } = await import('node:os');
@@ -343,10 +346,10 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.post('/api/seen', async (c) => {
     const b = await body(c, z.object({ team_id: z.string().optional(), po: z.boolean().optional(), up_to: z.number().int().optional() }));
     if (b.team_id) store.markTeamSeen(b.team_id, b.up_to);
-    if (b.po) store.markPoSeen(b.up_to);
+    if (b.po) store.markPoSeen(b.up_to, orgOf(c));
     return c.json({ ok: true });
   });
-  app.post('/api/po/cancel', async (c) => c.json({ ok: await po.cancel() }));
+  app.post('/api/po/cancel', async (c) => c.json({ ok: await po.cancel(orgOf(c)) }));
   /* ---------- 이미지 첨부 ---------- */
   app.post('/api/uploads', async (c) => {
     const b = await body(c, z.object({ type: z.string(), data: z.string().max(14_500_000) }));
@@ -358,12 +361,13 @@ export function createApp(d: AppDeps): Hono<Env> {
     if (!f) throw new HttpError(404, st('없는 파일입니다'));
     return c.body(new Uint8Array(f.buf), 200, { 'content-type': f.type, 'cache-control': 'private, max-age=31536000, immutable' });
   });
-  app.post('/api/chat', async (c) => { const b = await body(c, z.object({ text: z.string().min(1).max(MSG_MAX) })); po.say(b.text); return c.json({ ok: true }); });
+  app.post('/api/chat', async (c) => { const b = await body(c, z.object({ text: z.string().min(1).max(MSG_MAX) })); po.say(b.text, orgOf(c)); return c.json({ ok: true }); });
 
   /* ---------- PO 가 배운 것 ---------- */
   app.get('/api/knowledge', (c) => c.json(store.listKnowledge()));
   app.patch('/api/knowledge/:id', async (c) => {
-    const b = await body(c, z.object({ kind: z.enum(['skill', 'note']).optional(), name: z.string().trim().min(1).max(80).optional(), when_to_use: z.string().max(500).optional(), body: z.string().min(1).max(20000).optional() }));
+    const b = await body(c, z.object({ kind: z.enum(['skill', 'note']).optional(), name: z.string().trim().min(1).max(80).optional(), when_to_use: z.string().max(500).optional(), body: z.string().min(1).max(20000).optional(), org_id: z.string().nullable().optional() }));
+    if (b.org_id !== undefined) { localOnly(c); if (b.org_id !== null && !store.getOrg(b.org_id)) throw new HttpError(404, st('조직이 없습니다')); }
     try { const k = store.updateKnowledge(c.req.param('id'), b); if (!k) throw new HttpError(404, st('없는 항목입니다')); return c.json(k); }
     catch (e) { if (e instanceof Error && /UNIQUE/.test(e.message)) throw new HttpError(409, st('같은 이름이 이미 있습니다')); throw e; }
   });
@@ -375,7 +379,7 @@ export function createApp(d: AppDeps): Hono<Env> {
     const t = orch.createFromProposal(c.req.param('id'), { roles: b.roles as TemplateRole[] | undefined, priority: b.priority, project_id: b.project_id, budget_usd: b.budget_usd });
     return c.json({ team: store.teamView(t) });
   });
-  app.post('/api/proposals/:id/reject', (c) => { store.updateProposal(c.req.param('id'), { status: 'rejected' }); store.addChat({ role: 'event', body: st('제안을 거절했습니다') }); return c.json({ ok: true }); });
+  app.post('/api/proposals/:id/reject', (c) => { store.updateProposal(c.req.param('id'), { status: 'rejected' }); store.addChat({ role: 'event', body: st('제안을 거절했습니다'), proposal_id: c.req.param('id') }); return c.json({ ok: true }); });
 
   /* ---------- 팀 조작 ---------- */
   app.post('/api/teams/:id/pause', async (c) => { team(c.req.param('id')); await orch.pause(c.req.param('id'), 'user', st('사용자가 멈춤')); return c.json({ ok: true }); });
@@ -411,7 +415,7 @@ export function createApp(d: AppDeps): Hono<Env> {
     brief: z.string().max(BRIEF_MAX).default(''), check_command: z.string().max(2000).nullable().optional(), check_interval_sec: z.number().int().min(30).max(86400).nullable().optional(),
     readable_team_ids: z.array(z.string()).optional(),
   });
-  app.post('/api/standing', async (c) => { localOnly(c); const b = await body(c, standingZ); const t = orch.createStanding({ ...b, roles: b.roles as TemplateRole[] | undefined }); return c.json({ team: store.teamView(t) }); });
+  app.post('/api/standing', async (c) => { localOnly(c); const b = await body(c, standingZ); const t = orch.createStanding({ ...b, org_id: orgOf(c), roles: b.roles as TemplateRole[] | undefined }); return c.json({ team: store.teamView(t) }); });
   // 수정: 보낸 값만 바꾼다(기본값을 채우지 않도록 따로 정의 · roles 는 받지 않음)
   const standingPatchZ = z.object({
     name: z.string().min(1).max(60).optional(), project_id: z.string().nullable().optional(), template_id: z.string().min(1).optional(),
@@ -480,12 +484,74 @@ export function createApp(d: AppDeps): Hono<Env> {
     const p = store.insertProject({
       name: b.name ?? info.name, path: info.root, base_ref: b.base_ref ?? info.baseRef, deps_strategy: b.deps_strategy, heavy_patterns: b.heavy_patterns ?? DEFAULT_HEAVY,
       blocked_patterns: b.blocked_patterns ?? DEFAULT_BLOCKED, memory_paths: b.memory_paths ?? info.memoryPaths, default_template_id: b.default_template_id ?? 'tpl-dev',
-      git_mode: b.git_mode ?? 'none', protected_branches: b.protected_branches ?? ['prod', 'main', 'master'],
+      git_mode: b.git_mode ?? 'none', protected_branches: b.protected_branches ?? ['prod', 'main', 'master'], org_id: orgOf(c),
     });
     return c.json(p);
   });
   app.patch('/api/projects/:id', async (c) => { localOnly(c); const b = await body(c, projectZ.omit({ path: true }).partial()); const p = store.updateProject(c.req.param('id'), b); if (!p) throw new HttpError(404, st('프로젝트가 없습니다')); return c.json(p); });
   app.delete('/api/projects/:id', (c) => { localOnly(c); if (!store.deleteProject(c.req.param('id'))) throw new HttpError(409, st('진행 중인 팀이 있는 프로젝트는 지울 수 없습니다')); return c.json({ ok: true }); });
+
+  /* ---------- 조직(워크스페이스) ---------- */
+  const orgZ = z.object({
+    name: z.string().min(1).max(40), color: z.string().regex(/^#[0-9a-fA-F]{6}$/), icon: z.string().max(4).nullable(), weight: z.number().int().min(10).max(500),
+    urgent_first: z.boolean(), guarantee: z.boolean(), po_brief: z.string().max(20000), po_model: z.enum(['opus', 'sonnet', 'haiku']).nullable(), po_account: z.string().max(60).nullable(),
+    auto_approve: z.boolean().nullable(), default_budget_usd: z.number().min(0).max(10000).nullable(), sort: z.number().int(),
+  }).partial();
+  app.get('/api/orgs', (c) => c.json(store.listOrgs(!!c.req.query('all'))));
+  app.post('/api/orgs', async (c) => { localOnly(c); const b = await body(c, orgZ.required({ name: true })); const o = store.insertOrg({ name: b.name, color: b.color, icon: b.icon ?? null }); return c.json(store.updateOrg(o.id, { ...b, name: undefined, color: undefined, icon: undefined })); });
+  app.patch('/api/orgs/:id', async (c) => { localOnly(c); const b = await body(c, orgZ); const o = store.updateOrg(c.req.param('id'), b); if (!o) throw new HttpError(404, st('조직이 없습니다')); return c.json(o); });
+  app.post('/api/orgs/:id/archive', async (c) => {
+    localOnly(c);
+    const id = c.req.param('id');
+    if (id === DEFAULT_ORG) throw new HttpError(409, st('첫 조직은 보관할 수 없습니다'));
+    const n = store.listTeams("state != 'archived'", id).length + store.listProjects(id).length;
+    if (n) throw new HttpError(409, st('프로젝트·팀이 남아 있는 조직은 보관할 수 없습니다. 먼저 다른 조직으로 옮기세요.'));
+    store.updateOrg(id, { archived: true });
+    return c.json({ ok: true });
+  });
+  app.post('/api/projects/:id/org', async (c) => { localOnly(c); const b = await body(c, z.object({ org_id: z.string() })); if (!store.getOrg(b.org_id)) throw new HttpError(404, st('조직이 없습니다')); store.moveProjectToOrg(c.req.param('id'), b.org_id); return c.json({ ok: true }); });
+  app.post('/api/teams/:id/org', async (c) => {
+    localOnly(c);
+    const b = await body(c, z.object({ org_id: z.string() }));
+    const t = store.getTeam(c.req.param('id'));
+    if (!t) throw new HttpError(404, st('팀이 없습니다'));
+    if (t.project_id) throw new HttpError(409, st('프로젝트가 있는 팀은 프로젝트를 옮기면 함께 옮겨집니다'));
+    if (!store.getOrg(b.org_id)) throw new HttpError(404, st('조직이 없습니다'));
+    store.moveTeamToOrg(t.id, b.org_id);
+    return c.json({ ok: true });
+  });
+  // 이관: 초안 보기 · 초안 저장 · 백업하고 나누기 · 합치기(되돌리기)
+  const planZ = z.object({
+    orgs: z.array(z.object({ key: z.string().min(1).max(20), name: z.string().min(1).max(40), color: z.string().regex(/^#[0-9a-fA-F]{6}$/), po_brief: z.string().max(20000).optional(), default: z.boolean().optional() })).min(1).max(12),
+    projects: z.record(z.string(), z.string()), teams: z.record(z.string(), z.string()).optional(), proposals: z.record(z.string(), z.string()).optional(), knowledge: z.record(z.string(), z.string()).optional(),
+  });
+  app.get('/api/orgs/migration', (c) => c.json(migrationDraft(store)));
+  app.put('/api/orgs/migration', async (c) => { localOnly(c); const b = await body(c, planZ); store.setKv('org_draft', b); return c.json(migrationDraft(store)); });
+  app.post('/api/orgs/migrate', async (c) => {
+    localOnly(c);
+    const b = await body(c, planZ);
+    if (store.getKv<unknown>('orgs_migrated', null)) throw new HttpError(409, st('이미 나눴습니다. 다시 나누려면 먼저 「조직 합치기」를 하세요.'));
+    const busy = busyCount(store);
+    if (busy || po.busy) throw new HttpError(409, st('일하는 팀·총괄이 있어 나누지 않았습니다({n}팀). 일이 끝난 뒤 다시 누르세요.', { n: busy }));
+    const backup = await backupDb(store, d.cfg, 'pre-orgs');
+    // 기본 조직(지금 총괄 대화가 남는 곳) 총괄의 진행 중인 일·미결 요약 → 원본 보관 → 다음 턴은 새 세션
+    const keeper = po.agent(DEFAULT_ORG);
+    const summary = (await keeper.handoffSummary()) ?? `(대화 요약을 받지 못해 DB 현황으로 대신함)\n\n${keeper.dbDigest()}`;
+    const raw = store.chat(200, undefined, DEFAULT_ORG).map((m) => `- ${m.created_at} ${m.role}: ${m.body}`).join('\n');
+    const file = saveHandoff(store, keeper.workDir(), DEFAULT_ORG, summary, raw);
+    keeper.resetSession();
+    let ids: Record<string, string>;
+    try { ids = applyMigration(store, b as MigratePlan); } catch (e) { throw new HttpError(400, e instanceof OrgError ? e.message : String(e)); }
+    store.addChat({ role: 'event', body: st('조직을 나눴습니다 · 백업 {backup} · 이전 대화 요약 {file}', { backup, file }), tone: 'info', org_id: DEFAULT_ORG });
+    return c.json({ ok: true, orgs: ids, backup, summary: file });
+  });
+  app.post('/api/orgs/merge', async (c) => {
+    localOnly(c);
+    if (busyCount(store) || po.busy) throw new HttpError(409, st('일하는 팀·총괄이 있어 합치지 않았습니다. 일이 끝난 뒤 다시 누르세요.'));
+    const backup = await backupDb(store, d.cfg, 'pre-merge');
+    mergeAll(store);
+    return c.json({ ok: true, backup });
+  });
 
   /* ---------- 템플릿·설정 ---------- */
   app.put('/api/templates/:id', async (c) => {

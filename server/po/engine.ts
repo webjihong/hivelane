@@ -28,6 +28,8 @@ export class Engine {
   private checking = new Set<string>();
   private lastSamplePersist = 0;
   private lastPrune = 0;
+  /** 팀별 CPU·메모리(마지막 틱) — 전체 보기의 조직별 합계 */
+  teamUsage: Record<string, { cpu: number; rss: number }> = {};
   last: ResourceSnapshot = { cpu: 0, mem: 0, zone: 'green', heavyRunning: 0, heavyWaiting: 0, takenAt: nowIso() };
 
   constructor(private deps: { store: Store; orch: Orchestrator; slots: HeavySlots; sampler: Sampler; intervalMs?: number; notifier?: Notifier }) {
@@ -58,12 +60,15 @@ export class Engine {
 
     const teams = store.listTeams("state IN ('queued','running','paused','waiting_human','idle','down','reviving')");
     const perTeam: Record<string, { cpu: number; rss: number }> = {};
+    const orgs = new Map(store.listOrgs(true).map((o) => [o.id, o]));
     const policyTeams: PolicyTeam[] = teams.map((t) => {
+      const o = orgs.get(t.org_id ?? '');
       const u = sumUsage(descendants(procs, orch.rootPids(t.id)));
       perTeam[t.id] = { cpu: Math.round(u.cpu), rss: Math.round(u.rss) };
       return {
         id: t.id, state: t.state, standing: t.lifetime === 'standing', priority: t.priority, pinned: !!t.pinned || orch.inGrace(t.id, now), pauseKind: t.pause_kind,
         pausePending: orch.isPausePending(t.id) && orch.isRunning(t.id), cpu: u.cpu, rss: u.rss, createdAt: Date.parse(t.created_at),
+        org: t.org_id ?? undefined, weight: o?.weight ?? 100, urgentFirst: o?.urgent_first ?? true, guarantee: o?.guarantee ?? true,
       };
     });
 
@@ -103,6 +108,7 @@ export class Engine {
 
     const ss = slots.stats;
     this.last = { cpu: Math.round(cpu), mem: Math.round(mem), zone: z.zone, heavyRunning: ss.running, heavyWaiting: ss.waiting, takenAt: nowIso() };
+    this.teamUsage = perTeam;
     bus.emitEvent({ type: 'resource', sample: this.last });
     if (now - this.lastSamplePersist >= 60_000) {
       this.lastSamplePersist = now;

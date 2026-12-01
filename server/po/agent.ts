@@ -20,7 +20,8 @@ import { applyCleanup, countRemoved, formatScan, scanGit } from '../projects/git
 import { st } from '../i18n.ts';
 import { archiveForCleanup } from '../projects/cleanwatch.ts';
 import { readPatch } from '../projects/archive.ts';
-import { DEFAULT_BLOCKED, DEFAULT_HEAVY } from '../store.ts';
+import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG } from '../store.ts';
+import { join } from 'node:path';
 import type { AccountManager } from '../accounts.ts';
 import type { TerminalManager } from '../terminals.ts';
 
@@ -34,14 +35,15 @@ const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
 type Job = { kind: 'user'; text: string } | { kind: 'events' };
 
 const EVENT_LABEL: Record<string, string> = {
-  team_reply: '팀 답변(총괄이 맡긴 일)', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애',
+  team_reply: '팀 답변(총괄이 맡긴 일)', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애', forward: '다른 조직에서 전달',
 };
 
 export interface PoTools {
   listProjects(): string; listTemplates(): string; listTeams(state?: string): string; getTaskStatus(teamId?: string): string;
-  findChanges(pathContains?: string, sinceHours?: number, project?: string): string;
-  readTeamPatch(teamId: string, path?: string): string; getTimeline(fromIso?: string, toIso?: string, project?: string): string;
-  searchRecords(q: string, project?: string): Promise<string>;
+  findChanges(pathContains?: string, sinceHours?: number, project?: string, scope?: 'org' | 'all'): string;
+  readTeamPatch(teamId: string, path?: string): string; getTimeline(fromIso?: string, toIso?: string, project?: string, scope?: 'org' | 'all'): string;
+  searchRecords(q: string, project?: string, scope?: 'org' | 'all'): Promise<string>;
+  forwardToOrg(org: string, message: string): string;
   proposeTeam(p: { project: string | null; title: string; instruction: string; brief: string; template_id: string; roles?: TemplateRole[]; priority: Priority; budget_usd?: number | null; note?: string }): string;
   systemStatus(): Promise<string>;
   learn(k: { kind: 'skill' | 'note'; name: string; when_to_use?: string; body: string; source?: string }): string; recall(name: string): string; forget(name: string): string;
@@ -66,16 +68,40 @@ export class PoAgent {
   private userTurn = false;
   private cancelled = false;
 
-  constructor(private deps: { cfg: AppConfig; store: Store; runner: TurnRunner; orch: Orchestrator; search: Search; notifier: Notifier; onGitCleaned?: () => void; accounts?: AccountManager }) {
-    mkdirSync(deps.cfg.poDir, { recursive: true });
-    bus.on('po_event', () => this.scheduleEvents());
+  /** 이 총괄이 맡은 조직 */
+  readonly orgId: string;
+
+  constructor(private deps: { cfg: AppConfig; store: Store; runner: TurnRunner; orch: Orchestrator; search: Search; notifier: Notifier; onGitCleaned?: () => void; accounts?: AccountManager; orgId?: string }) {
+    this.orgId = deps.orgId ?? DEFAULT_ORG;
+    mkdirSync(this.workDir(), { recursive: true });
+    bus.on('po_event', () => { if (deps.store.pendingPoEvents(this.orgId).length) this.scheduleEvents(); });
     // 서버가 꺼져 있던 동안 쌓인 사건도 처리
-    if (deps.store.pendingPoEvents().length) this.scheduleEvents();
+    if (deps.store.pendingPoEvents(this.orgId).length) this.scheduleEvents();
+  }
+
+  /** 총괄 작업 폴더: 기본 조직은 예전 그대로, 나머지는 조직마다 */
+  workDir(): string { return this.orgId === DEFAULT_ORG ? this.deps.cfg.poDir : join(this.deps.cfg.poDir, this.orgId); }
+
+  private org() { return this.deps.store.getOrg(this.orgId); }
+
+  /** 총괄 대화에 남기기(이 조직으로) */
+  private chat(c: Parameters<Store['addChat']>[0]) { return this.deps.store.addChat({ org_id: this.orgId, ...c }); }
+
+  /** 조직이 여러 개면 알림 제목에 조직 이름을 붙인다 */
+  private titled(title: string): string {
+    const { store } = this.deps;
+    return store.listOrgs().length > 1 ? `[${this.org()?.name ?? ''}] ${title}` : title;
+  }
+
+  /** 이 조직의 팀인가(다른 조직 팀은 총괄이 다루지 않는다) */
+  private own(teamId: string | null | undefined): boolean {
+    const t = this.deps.store.getTeam(teamId);
+    return !!t && (t.org_id ?? DEFAULT_ORG) === this.orgId;
   }
 
   /** 사용자 → 총괄 */
   say(textIn: string): void {
-    this.deps.store.addChat({ role: 'user', body: textIn });
+    this.chat({ role: 'user', body: textIn });
     this.jobs.push({ kind: 'user', text: textIn });
     void this.pump();
   }
@@ -88,9 +114,10 @@ export class PoAgent {
   private agentRow() {
     const { store } = this.deps;
     const s = store.getSettings();
-    let a = store.poAgent();
-    if (!a) a = store.insertAgent({ team_id: null, role_key: 'po', role_name: 'PO', model: s.poModel, run_mode: 'session', system_prompt: '', allowed_tools: [] });
-    if (a.model !== s.poModel) { store.updateAgent(a.id, { model: s.poModel }); a = store.poAgent()!; }
+    const model = this.org()?.po_model ?? s.poModel;
+    let a = store.poAgent(this.orgId);
+    if (!a) a = store.insertAgent({ org_id: this.orgId, team_id: null, role_key: 'po', role_name: 'PO', model, run_mode: 'session', system_prompt: '', allowed_tools: [] });
+    if (a.model !== model) { store.updateAgent(a.id, { model }); a = store.poAgent(this.orgId)!; }
     return a;
   }
 
@@ -102,7 +129,7 @@ export class PoAgent {
         // 연속된 사용자 메시지·사건은 한 턴에 묶는다
         const batch = this.jobs.splice(0);
         const userTexts = batch.filter((j): j is { kind: 'user'; text: string } => j.kind === 'user').map((j) => j.text);
-        const events = batch.some((j) => j.kind === 'events') ? this.deps.store.pendingPoEvents() : [];
+        const events = batch.some((j) => j.kind === 'events') ? this.deps.store.pendingPoEvents(this.orgId) : [];
         if (!userTexts.length && !events.length) continue;
         await this.turn(userTexts, events);
       }
@@ -112,7 +139,7 @@ export class PoAgent {
   private async turn(userTexts: string[], events: ReturnType<Store['pendingPoEvents']>): Promise<void> {
     const { store, cfg } = this.deps;
     const agent = this.agentRow();
-    const projects = store.listProjects();
+    const projects = store.listProjects(this.orgId);
     const parts: string[] = [];
     if (events.length) {
       parts.push(events.map((e) => {
@@ -122,12 +149,16 @@ export class PoAgent {
           if (p.asked_by === '사용자') return `[사건] 팀 보고(사용자가 팀 채널에서 직접 시킨 일 · 사용자는 이미 답을 받음) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${String(p.status ?? '')}\n팀 답(참고):\n${truncate(String(p.answer), 800)}`;
           return `[사건] ${EVENT_LABEL[e.type]} · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})${p.status ? ` · ${String(p.status)}` : ''}${p.asked ? `\n맡긴 일: ${String(p.asked)}` : ''}\n팀 답:\n${p.answer}`;
         }
+        if (e.type === 'forward') return `[다른 조직에서 전달] ${String(p.from_name ?? '')} 총괄(사용자 지시로 전달):\n${String(p.message ?? '')}`;
         return `[사건] ${EVENT_LABEL[e.type] ?? e.type} · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${truncate(JSON.stringify(p), 400)}`;
       }).join('\n'));
     }
     if (userTexts.length) parts.push(`사용자: ${userTexts.map((t) => forAgent(cfg, t)).join('\n사용자: ')}`);
     const prompt = parts.join('\n\n');
-    const prompted = poPrompt(projects, store.listKnowledge());
+    const org = this.org();
+    const orgs = store.listOrgs();
+    const orgNote = orgs.length > 1 ? `\n\n## 조직\n너는 조직 「${org?.name ?? ''}」의 총괄이다. 이 조직의 프로젝트·팀·기록·기억만 다룬다. 다른 조직(${orgs.filter((o) => o.id !== this.orgId).map((o) => o.name).join(', ')})의 일은 모르고 다루지 않는다. 사용자가 다른 조직 총괄에게 전하라고 명시했을 때만 forward_to_org 를 쓴다. 기록 검색은 기본으로 이 조직 범위이고, 사용자가 「전체에서」 찾으라고 하면 scope: all 을 쓴다.` : '';
+    const prompted = poPrompt(projects, store.listKnowledge(this.orgId)) + orgNote + (org?.po_brief?.trim() ? `\n\n## 총괄 지시서(이 조직)\n${org.po_brief.trim()}` : '');
     if (agent.system_prompt !== prompted) store.updateAgent(agent.id, { system_prompt: prompted });
     const impl = this.tools();
     this.userTurn = userTexts.length > 0;
@@ -136,17 +167,17 @@ export class PoAgent {
     const handle = new TurnHandle();
     this.handle = handle;
     try {
-      const bound = this.deps.accounts?.bind(agent.id, store.getSettings().poAccount);
+      const bound = this.deps.accounts?.bind(agent.id, this.org()?.po_account ?? store.getSettings().poAccount);
       const resume = bound?.reset ? null : agent.session_id;
       const res = await this.deps.runner.runTurn({
-        agent: store.poAgent()!, team: null, prompt: resume ? prompt : this.bootstrap() + prompt, cwd: cfg.poDir, systemAppend: prompted,
-        allowedTools: ['Read', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', ...PO_TOOL_NAMES], additionalDirectories: [...projects.map((p) => p.path), cfg.uploadsDir], writableRoots: [cfg.poDir],
+        agent: store.poAgent(this.orgId)!, team: null, prompt: resume ? prompt : this.bootstrap() + prompt, cwd: this.workDir(), systemAppend: prompted,
+        allowedTools: ['Read', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', ...PO_TOOL_NAMES], additionalDirectories: [...projects.map((p) => p.path), cfg.uploadsDir], writableRoots: [this.workDir()],
         blockedPatterns: [...DEFAULT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY,
         mcpServers: { hivelane: poMcpServer(impl) }, toolsImpl: impl, settingSources: [], resume, env: bound?.env, label: 'PO', priority: 'urgent', standing: true,
       }, handle);
       if (this.cancelled) {
         this.cancelled = false;
-        store.addChat({ role: 'event', body: st('사용자가 총괄 응답을 취소함'), tone: 'info' });
+        this.chat({ role: 'event', body: st('사용자가 총괄 응답을 취소함'), tone: 'info' });
         return;
       }
       if (res.ok) store.markPoEventsHandled(events.map((e) => e.id));
@@ -159,19 +190,19 @@ export class PoAgent {
       // 사용자가 팀 채널에서 직접 시킨 일의 완료 보고는 사용자가 이미 받았으니 제외
       const replies = events.filter((e) => e.type === 'team_reply' || (e.type === 'report' && parseJson<Record<string, unknown>>(e.payload, {}).asked_by !== '사용자'));
       const spoke = res.ok && !!say && say !== '-';
-      if (!res.ok) store.addChat({ role: 'event', body: st('총괄 응답 실패: {err}', { err: res.error ?? res.subtype }), tone: 'warn' });
+      if (!res.ok) this.chat({ role: 'event', body: st('총괄 응답 실패: {err}', { err: res.error ?? res.subtype }), tone: 'warn' });
       if (spoke) {
         const links = replies.filter((e) => e.team_id).map((e) => ({ label: st('{name} 채널', { name: store.getTeam(e.team_id)?.name ?? st('팀') }), href: `#team-${e.team_id}` }));
-        store.addChat({ role: 'po', body: say, links: links.length ? links : undefined });
-        if (userTexts.length || replies.length) void this.deps.notifier.send({ title: replies.length && !userTexts.length ? st('총괄 · 팀 답변 전달') : st('총괄 답변'), body: truncate(say, 300), level: 'info', url: '/#po', tag: 'po-answer', scope: 'po' });
+        this.chat({ role: 'po', body: say, links: links.length ? links : undefined });
+        if (userTexts.length || replies.length) void this.deps.notifier.send({ title: this.titled(replies.length && !userTexts.length ? st('총괄 · 팀 답변 전달') : st('총괄 답변')), body: truncate(say, 300), level: 'info', url: `/?org=${this.orgId}#po`, tag: `po-answer-${this.orgId}`, scope: 'po' });
       } else {
         // 총괄이 말하지 않았거나 실패했어도 팀 답은 그대로 전한다
         for (const e of replies) {
           const p = parseJson<Record<string, unknown>>(e.payload, {});
           if (typeof p.answer !== 'string') continue;
           const t = store.getTeam(e.team_id);
-          store.addChat({ role: 'po', body: `**${st('「{name}」 답변이 왔습니다', { name: t?.name ?? st('팀') })}**\n\n${truncate(p.answer, 1500)}`, links: e.team_id ? [{ label: st('팀 채널 열기'), href: `#team-${e.team_id}` }] : undefined, team_id: e.team_id });
-          void this.deps.notifier.send({ title: st('총괄 · {name} 답변 전달', { name: t?.name ?? st('팀') }), body: truncate(p.answer, 300), level: 'info', url: '/#po', tag: 'po-answer', scope: 'po' });
+          this.chat({ role: 'po', body: `**${st('「{name}」 답변이 왔습니다', { name: t?.name ?? st('팀') })}**\n\n${truncate(p.answer, 1500)}`, links: e.team_id ? [{ label: st('팀 채널 열기'), href: `#team-${e.team_id}` }] : undefined, team_id: e.team_id });
+          void this.deps.notifier.send({ title: this.titled(st('총괄 · {name} 답변 전달', { name: t?.name ?? st('팀') })), body: truncate(p.answer, 300), level: 'info', url: `/?org=${this.orgId}#po`, tag: `po-answer-${this.orgId}`, scope: 'po' });
         }
         // 이미 전했으니 다시 처리하지 않는다(실패로 남은 다른 사건은 다음 턴에)
         store.markPoEventsHandled(replies.map((e) => e.id));
@@ -179,7 +210,7 @@ export class PoAgent {
       if (!res.ok && agent.session_id && /session|resume/i.test(res.error ?? '')) store.updateAgent(agent.id, { session_id: null });
     } catch (e) {
       log.error('PO 턴 실패', e);
-      store.addChat({ role: 'event', body: st('총괄 오류: {err}', { err: e instanceof Error ? e.message : String(e) }), tone: 'warn' });
+      this.chat({ role: 'event', body: st('총괄 오류: {err}', { err: e instanceof Error ? e.message : String(e) }), tone: 'warn' });
     } finally {
       this.busy = false;
       this.userTurn = false;
@@ -189,6 +220,42 @@ export class PoAgent {
   }
 
   async stop(): Promise<void> { await this.handle?.interrupt(); }
+
+  /**
+   * 조직 나누기 때: 지금 총괄 세션에 「진행 중인 일·미결·약속」 요약을 받아 두고 세션을 끝낸다(다음 턴은 요약 + 새 세션).
+   * 세션이 없거나 실패하면 null(부르는 쪽이 DB 현황으로 대신한다). 도구는 쓰지 않는다.
+   */
+  async handoffSummary(): Promise<string | null> {
+    const { store, cfg } = this.deps;
+    const agent = this.agentRow();
+    if (!agent.session_id || this.busy) return null;
+    const handle = new TurnHandle();
+    try {
+      const bound = this.deps.accounts?.bind(agent.id, this.org()?.po_account ?? store.getSettings().poAccount);
+      if (bound?.reset) return null;
+      const res = await this.deps.runner.runTurn({
+        agent, team: null, cwd: this.workDir(), systemAppend: agent.system_prompt, allowedTools: [], additionalDirectories: [cfg.uploadsDir], writableRoots: [this.workDir()],
+        blockedPatterns: [...DEFAULT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY, settingSources: [], resume: agent.session_id, env: bound?.env, label: 'PO', priority: 'urgent', standing: true,
+        prompt: `Hivelane 이 「조직」으로 나뉜다. 이 대화는 여기서 끝나고, 다음부터는 아래 요약만 가지고 새 세션으로 이어 간다. 도구를 쓰지 말고, 지금까지의 대화에서 다음을 빠짐없이 마크다운으로 정리해라(각 항목에 팀 id·프로젝트·날짜를 붙인다):
+1. 진행 중인 일(누가 무엇을, 어디까지)
+2. 미결 사항·사용자 결정 대기·약속한 후속 조치
+3. 사용자가 정한 규칙·선호(아직 learn 으로 저장하지 않은 것)
+4. 최근 끝난 중요한 일과 결과
+요약만 답한다.`,
+      }, handle);
+      if (!res.ok || !res.text.trim()) return null;
+      return res.text.trim();
+    } catch (e) {
+      log.warn('조직 나누기 요약 실패', e);
+      return null;
+    }
+  }
+
+  /** 세션을 끝내 다음 턴을 새 세션으로 */
+  resetSession(): void { const a = this.deps.store.poAgent(this.orgId); if (a) this.deps.store.updateAgent(a.id, { session_id: null }); }
+
+  /** DB 로 만드는 현황 요약(대화 요약을 못 받았을 때) */
+  dbDigest(): string { return this.bootstrap(); }
 
   /** 사용자가 진행 중인 총괄 응답을 취소: 대기 중인 메시지도 버린다. 돌고 있지 않으면 false. */
   async cancel(): Promise<boolean> {
@@ -203,10 +270,12 @@ export class PoAgent {
   /** 새 세션 시작 때 DB 에서 읽어 주는 현황 요약. */
   private bootstrap(): string {
     const { store } = this.deps;
-    const active = store.listTeams("state IN ('queued','running','paused','waiting_human','idle','down','reviving')");
-    const recent = store.listTeams("state IN ('done','failed')").slice(0, 10);
-    const chat = store.chat(12).map((c) => `${c.role}: ${truncate(c.body, 200)}`).join('\n');
-    return `## 현재 현황 (DB에서 읽음, 새 세션)
+    const active = store.listTeams("state IN ('queued','running','paused','waiting_human','idle','down','reviving')", this.orgId);
+    const recent = store.listTeams("state IN ('done','failed')", this.orgId).slice(0, 10);
+    const chat = store.chat(12, undefined, this.orgId).map((c) => `${c.role}: ${truncate(c.body, 200)}`).join('\n');
+    // 조직 나누기 때 만든 이전 총괄 대화 요약(진행 중인 일·미결)
+    const handoff = store.getKv<{ text: string; at: string } | null>(`org_handoff:${this.orgId}`, null);
+    return `${handoff ? `## 이전 총괄 대화 요약(${handoff.at} 조직 나누기 때 만듦)\n${handoff.text}\n\n` : ''}## 현재 현황 (DB에서 읽음, 새 세션)
 진행 중 팀:
 ${active.map((t) => `- ${t.id} ${t.name} · ${t.state} · ${t.lifetime === 'standing' ? '직속' : '업무'} · 우선순위 ${t.priority}`).join('\n') || '- 없음'}
 최근 끝난 팀:
@@ -220,49 +289,60 @@ ${chat}
   tools(): PoTools {
     const { store, orch, search, cfg } = this.deps;
     const teamLine = (t: TeamRow) => `- ${t.id} 「${t.name}」 ${t.state}${t.paused_reason ? `(${t.paused_reason})` : ''} · ${t.lifetime === 'standing' ? '직속' : '업무'} · ${store.getProject(t.project_id)?.name ?? '-'} · 우선순위 ${t.priority}${t.pinned ? '·고정' : ''} · 단계 ${['기획', '구현', '검사', '보고', '끝'][t.stage]} · $${t.cost_usd.toFixed(2)}`;
-    const projectId = (name?: string | null) => (name ? store.findProjectByName(name)?.id ?? null : null);
+    const org = this.orgId;
+    // 이 조직 프로젝트만 찾는다
+    const projectId = (name?: string | null) => { if (!name) return null; const p = store.findProjectByName(name); return p && (p.org_id ?? DEFAULT_ORG) === org ? p.id : null; };
+    const OTHER = '다른 조직의 팀이라 다룰 수 없다(이 조직 팀만 다룬다).';
+    /** 「전체에서」는 사용자가 이번 대화에서 말했을 때만 */
+    const wide = (scope?: 'org' | 'all') => scope === 'all' && this.userTurn;
     return {
-      listProjects: () => store.listProjects().map((p) => `- ${p.id} ${p.name} · ${p.path} · 기준 ${p.base_ref} · 의존성 ${p.deps_strategy}`).join('\n') || '등록된 프로젝트가 없다.',
+      listProjects: () => store.listProjects(org).map((p) => `- ${p.id} ${p.name} · ${p.path} · 기준 ${p.base_ref} · 의존성 ${p.deps_strategy}`).join('\n') || '등록된 프로젝트가 없다.',
       listTemplates: () => store.listTemplates().map((t) => `- ${t.id} ${t.name}: ${t.description} · ${t.roles.map((r) => `${r.key}(${r.name}/${r.model}/${r.mode})`).join(', ')}`).join('\n'),
-      listTeams: (state) => store.listTeams(state ? `state = '${state.replace(/'/g, '')}'` : "state != 'archived'").slice(0, 60).map(teamLine).join('\n') || '팀이 없다.',
+      listTeams: (state) => store.listTeams(state ? `state = '${state.replace(/'/g, '')}'` : "state != 'archived'", org).slice(0, 60).map(teamLine).join('\n') || '팀이 없다.',
       getTaskStatus: (teamId) => {
-        if (!teamId) return store.listTeams("state IN ('queued','running','paused','waiting_human','idle','down','reviving')").map(teamLine).join('\n') || '진행 중 팀이 없다.';
+        if (!teamId) return store.listTeams("state IN ('queued','running','paused','waiting_human','idle','down','reviving')", org).map(teamLine).join('\n') || '진행 중 팀이 없다.';
+        if (!this.own(teamId)) return OTHER;
         const d = store.teamDetail(teamId);
         if (!d) return '없는 팀이다.';
         return `${teamLine(store.getTeam(teamId)!)}\n브랜치 ${d.team.branch ?? '-'}\n할 일:\n${d.checklist.map((c) => `- [${c.done ? 'x' : ' '}] ${c.text}`).join('\n') || '(없음)'}\n질문: ${d.team.question?.text ?? '-'}\n최근 요약:\n${d.summaries.slice(0, 4).map((s) => `[${s.stage}] ${truncate(s.body, 500)}`).join('\n')}\n바뀐 파일: ${d.files.map((f) => f.path).join(', ') || '-'}`;
       },
       readTeamPatch: (teamId, path) => {
+        if (!this.own(teamId)) return OTHER;
         const pth = store.teamPatch(teamId);
         if (!pth) return store.getTeam(teamId)?.worktree_path ? '아직 worktree 가 있다. 팀 상세의 diff 나 find_changes 를 쓴다.' : '남겨 둔 패치가 없다(변경이 없었거나 패치 보관 전에 정리됨).';
         return readPatch(pth, path, 30_000) || '그 파일의 변경이 패치에 없다.';
       },
-      findChanges: (pathContains, sinceHours, project) => {
+      findChanges: (pathContains, sinceHours, project, scope) => {
         const pid = projectId(project);
+        const o = wide(scope) ? null : org;
         const rows = store.db.prepare(`SELECT f.path, f.change_type, f.lines_added, f.lines_removed, f.created_at, t.id team_id, t.name, t.state FROM file_changes f JOIN teams t ON t.id = f.team_id
-          WHERE (? IS NULL OR f.path LIKE ?) AND (? IS NULL OR f.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)) AND (? IS NULL OR f.project_id = ?) ORDER BY f.created_at DESC LIMIT 80`)
-          .all(pathContains ?? null, `%${pathContains ?? ''}%`, sinceHours ?? null, `-${sinceHours ?? 0} hours`, pid, pid) as { path: string; change_type: string; lines_added: number; lines_removed: number; created_at: string; team_id: string; name: string; state: string }[];
+          WHERE (? IS NULL OR f.path LIKE ?) AND (? IS NULL OR f.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)) AND (? IS NULL OR f.project_id = ?) AND (? IS NULL OR f.org_id = ?) ORDER BY f.created_at DESC LIMIT 80`)
+          .all(pathContains ?? null, `%${pathContains ?? ''}%`, sinceHours ?? null, `-${sinceHours ?? 0} hours`, pid, pid, o, o) as { path: string; change_type: string; lines_added: number; lines_removed: number; created_at: string; team_id: string; name: string; state: string }[];
         return rows.map((r) => `- ${r.path} (${r.change_type} +${r.lines_added} -${r.lines_removed}) · 팀 ${r.team_id} 「${r.name}」 ${r.state} · ${r.created_at}`).join('\n') || '해당 변경이 없다.';
       },
-      getTimeline: (fromIso, toIso, project) => {
+      getTimeline: (fromIso, toIso, project, scope) => {
         const pid = projectId(project);
+        const o = wide(scope) ? null : org;
         const rows = store.db.prepare(`SELECT s.created_at, s.stage, s.body, t.name, t.id FROM work_summaries s LEFT JOIN teams t ON t.id = s.team_id
-          WHERE s.created_at >= coalesce(?, '0000') AND s.created_at <= coalesce(?, '9999') AND (? IS NULL OR s.project_id = ?) ORDER BY s.created_at DESC LIMIT 60`)
-          .all(fromIso ?? null, toIso ?? null, pid, pid) as { created_at: string; stage: string; body: string; name: string | null; id: string | null }[];
+          WHERE s.created_at >= coalesce(?, '0000') AND s.created_at <= coalesce(?, '9999') AND (? IS NULL OR s.project_id = ?) AND (? IS NULL OR s.org_id = ?) ORDER BY s.created_at DESC LIMIT 60`)
+          .all(fromIso ?? null, toIso ?? null, pid, pid, o, o) as { created_at: string; stage: string; body: string; name: string | null; id: string | null }[];
         return rows.map((r) => `- ${r.created_at} 「${r.name ?? '-'}」(${r.id ?? '-'}) [${r.stage}] ${truncate(r.body, 300)}`).join('\n') || '해당 기간 기록이 없다.';
       },
-      searchRecords: async (q, project) => {
-        const hits = await search.search(q, { projectId: projectId(project), limit: 15 });
+      searchRecords: async (q, project, scope) => {
+        const hits = await search.search(q, { projectId: projectId(project), limit: 15, orgId: wide(scope) ? null : org });
         return hits.map((h) => `- [${h.source_type}/${h.via}] 팀 ${h.team_id ?? '-'} · ${h.created_at}: ${truncate(h.text, 300)}`).join('\n') || '검색 결과가 없다.';
       },
       proposeTeam: (p) => {
         const s = store.getSettings();
+        const o = this.org();
         const tpl = store.getTemplate(p.template_id) ?? store.listTemplates()[0]!;
-        const pid = projectId(p.project) ?? (store.listProjects().length === 1 ? store.listProjects()[0]!.id : null);
-        const prop = store.insertProposal({ project_id: pid, title: p.title, instruction: p.instruction, brief: p.brief, template_id: tpl.id, roles: p.roles?.length ? p.roles : tpl.roles, priority: p.priority, budget_usd: p.budget_usd ?? s.defaultBudgetUsd, note: p.note ?? '' });
-        store.addChat({ role: 'po', body: p.note?.trim() || st('「{title}」 팀 구성을 제안합니다.', { title: p.title }), proposal_id: prop.id });
-        if (s.autoApprove) {
+        const mine = store.listProjects(org);
+        const pid = projectId(p.project) ?? (mine.length === 1 ? mine[0]!.id : null);
+        const prop = store.insertProposal({ org_id: org, project_id: pid, title: p.title, instruction: p.instruction, brief: p.brief, template_id: tpl.id, roles: p.roles?.length ? p.roles : tpl.roles, priority: p.priority, budget_usd: p.budget_usd ?? o?.default_budget_usd ?? s.defaultBudgetUsd, note: p.note ?? '' });
+        this.chat({ role: 'po', body: p.note?.trim() || st('「{title}」 팀 구성을 제안합니다.', { title: p.title }), proposal_id: prop.id });
+        if (o?.auto_approve ?? s.autoApprove) {
           const team = orch.createFromProposal(prop.id);
-          store.addChat({ role: 'event', body: st('자동 승인 · 「{title}」 팀 생성', { title: p.title }), team_id: team.id, tone: 'good' });
+          this.chat({ role: 'event', body: st('자동 승인 · 「{title}」 팀 생성', { title: p.title }), team_id: team.id, tone: 'good' });
           return `제안 ${prop.id} 를 만들었고 자동 승인 설정이라 팀 ${team.id} 가 생성됐다.`;
         }
         return `제안 ${prop.id} 를 만들었다. 사용자가 화면에서 승인하면 팀이 생긴다.`;
@@ -273,7 +353,7 @@ ${chat}
         if (!this.terminals) return '터미널 기능이 없습니다.';
         try {
           const r = await this.terminals.check(target, command);
-          store.addChat({ role: 'event', body: `🔎 총괄 점검 · ${truncate(command, 120)}` });
+          this.chat({ role: 'event', body: `🔎 총괄 점검 · ${truncate(command, 120)}` });
           return r;
         } catch (e) { return e instanceof Error ? e.message : String(e); }
       },
@@ -281,7 +361,7 @@ ${chat}
         if (!this.terminals) return '터미널 기능이 없습니다.';
         try {
           this.terminals.typeInto(id, text.replace(/[\r\n]+$/, ''), false);
-          store.addChat({ role: 'event', body: `⌨️ 총괄이 터미널에 명령을 입력해 두었습니다(실행은 Enter 를 눌러야 함): ${truncate(text, 200)}` });
+          this.chat({ role: 'event', body: `⌨️ 총괄이 터미널에 명령을 입력해 두었습니다(실행은 Enter 를 눌러야 함): ${truncate(text, 200)}` });
           return '입력만 해 두었다. 사용자가 터미널에서 확인하고 Enter 를 눌러야 실행된다.';
         } catch (e) { return e instanceof Error ? e.message : String(e); }
       },
@@ -298,20 +378,21 @@ ${chat}
         return diagnose({ ...input, cwdOf: await cwdsOf(first.origins) }).text;
       },
       learn: (k) => {
-        const { row, created } = store.saveKnowledge(k);
-        store.addChat({ role: 'event', body: (() => { const v = { kind: row.kind === 'skill' ? st('스킬') : st('메모'), name: row.name }; return created ? st('총괄이 배움 · {kind} 「{name}」', v) : st('총괄이 고쳐 배움 · {kind} 「{name}」', v); })(), tone: 'good' });
+        const { row, created } = store.saveKnowledge(k, org);
+        this.chat({ role: 'event', body: (() => { const v = { kind: row.kind === 'skill' ? st('스킬') : st('메모'), name: row.name }; return created ? st('총괄이 배움 · {kind} 「{name}」', v) : st('총괄이 고쳐 배움 · {kind} 「{name}」', v); })(), tone: 'good' });
         return `${created ? '저장' : '갱신'}했다: ${row.kind} 「${row.name}」 (${row.id})`;
       },
       recall: (name) => {
-        const k = store.getKnowledge(name);
-        if (!k) return `「${name}」 없음. 배운 목록: ${store.listKnowledge().map((x) => x.name).join(', ') || '(없음)'}`;
+        const k = store.getKnowledge(name, org);
+        if (!k) return `「${name}」 없음. 배운 목록: ${store.listKnowledge(org).map((x) => x.name).join(', ') || '(없음)'}`;
         store.touchKnowledge(k.id);
         return `# ${k.name} (${k.kind})\n언제: ${k.when_to_use}\n\n${k.body}`;
       },
       forget: (name) => {
-        const k = store.getKnowledge(name);
-        if (!k || !store.deleteKnowledge(k.id)) return `「${name}」 없음.`;
-        store.addChat({ role: 'event', body: st('총괄이 잊음 · 「{name}」', { name: k.name }), tone: 'info' });
+        const k = store.getKnowledge(name, org);
+        if (k && k.org_id === null) return `「${name}」 는 모든 조직이 함께 쓰는 공통 메모라 총괄이 지울 수 없다. 사용자가 설정 › 총괄 기억에서 지운다.`;
+        if (!k || !store.deleteKnowledge(k.id, org)) return `「${name}」 없음.`;
+        this.chat({ role: 'event', body: st('총괄이 잊음 · 「{name}」', { name: k.name }), tone: 'info' });
         return `지웠다: 「${k.name}」`;
       },
       createStanding: (p) => {
@@ -319,11 +400,12 @@ ${chat}
         const pid = projectId(p.project);
         if (p.project && !pid) return `거절: 프로젝트 「${p.project}」 없음. list_projects 로 확인해라.`;
         if (!store.getTemplate(p.template_id)) return `거절: 템플릿 ${p.template_id} 없음.`;
-        const t = orch.createStanding({ name: p.name, project_id: pid, template_id: p.template_id, roles: p.roles, brief: p.brief, check_command: p.check_command ?? null, check_interval_sec: p.check_command ? (p.check_interval_sec ?? 300) : null });
-        store.addChat({ role: 'event', body: st('직속 팀 생성 · 「{name}」 (총괄이 사용자 지시로 만듦)', { name: t.name }), team_id: t.id, tone: 'good' });
+        const t = orch.createStanding({ org_id: org, name: p.name, project_id: pid, template_id: p.template_id, roles: p.roles, brief: p.brief, check_command: p.check_command ?? null, check_interval_sec: p.check_command ? (p.check_interval_sec ?? 300) : null });
+        this.chat({ role: 'event', body: st('직속 팀 생성 · 「{name}」 (총괄이 사용자 지시로 만듦)', { name: t.name }), team_id: t.id, tone: 'good' });
         return `직속 팀 ${t.id} 「${t.name}」 를 만들었다. 평소 대기하다가 지시·점검 이상 때 깨어나고, 사용자가 끝내라고 할 때까지 유지된다.`;
       },
       updateStanding: async (teamId, p) => {
+        if (!this.own(teamId)) return OTHER;
         const t = store.getTeam(teamId);
         if (!t || t.lifetime !== 'standing') return '직속 팀이 아니다.';
         const { project, ...rest } = p;
@@ -339,11 +421,12 @@ ${chat}
         return '바꿨다.';
       },
       endStanding: async (teamId, reason) => {
+        if (!this.own(teamId)) return OTHER;
         if (!this.userTurn) return '거절: 직속 팀 종료는 사용자가 이번 대화에서 끝내라고 했을 때만 한다.';
         const t = store.getTeam(teamId);
         if (!t || t.lifetime !== 'standing') return '직속 팀이 아니다.';
         await orch.endStanding(teamId, 'agent', st('총괄(사용자 지시): {reason}', { reason }));
-        store.addChat({ role: 'event', body: st('직속 팀 종료 · 「{name}」 (사용자 지시로 총괄이 종료)', { name: t.name }), team_id: teamId, tone: 'info' });
+        this.chat({ role: 'event', body: st('직속 팀 종료 · 「{name}」 (사용자 지시로 총괄이 종료)', { name: t.name }), team_id: teamId, tone: 'info' });
         return `직속 팀 「${t.name}」 를 종료했다.`;
       },
       scanGitCleanup: async (project) => {
@@ -358,28 +441,41 @@ ${chat}
         const lines = await applyCleanup(cfg, store, p, a.ids, !!a.discard_changes, archiveForCleanup(store, orch, '총괄'), '총괄');
         this.deps.onGitCleaned?.();
         const done = countRemoved(lines);
-        store.addChat({ role: 'event', body: `${st('git 정리 · {name} · {n}개 지움', { name: p.name, n: done })}${a.discard_changes ? ` ${st('(변경 버림 동의)')}` : ''} · ${a.reason}\n${lines.join('\n')}`, tone: 'info' });
+        this.chat({ role: 'event', body: `${st('git 정리 · {name} · {n}개 지움', { name: p.name, n: done })}${a.discard_changes ? ` ${st('(변경 버림 동의)')}` : ''} · ${a.reason}\n${lines.join('\n')}`, tone: 'info' });
         return lines.join('\n');
       },
-      sendToTeam: (teamId, msg) => { if (!store.getTeam(teamId)) return '없는 팀이다.'; const r = orch.message(teamId, msg, 'po'); return r === 'delivered' ? '전달했다.' : '팀이 멈춰 있어 재개될 때 전달된다.'; },
-      setPriority: (teamId, p) => { orch.setPriority(teamId, p, 'agent'); return `우선순위를 ${p}로 바꿨다.`; },
+      forwardToOrg: (target, message) => {
+        if (!this.userTurn) return '거절: 다른 조직 총괄에게 전달은 사용자가 이번 대화에서 전하라고 했을 때만 한다.';
+        const all = store.listOrgs();
+        const to = all.find((o) => o.id === target || o.name.toLowerCase() === target.trim().toLowerCase());
+        if (!to) return `조직 「${target}」 없음. 조직: ${all.map((o) => o.name).join(', ')}`;
+        if (to.id === org) return '같은 조직이다.';
+        store.addPoEvent('forward', null, { from: org, from_name: this.org()?.name ?? '', message }, to.id);
+        this.chat({ role: 'event', body: `↗ 「${to.name}」 총괄에게 전달: ${truncate(message, 300)}`, tone: 'info' });
+        return `「${to.name}」 총괄에게 전달했다(원문만, 기록·첨부는 넘기지 않음).`;
+      },
+      sendToTeam: (teamId, msg) => { if (!this.own(teamId)) return store.getTeam(teamId) ? OTHER : '없는 팀이다.'; const r = orch.message(teamId, msg, 'po'); return r === 'delivered' ? '전달했다.' : '팀이 멈춰 있어 재개될 때 전달된다.'; },
+      setPriority: (teamId, p) => { if (!this.own(teamId)) return OTHER; orch.setPriority(teamId, p, 'agent'); return `우선순위를 ${p}로 바꿨다.`; },
       archiveTeam: async (teamId, reason) => {
+        if (!this.own(teamId)) return OTHER;
         try { await orch.closeTask(teamId, '총괄', reason); return '끝난 팀으로 보냈다(보관). worktree 가 있었으면 변경을 패치로 남기고 정리했다.'; }
         catch (e) { return `보내지 못했다: ${e instanceof Error ? e.message : String(e)}`; }
       },
-      pauseTeam: async (teamId, reason) => { await orch.pause(teamId, 'user', st('총괄: {reason}', { reason })); return '멈췄다.'; },
-      resumeTeam: async (teamId) => { await orch.resume(teamId, 'user', st('총괄 재개')); return '재개했다.'; },
-      pinTeam: (teamId, on) => { orch.pin(teamId, on, 'agent'); return on ? '멈추지 않음으로 설정했다.' : '해제했다.'; },
+      pauseTeam: async (teamId, reason) => { if (!this.own(teamId)) return OTHER; await orch.pause(teamId, 'user', st('총괄: {reason}', { reason })); return '멈췄다.'; },
+      resumeTeam: async (teamId) => { if (!this.own(teamId)) return OTHER; await orch.resume(teamId, 'user', st('총괄 재개')); return '재개했다.'; },
+      pinTeam: (teamId, on) => { if (!this.own(teamId)) return OTHER; orch.pin(teamId, on, 'agent'); return on ? '멈추지 않음으로 설정했다.' : '해제했다.'; },
     };
   }
 }
 
-const PO_TOOL_NAMES = ['list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type'].map((n) => `mcp__hivelane__${n}`);
+const PO_TOOL_NAMES = ['list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'forward_to_org'].map((n) => `mcp__hivelane__${n}`);
 
 /** 총괄의 Bash 는 진단·조회용. 프로세스 종료·시스템 변경은 사람 몫. */
 export const PO_BLOCKED = ['\\b(kill|pkill|killall)\\b', '\\blaunchctl\\s+(unload|load|bootout|bootstrap|remove|kill|stop|disable)', '\\b(shutdown|reboot|halt)\\b', '\\bdefaults\\s+write\\b', '\\bnpm\\s+(i|install|ci|uninstall)\\b', '\\bbrew\\s+(install|uninstall|upgrade|remove)\\b', '\\btailscale\\s+(up|down|serve|funnel|logout)'];
 
 const roleSchema = z.object({ key: z.string(), name: z.string(), model: z.enum(['opus', 'sonnet', 'haiku']), mode: z.enum(['session', 'subagent']), tools: z.enum(['pm', 'write', 'verify', 'read']), prompt: z.string().optional() });
+
+const SCOPE = z.enum(['org', 'all']).optional().describe('기본 org(이 조직). all 은 사용자가 「전체에서」 찾으라고 했을 때만');
 
 function poMcpServer(impl: PoTools) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- SDK 가 도구 배열을 any 스키마로 받는다
@@ -388,9 +484,10 @@ function poMcpServer(impl: PoTools) {
     T('list_templates', '팀 템플릿 목록(역할·모델·실행 방식)', {}, async () => text(impl.listTemplates())),
     T('list_teams', '팀 목록. state 로 거를 수 있다', { state: z.string().optional() }, async (a) => text(impl.listTeams(a.state))),
     T('get_task_status', '팀 하나의 상세(할 일·질문·요약·바뀐 파일). team_id 없으면 진행 중 전체', { team_id: z.string().optional() }, async (a) => text(impl.getTaskStatus(a.team_id))),
-    T('find_changes', '파일 변경 기록 조회', { path_contains: z.string().optional(), since_hours: z.number().optional(), project: z.string().optional() }, async (a) => text(impl.findChanges(a.path_contains, a.since_hours, a.project))),
-    T('get_timeline', '기간별 작업 요약', { from: z.string().optional().describe('ISO 시각'), to: z.string().optional(), project: z.string().optional() }, async (a) => text(impl.getTimeline(a.from, a.to, a.project))),
-    T('search_records', '대화·요약·파일 기록 전문/의미 검색', { query: z.string(), project: z.string().optional() }, async (a) => text(await impl.searchRecords(a.query, a.project))),
+    T('find_changes', '파일 변경 기록 조회(기본: 이 조직)', { path_contains: z.string().optional(), since_hours: z.number().optional(), project: z.string().optional(), scope: SCOPE }, async (a) => text(impl.findChanges(a.path_contains, a.since_hours, a.project, a.scope))),
+    T('get_timeline', '기간별 작업 요약(기본: 이 조직)', { from: z.string().optional().describe('ISO 시각'), to: z.string().optional(), project: z.string().optional(), scope: SCOPE }, async (a) => text(impl.getTimeline(a.from, a.to, a.project, a.scope))),
+    T('search_records', '대화·요약·파일 기록 전문/의미 검색(기본: 이 조직 + 공통 메모)', { query: z.string(), project: z.string().optional(), scope: SCOPE }, async (a) => text(await impl.searchRecords(a.query, a.project, a.scope))),
+    T('forward_to_org', '다른 조직의 총괄에게 말을 전한다. 사용자가 이번 대화에서 그 조직(총괄)에게 전하라고 명시했을 때만. 원문만 넘어가고 기록·첨부는 넘기지 않는다', { org: z.string().describe('조직 이름 또는 id'), message: z.string().min(1).max(4000) }, async (a) => text(impl.forwardToOrg(a.org, a.message))),
     T('propose_team', '팀 구성을 제안한다(사용자가 승인해야 생성)', {
       project: z.string().nullable().describe('프로젝트 id 또는 이름'), title: z.string(), instruction: z.string().describe('사용자 원문'), brief: z.string().describe('PM에게 줄 구체적 지시'),
       template_id: z.string(), roles: z.array(roleSchema).optional().describe('템플릿 역할을 바꿀 때만'), priority: z.enum(['urgent', 'normal', 'low']).default('normal'),

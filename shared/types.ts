@@ -34,6 +34,8 @@ export interface TeamTemplate {
 }
 
 export interface Project {
+  /** 조직(워크스페이스) id · 기억은 null 이면 공통 메모 */
+  org_id?: string | null;
   id: string;
   name: string;
   path: string;
@@ -127,6 +129,8 @@ export interface AgentView {
 }
 
 export interface TeamView {
+  /** 조직(워크스페이스) id · 기억은 null 이면 공통 메모 */
+  org_id?: string | null;
   id: string;
   task_id: string | null;
   project_id: string | null;
@@ -175,6 +179,8 @@ export interface TeamView {
 }
 
 export interface ProposalView {
+  /** 조직(워크스페이스) id · 기억은 null 이면 공통 메모 */
+  org_id?: string | null;
   id: string;
   project_id: string | null;
   project_name: string | null;
@@ -192,6 +198,8 @@ export interface ProposalView {
 }
 
 export interface ChatView {
+  /** 조직(워크스페이스) id · 기억은 null 이면 공통 메모 */
+  org_id?: string | null;
   id: number;
   role: 'user' | 'po' | 'event';
   body: string;
@@ -268,6 +276,8 @@ export interface AuthLoginView { phase: 'idle' | 'waiting' | 'done' | 'failed'; 
 
 /** PO 가 배운 것. skill = 절차(필요할 때 꺼내 씀), note = 늘 기억할 사실·선호 */
 export interface KnowledgeView {
+  /** 조직(워크스페이스) id · 기억은 null 이면 공통 메모 */
+  org_id?: string | null;
   id: string; kind: 'skill' | 'note'; name: string; when_to_use: string; body: string; source: string;
   uses: number; last_used_at: string | null; created_at: string; updated_at: string;
 }
@@ -391,7 +401,49 @@ export interface UpgradeState {
   log: string;
 }
 
+/** 조직(워크스페이스): 총괄·직속 팀·업무 팀·기억을 나누는 단위. 자원 엔진·AI 계정·알림 채널은 공통 */
+export interface OrgView {
+  id: string;
+  name: string;
+  color: string;
+  icon: string | null;
+  /** 엔진 가중치(100 = 보통) */
+  weight: number;
+  /** 긴급(urgent) 팀은 조직과 상관없이 먼저 */
+  urgent_first: boolean;
+  /** 자리가 나면 이 조직 팀을 최소 1개 먼저(빨강 구간 제외) */
+  guarantee: boolean;
+  po_brief: string;
+  po_model: Model | null;
+  po_account: string | null;
+  auto_approve: boolean | null;
+  default_budget_usd: number | null;
+  sort: number;
+  archived: boolean;
+}
+
+/** 이관 초안·미분류 */
+export interface OrgMigrationDraft {
+  orgs: { key: string; name: string; color: string; projectIds: string[] }[];
+  projects: { id: string; name: string; org: string }[];
+  standing: { id: string; name: string; project_id: string | null; org: string | null }[];
+  unassigned: {
+    teams: { id: string; name: string; state: string; lifetime: string }[];
+    proposals: { id: string; title: string; status: string }[];
+    knowledge: { id: string; name: string; kind: string; suggest: string | null }[];
+  };
+  knowledge: { id: string; name: string; kind: string; org: string | null }[];
+  busyTeams: number;
+  migrated: boolean;
+}
+
 export interface StateSnapshot {
+  /** 조직 목록(보관 제외) · 화면은 고른 조직의 것만 보여 준다 */
+  orgs?: OrgView[];
+  /** 조직별 안 읽은 총괄 답 · 일하는 중 여부 */
+  poByOrg?: Record<string, { unread: number; busy: boolean }>;
+  /** 조직별 팀 CPU(%)·메모리(MB) 합계 */
+  orgUsage?: Record<string, { cpu: number; rss: number }>;
   version: string;
   /** 새 버전 확인(없으면 아직 확인 기능이 없는 서버) */
   update?: UpdateView;

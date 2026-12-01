@@ -362,4 +362,107 @@ CREATE INDEX image_gen_log_team ON image_gen_log(team_id, id);
 CREATE INDEX image_gen_log_at ON image_gen_log(at);
 `,
   },
+  {
+    id: 9,
+    name: 'orgs',
+    sql: `
+CREATE TABLE orgs (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL DEFAULT '#e8833a',
+  icon TEXT,
+  weight INTEGER NOT NULL DEFAULT 100,
+  urgent_first INTEGER NOT NULL DEFAULT 1,
+  guarantee INTEGER NOT NULL DEFAULT 1,
+  po_brief TEXT NOT NULL DEFAULT '',
+  po_model TEXT,
+  po_account TEXT,
+  auto_approve INTEGER,
+  default_budget_usd REAL,
+  sort INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+INSERT INTO orgs (id, name, color, created_at) VALUES ('o-default', '기본', '#e8833a', strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+ALTER TABLE projects ADD COLUMN org_id TEXT;
+UPDATE projects SET org_id = 'o-default';
+ALTER TABLE teams ADD COLUMN org_id TEXT;
+UPDATE teams SET org_id = 'o-default';
+ALTER TABLE tasks ADD COLUMN org_id TEXT;
+UPDATE tasks SET org_id = 'o-default';
+ALTER TABLE proposals ADD COLUMN org_id TEXT;
+UPDATE proposals SET org_id = 'o-default';
+ALTER TABLE agents ADD COLUMN org_id TEXT;
+UPDATE agents SET org_id = 'o-default';
+ALTER TABLE po_chat ADD COLUMN org_id TEXT;
+UPDATE po_chat SET org_id = 'o-default';
+ALTER TABLE po_events ADD COLUMN org_id TEXT;
+UPDATE po_events SET org_id = 'o-default';
+ALTER TABLE po_decisions ADD COLUMN org_id TEXT;
+UPDATE po_decisions SET org_id = 'o-default';
+ALTER TABLE messages ADD COLUMN org_id TEXT;
+UPDATE messages SET org_id = 'o-default';
+ALTER TABLE work_summaries ADD COLUMN org_id TEXT;
+UPDATE work_summaries SET org_id = 'o-default';
+ALTER TABLE file_changes ADD COLUMN org_id TEXT;
+UPDATE file_changes SET org_id = 'o-default';
+ALTER TABLE fts_map ADD COLUMN org_id TEXT;
+UPDATE fts_map SET org_id = 'o-default';
+ALTER TABLE scripts ADD COLUMN org_id TEXT;
+UPDATE scripts SET org_id = 'o-default';
+ALTER TABLE cleanup_log ADD COLUMN org_id TEXT;
+UPDATE cleanup_log SET org_id = 'o-default';
+ALTER TABLE image_gen_log ADD COLUMN org_id TEXT;
+UPDATE image_gen_log SET org_id = 'o-default';
+CREATE TABLE po_knowledge_new (
+  id TEXT PRIMARY KEY,
+  org_id TEXT,
+  kind TEXT NOT NULL CHECK (kind IN ('skill','note')),
+  name TEXT NOT NULL,
+  when_to_use TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  uses INTEGER NOT NULL DEFAULT 0,
+  last_used_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (org_id, name)
+);
+INSERT INTO po_knowledge_new (id, org_id, kind, name, when_to_use, body, source, uses, last_used_at, created_at, updated_at)
+  SELECT id, 'o-default', kind, name, when_to_use, body, source, uses, last_used_at, created_at, updated_at FROM po_knowledge;
+DROP TABLE po_knowledge;
+ALTER TABLE po_knowledge_new RENAME TO po_knowledge;
+UPDATE fts_map SET org_id = (SELECT k.org_id FROM po_knowledge k WHERE k.id = fts_map.source_id) WHERE source_type = 'knowledge';
+CREATE INDEX projects_org ON projects(org_id);
+CREATE INDEX teams_org ON teams(org_id, state);
+CREATE INDEX po_chat_org ON po_chat(org_id, id);
+CREATE INDEX po_events_org ON po_events(org_id, handled_at);
+CREATE INDEX fts_map_org ON fts_map(org_id);
+CREATE INDEX work_summaries_org ON work_summaries(org_id, created_at);
+CREATE INDEX file_changes_org ON file_changes(org_id, created_at);
+CREATE INDEX po_knowledge_org ON po_knowledge(org_id);
+CREATE INDEX agents_org ON agents(org_id, role_key);
+CREATE INDEX proposals_org ON proposals(org_id);
+CREATE TRIGGER projects_org AFTER INSERT ON projects WHEN NEW.org_id IS NULL BEGIN UPDATE projects SET org_id = COALESCE(NULL, 'o-default') WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER tasks_org AFTER INSERT ON tasks WHEN NEW.org_id IS NULL BEGIN UPDATE tasks SET org_id = COALESCE((SELECT org_id FROM projects WHERE id = NEW.project_id), 'o-default') WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER proposals_org AFTER INSERT ON proposals WHEN NEW.org_id IS NULL BEGIN UPDATE proposals SET org_id = COALESCE((SELECT org_id FROM projects WHERE id = NEW.project_id), 'o-default') WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER teams_org AFTER INSERT ON teams WHEN NEW.org_id IS NULL BEGIN UPDATE teams SET org_id = COALESCE((SELECT org_id FROM projects WHERE id = NEW.project_id), (SELECT org_id FROM tasks WHERE id = NEW.task_id), 'o-default') WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER agents_org AFTER INSERT ON agents WHEN NEW.org_id IS NULL BEGIN UPDATE agents SET org_id = COALESCE((SELECT org_id FROM teams WHERE id = NEW.team_id), 'o-default') WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER po_chat_org AFTER INSERT ON po_chat WHEN NEW.org_id IS NULL BEGIN UPDATE po_chat SET org_id = COALESCE((SELECT org_id FROM teams WHERE id = NEW.team_id), (SELECT org_id FROM proposals WHERE id = NEW.proposal_id), 'o-default') WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER po_events_org AFTER INSERT ON po_events WHEN NEW.org_id IS NULL BEGIN UPDATE po_events SET org_id = COALESCE((SELECT org_id FROM teams WHERE id = NEW.team_id), 'o-default') WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER po_decisions_org AFTER INSERT ON po_decisions WHEN NEW.org_id IS NULL BEGIN UPDATE po_decisions SET org_id = COALESCE((SELECT org_id FROM teams WHERE id = NEW.team_id), 'o-default') WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER work_summaries_org AFTER INSERT ON work_summaries WHEN NEW.org_id IS NULL BEGIN UPDATE work_summaries SET org_id = COALESCE((SELECT org_id FROM teams WHERE id = NEW.team_id), 'o-default') WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER messages_org AFTER INSERT ON messages WHEN NEW.org_id IS NULL BEGIN UPDATE messages SET org_id = COALESCE((SELECT org_id FROM teams WHERE id = NEW.team_id), (SELECT org_id FROM projects WHERE id = NEW.project_id), 'o-default') WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER file_changes_org AFTER INSERT ON file_changes WHEN NEW.org_id IS NULL BEGIN UPDATE file_changes SET org_id = COALESCE((SELECT org_id FROM teams WHERE id = NEW.team_id), (SELECT org_id FROM projects WHERE id = NEW.project_id), 'o-default') WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER image_gen_log_org AFTER INSERT ON image_gen_log WHEN NEW.org_id IS NULL BEGIN UPDATE image_gen_log SET org_id = COALESCE((SELECT org_id FROM teams WHERE id = NEW.team_id), (SELECT org_id FROM projects WHERE id = NEW.project_id), 'o-default') WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER cleanup_log_org AFTER INSERT ON cleanup_log WHEN NEW.org_id IS NULL BEGIN UPDATE cleanup_log SET org_id = COALESCE((SELECT org_id FROM teams WHERE id = NEW.team_id), (SELECT org_id FROM projects WHERE id = NEW.project_id), 'o-default') WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER scripts_org AFTER INSERT ON scripts WHEN NEW.org_id IS NULL BEGIN UPDATE scripts SET org_id = COALESCE((SELECT org_id FROM projects WHERE id = NEW.project_id), 'o-default') WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER fts_map_org AFTER INSERT ON fts_map WHEN NEW.org_id IS NULL BEGIN
+  UPDATE fts_map SET org_id = CASE
+    WHEN NEW.source_type = 'knowledge' THEN (SELECT org_id FROM po_knowledge WHERE id = NEW.source_id)
+    ELSE COALESCE((SELECT org_id FROM teams WHERE id = NEW.team_id), CASE WHEN NEW.source_type = 'chat' THEN (SELECT org_id FROM po_chat WHERE id = CAST(NEW.source_id AS INTEGER)) END, 'o-default') END
+  WHERE rowid = NEW.rowid;
+END;
+`,
+  },
 ];

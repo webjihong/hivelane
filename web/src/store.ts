@@ -34,7 +34,7 @@ export async function api<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'PAT
     r = await fetch(path, {
       method,
       // 서버는 변경 요청에 JSON + X-Hivelane 헤더를 요구한다(CSRF 차단)
-      headers: write ? { 'content-type': 'application/json', 'x-hivelane': '1' } : undefined,
+      headers: { ...(write ? { 'content-type': 'application/json', 'x-hivelane': '1' } : {}), 'x-hivelane-org': currentOrg.get() },
       body: write ? JSON.stringify(body ?? {}) : undefined,
     });
   } catch {
@@ -84,7 +84,7 @@ export async function act<T>(fn: () => Promise<T>, okText?: string): Promise<T |
 
 /* ---------- 라우트 ---------- */
 /** home: 데스크톱은 「지금 볼 것」, 휴대폰은 채널 목록 · now: 「지금 볼 것」 · list: 채널 목록(휴대폰) */
-export type Route = { name: 'home' | 'now' | 'list' | 'po' | 'scripts' | 'templates' } | { name: 'settings'; tab?: string } | { name: 'prs'; focus?: string } | { name: 'finished'; tab: 'teams' | 'log' } | { name: 'team'; id: string; detail?: boolean } | { name: 'terminal'; id?: string };
+export type Route = { name: 'home' | 'now' | 'list' | 'po' | 'scripts' | 'templates' | 'orgs' } | { name: 'settings'; tab?: string } | { name: 'prs'; focus?: string } | { name: 'finished'; tab: 'teams' | 'log' } | { name: 'team'; id: string; detail?: boolean } | { name: 'terminal'; id?: string };
 function parseRoute(): Route {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h.startsWith('team-')) { const id = h.slice(5); return id.endsWith('/detail') ? { name: 'team', id: id.slice(0, -7), detail: true } : { name: 'team', id }; }
@@ -94,12 +94,48 @@ function parseRoute(): Route {
   if (h === 'scripts') return { name: 'scripts' };
   if (h === 'finished' || h === 'finished/log') return { name: 'finished', tab: h === 'finished/log' ? 'log' : 'teams' };
   if (h.startsWith('settings/')) return { name: 'settings', tab: h.slice(9) };
+  if (h === 'orgs') return { name: 'orgs' };
   if (h === 'po' || h === 'templates' || h === 'settings' || h === 'now' || h === 'list' || h === 'prs') return { name: h };
   return { name: 'home' };
 }
 export const route = box<Route>(parseRoute());
 window.addEventListener('hashchange', () => { route.set(parseRoute()); window.scrollTo(0, 0); });
 export const go = (hash: string): void => { location.hash = hash; };
+
+/* ---------- 조직(워크스페이스) ---------- */
+const ORG_KEY = 'hl.org';
+/** 화면이 보고 있는 조직. 알림 링크의 ?org= 가 있으면 그 조직으로 */
+export const currentOrg = box<string>((() => {
+  try {
+    const q = new URLSearchParams(location.search).get('org');
+    if (q) { localStorage.setItem(ORG_KEY, q); history.replaceState(null, '', location.pathname + location.hash); return q; }
+    return localStorage.getItem(ORG_KEY) || 'o-default';
+  } catch { return 'o-default'; }
+})());
+/** 조직 바꾸기: 총괄 대화를 그 조직 것으로 다시 받는다 */
+export function setOrg(id: string): void {
+  if (id === currentOrg.get()) return;
+  currentOrg.set(id);
+  try { localStorage.setItem(ORG_KEY, id); } catch { /* 저장 안 됨 */ }
+  chat.set([]);
+  void refreshChat();
+}
+
+/** 고른 조직 것만 남긴 상태(팀·제안·프로젝트·스크립트·PR). 터미널·자원·계정은 공통이라 그대로 */
+export function scopeSnap(s: StateSnapshot | null, org: string): StateSnapshot | null {
+  if (!s?.orgs?.length) return s;
+  const id = s.orgs.some((o) => o.id === org) ? org : s.orgs[0]!.id;
+  const mine = (x: { org_id?: string | null }) => (x.org_id ?? 'o-default') === id;
+  const projects = s.projects.filter(mine);
+  const pids = new Set(projects.map((p) => p.id));
+  const inProj = (pid: string | null | undefined) => (pid ? pids.has(pid) : id === s.orgs![0]!.id);
+  const po = s.poByOrg?.[id];
+  return {
+    ...s, projects, teams: s.teams.filter(mine), proposals: s.proposals.filter(mine),
+    scripts: s.scripts.filter((x) => inProj(x.project_id)), prs: s.prs.filter((x) => inProj(x.project_id)), repos: s.repos.filter((x) => inProj(x.project_id)),
+    poBusy: po ? po.busy : s.poBusy, poUnread: po ? po.unread : s.poUnread,
+  };
+}
 
 /* ---------- 상태 ---------- */
 export const snapshot = box<StateSnapshot | null>(null);
@@ -134,7 +170,7 @@ export function debounce(fn: () => void, ms: number): () => void {
 }
 const refetchState = debounce(() => { void refreshState(); }, 250);
 
-interface RawChatRow { id: number; role: string; body: string; proposal_id: string | null; links: string | null; tone: string | null; team_id: string | null; created_at: string }
+interface RawChatRow { id: number; role: string; body: string; proposal_id: string | null; links: string | null; tone: string | null; team_id: string | null; created_at: string; org_id?: string | null }
 function toChat(r: RawChatRow): ChatView {
   let links: ChatView['links'] = [];
   if (r.links) { try { const p: unknown = JSON.parse(r.links); if (Array.isArray(p)) links = p.filter((x): x is { label: string; href: string } => !!x && typeof x === 'object' && typeof (x as { label?: unknown }).label === 'string' && typeof (x as { href?: unknown }).href === 'string'); } catch { /* 링크 없음 */ } }
@@ -174,7 +210,8 @@ export function connect(): void {
     const d = parse<{ row: RawChatRow }>(ev);
     if (!d?.row) return;
     const row = toChat(d.row);
-    chat.set((l) => (l.some((c) => c.id === row.id) ? l : [...l, row]));
+    // 다른 조직의 총괄 대화는 이 화면에 붙이지 않는다
+    if ((d.row.org_id ?? 'o-default') === currentOrg.get()) chat.set((l) => (l.some((c) => c.id === row.id) ? l : [...l, row]));
     if (row.proposal_id) refetchState();
   });
   s.addEventListener('agent_event', (ev) => {

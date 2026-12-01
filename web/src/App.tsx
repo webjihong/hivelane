@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import type { StateSnapshot } from '../../shared/types.ts';
 import { AgentDrawer } from './AgentDrawer.tsx';
 import { nowCount } from './chan.ts';
@@ -12,7 +12,8 @@ import { Sidebar } from './Sidebar.tsx';
 import { TeamChannel } from './TeamChannel.tsx';
 import { Templates } from './Templates.tsx';
 import { lastTerminalHash, TermMain, TermSidebar } from './Terminals.tsx';
-import { api, conn, openAgent, route, snapshot, toasts, useBox, type Route } from './store.ts';
+import { api, conn, currentOrg, openAgent, route, scopeSnap, setOrg, snapshot, toasts, useBox, type Route } from './store.ts';
+import { OrgRail, OrgSettings, OrgsOverview, OtherOrgsNote } from './Orgs.tsx';
 import { t } from './i18n.ts';
 
 const MOBILE = '(max-width: 760px)';
@@ -34,7 +35,7 @@ function Toasts() {
 /** 휴대폰 하단 탭: 대화(채널 목록) · PR · 설정 */
 /** 맨 왼쪽 아이콘 줄(데스크톱): AI(대화·팀) · 터미널 — 슬랙의 작업 공간 줄처럼 왼쪽 목록을 바꾼다 */
 const AI_LAST = 'hl.ai.last';
-function Rail({ snap, r }: { snap: StateSnapshot; r: Route }) {
+function Rail({ snap, full, r }: { snap: StateSnapshot; full: StateSnapshot; r: Route }) {
   const termOn = r.name === 'terminal';
   useEffect(() => { if (!termOn) { try { localStorage.setItem(AI_LAST, location.hash || '#now'); } catch { /* 저장 안 됨 */ } } }, [termOn, r]);
   const aiHref = () => { try { return localStorage.getItem(AI_LAST) || '#now'; } catch { return '#now'; } };
@@ -42,6 +43,7 @@ function Rail({ snap, r }: { snap: StateSnapshot; r: Route }) {
   const live = snap.terminals?.terminals.filter((v) => v.alive).length ?? 0;
   return (
     <nav className="rail" aria-label={t('작업 공간')}>
+      <OrgRail full={full} />
       <a href={termOn ? aiHref() : '#now'} className={`rail-btn${termOn ? '' : ' on'}`} title={t('AI 팀')} aria-current={termOn ? undefined : 'page'}>
         <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><g strokeLinejoin="round" strokeWidth="1.6"><polygon points="7.6,4.2 10.9,6.1 10.9,9.9 7.6,11.8 4.3,9.9 4.3,6.1" fill="none" stroke="currentColor" /><polygon points="16.4,4.2 19.7,6.1 19.7,9.9 16.4,11.8 13.1,9.9 13.1,6.1" fill="none" stroke="currentColor" /><polygon points="12,11.8 15.3,13.7 15.3,17.5 12,19.4 8.7,17.5 8.7,13.7" fill="#F2B33D" stroke="#F2B33D" /></g></svg>
         <span>AI</span>
@@ -73,7 +75,7 @@ function BottomNav({ snap, r }: { snap: StateSnapshot; r: Route }) {
 }
 
 const SET_TABS: [string, string, string][] = [
-  ['display', t('화면'), '#settings/display'], ['engine', t('총괄·엔진'), '#settings'], ['accounts', t('AI 계정'), '#settings/accounts'], ['images', t('이미지 생성(Codex)'), '#settings/images'], ['projects', t('프로젝트@목록'), '#settings/projects'], ['standing', t('직속 팀@목록'), '#settings/standing'],
+  ['display', t('화면'), '#settings/display'], ['orgs', t('조직'), '#settings/orgs'], ['engine', t('총괄·엔진'), '#settings'], ['accounts', t('AI 계정'), '#settings/accounts'], ['images', t('이미지 생성(Codex)'), '#settings/images'], ['projects', t('프로젝트@목록'), '#settings/projects'], ['standing', t('직속 팀@목록'), '#settings/standing'],
   ['templates', t('팀 템플릿'), '#templates'], ['notify', t('알림'), '#settings/notify'], ['remote', t('원격 접속'), '#settings/remote'], ['search', t('검색'), '#settings/search'], ['storage', t('저장 공간'), '#settings/storage'], ['backup', t('백업'), '#settings/backup'],
 ];
 /** 설정: 왼쪽 탭(휴대폰은 위쪽 가로) + 구역 하나 */
@@ -90,8 +92,17 @@ function SettingsLayout({ cur, children }: { cur: string; children: ReactElement
 }
 
 export function App() {
-  const snap = useBox(snapshot);
+  const full = useBox(snapshot);
+  const org = useBox(currentOrg);
+  // 화면은 고른 조직 것만(팀·제안·프로젝트·스크립트·PR). 터미널·자원·계정은 공통
+  const snap = useMemo(() => scopeSnap(full, org), [full, org]);
   const r = useBox(route);
+  // 다른 조직의 팀 링크(알림 등)를 열면 그 조직으로 · 보관된 조직을 보고 있었으면 첫 조직으로
+  useEffect(() => {
+    if (!full?.orgs?.length) return;
+    if (r.name === 'team') { const tm = full.teams.find((x) => x.id === r.id); if (tm && (tm.org_id ?? 'o-default') !== org) setOrg(tm.org_id ?? 'o-default'); }
+    if (!full.orgs.some((o) => o.id === org)) setOrg(full.orgs[0]!.id);
+  }, [r, full, org]);
   const agent = useBox(openAgent);
   const c = useBox(conn);
   const mobile = useMobile();
@@ -110,33 +121,35 @@ export function App() {
     return () => { clearInterval(iv); document.removeEventListener('visibilitychange', tell); removeEventListener('focus', tell); removeEventListener('blur', tell); };
   }, [view]);
   // 읽지 않은 수: 탭 제목·앱 아이콘 배지
-  const unreadTotal = snap ? snap.poUnread + snap.teams.reduce((a, tm) => a + (tm.state === 'archived' ? 0 : tm.unread), 0) : 0;
+  const unreadTotal = full ? full.poUnread + full.teams.reduce((a, tm) => a + (tm.state === 'archived' ? 0 : tm.unread), 0) : 0;
   useEffect(() => {
     document.title = unreadTotal ? `(${unreadTotal}) Hivelane` : 'Hivelane';
     const nav = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
     try { void (unreadTotal ? nav.setAppBadge?.(unreadTotal) : nav.clearAppBadge?.())?.catch(() => {}); } catch { /* 지원 안 함 */ }
   }, [unreadTotal]);
 
-  if (!snap) return <div className="boot muted">{c === 'down' ? t('서버에 연결하지 못했습니다 · 다시 시도 중') : t('불러오는 중…')}</div>;
+  if (!snap || !full) return <div className="boot muted">{c === 'down' ? t('서버에 연결하지 못했습니다 · 다시 시도 중') : t('불러오는 중…')}</div>;
 
   // 휴대폰: 첫 화면은 채널 목록. 데스크톱: 첫 화면은 「지금 볼 것」
   const term = r.name === 'terminal';
   const showList = mobile && (r.name === 'home' || r.name === 'list' || (term && !r.id));
   let main: ReactElement;
-  if (r.name === 'settings') { const tab = (['projects', 'standing', 'notify', 'remote', 'search', 'storage', 'display', 'accounts', 'backup', 'images'].includes(r.tab ?? '') ? r.tab : 'engine') as SettingsTab; main = <div className="page"><SettingsLayout cur={tab}><Settings snap={snap} tab={tab} /></SettingsLayout></div>; }
+  if (r.name === 'settings' && r.tab === 'orgs') main = <div className="page"><SettingsLayout cur="orgs"><OrgSettings snap={snap} full={full} ro={snap.access === 'remote'} /></SettingsLayout></div>;
+  else if (r.name === 'settings') { const tab = (['projects', 'standing', 'notify', 'remote', 'search', 'storage', 'display', 'accounts', 'backup', 'images'].includes(r.tab ?? '') ? r.tab : 'engine') as SettingsTab; main = <div className="page"><SettingsLayout cur={tab}><Settings snap={snap} tab={tab} /></SettingsLayout></div>; }
+  else if (r.name === 'orgs') main = <div className="page"><OrgsOverview full={full} /></div>;
   else if (r.name === 'templates') main = <div className="page"><SettingsLayout cur="templates"><Templates snap={snap} /></SettingsLayout></div>;
   else if (r.name === 'scripts') main = <div className="page"><Scripts snap={snap} /></div>;
   else if (r.name === 'finished') main = <div className="page"><Finished snap={snap} tab={r.tab} /></div>;
   else if (r.name === 'prs') main = <div className="page"><PrSection key={r.focus ?? ''} snap={snap} focus={r.focus} /></div>;
-  else if (r.name === 'po') main = <Chat snap={snap} />;
+  else if (r.name === 'po') main = <Chat key={org} snap={snap} />;
   else if (r.name === 'team') main = <TeamChannel key={r.id} id={r.id} snap={snap} detail={!!r.detail} />;
   else if (r.name === 'terminal') main = <TermMain snap={snap} id={r.id} />;
-  else main = <div className="page"><Now snap={snap} /></div>;
+  else main = <div className="page"><OtherOrgsNote full={full} /><Now snap={snap} /></div>;
 
   return (
     <>
       <div className={`app${mobile ? ' m' : ' has-rail'}${showList ? ' m-list' : ''}${term ? ' is-term' : ''}`}>
-        {!mobile && <Rail snap={snap} r={r} />}
+        {!mobile && <Rail snap={snap} full={full} r={r} />}
         {(!mobile || showList) && (term ? <TermSidebar snap={snap} cur={r.id} /> : <Sidebar snap={snap} />)}
         {!showList && <main className="app-main">{mobile && r.name !== 'po' && r.name !== 'team' && !term && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
       </div>

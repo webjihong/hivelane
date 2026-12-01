@@ -5,12 +5,13 @@ import { newId, nowIso, parseJson } from './util.ts';
 import {
   DEFAULT_SETTINGS,
   type AgentDetail, type AgentState, type KnowledgeView, type AgentView, type ChatView, type Model, type Priority, type Project,
-  type ProposalView, type RunMode, type Settings, type TeamDetail, type ImageGenRecord, type TeamState, type TeamTemplate, type TeamView, type TemplateRole,
+  type ProposalView, type RunMode, type Settings, type TeamDetail, type OrgView, type ImageGenRecord, type TeamState, type TeamTemplate, type TeamView, type TemplateRole,
   type CleanupLogView, type FinishedTeamView,
 } from '../shared/types.ts';
 
 /* ---------- 행 타입 ---------- */
 export interface TeamRow {
+  org_id: string | null;
   id: string; task_id: string | null; project_id: string | null; name: string; managed_by: 'po' | 'user'; lifetime: 'task' | 'standing';
   standing_brief: string; check_command: string | null; check_interval_sec: number | null; last_check_at: string | null; last_check_ok: number | null;
   readable_team_ids: string; worktree_path: string | null; branch: string | null; base_sha: string | null; state: TeamState; stage: number;
@@ -28,8 +29,17 @@ export interface TaskRow {
   id: string; project_id: string | null; title: string; instruction: string; brief: string; priority: Priority; status: string;
   template_id: string | null; budget_usd: number | null; created_at: string; updated_at: string; finished_at: string | null;
 }
-interface ProjectRow { id: string; name: string; path: string; base_ref: string; deps_strategy: string; heavy_patterns: string; blocked_patterns: string; memory_paths: string; default_template_id: string | null; git_mode: string | null; protected_branches: string | null }
-interface ProposalRow { id: string; project_id: string | null; title: string; instruction: string; brief: string; template_id: string | null; roles: string; priority: Priority; budget_usd: number | null; note: string; status: 'pending' | 'approved' | 'rejected'; task_id: string | null; created_at: string; decided_at: string | null }
+interface ProjectRow { org_id: string | null; id: string; name: string; path: string; base_ref: string; deps_strategy: string; heavy_patterns: string; blocked_patterns: string; memory_paths: string; default_template_id: string | null; git_mode: string | null; protected_branches: string | null }
+interface ProposalRow { org_id: string | null; id: string; project_id: string | null; title: string; instruction: string; brief: string; template_id: string | null; roles: string; priority: Priority; budget_usd: number | null; note: string; status: 'pending' | 'approved' | 'rejected'; task_id: string | null; created_at: string; decided_at: string | null }
+
+/** 조직 기능 전부터 있던 모든 것이 들어가는 조직(이관 뒤엔 조직 A). 지우거나 보관할 수 없다 */
+export const DEFAULT_ORG = 'o-default';
+/** team_id 로 조직이 따라가는 기록 표 */
+export const TEAM_ORG_TABLES = ['agents', 'messages', 'work_summaries', 'file_changes', 'fts_map', 'po_events', 'po_decisions', 'po_chat', 'cleanup_log', 'image_gen_log'] as const;
+interface OrgRow { id: string; name: string; color: string; icon: string | null; weight: number; urgent_first: number; guarantee: number; po_brief: string; po_model: string | null; po_account: string | null; auto_approve: number | null; default_budget_usd: number | null; sort: number; archived: number }
+function toOrg(r: OrgRow): OrgView {
+  return { id: r.id, name: r.name, color: r.color, icon: r.icon, weight: r.weight, urgent_first: !!r.urgent_first, guarantee: !!r.guarantee, po_brief: r.po_brief, po_model: (r.po_model as Model | null) ?? null, po_account: r.po_account, auto_approve: r.auto_approve === null ? null : !!r.auto_approve, default_budget_usd: r.default_budget_usd, sort: r.sort, archived: !!r.archived };
+}
 
 export const DEFAULT_HEAVY = [
   '\\bjest\\b', '\\bvitest\\b', '\\btsc\\b', 'next build', 'nest build', 'docusaurus build', 'node --test', 'playwright test',
@@ -112,8 +122,61 @@ export class Store {
   }
 
   /* ---------- projects ---------- */
-  listProjects(): Project[] {
-    return (this.db.prepare('SELECT * FROM projects ORDER BY name').all() as ProjectRow[]).map(toProject);
+  /** orgId 를 주면 그 조직 프로젝트만 */
+  listProjects(orgId?: string | null): Project[] {
+    const rows = orgId ? this.db.prepare('SELECT * FROM projects WHERE org_id = ? ORDER BY name').all(orgId) : this.db.prepare('SELECT * FROM projects ORDER BY name').all();
+    return (rows as ProjectRow[]).map(toProject);
+  }
+
+  /* ---------- 조직 ---------- */
+  listOrgs(all = false): OrgView[] {
+    return (this.db.prepare(`SELECT * FROM orgs ${all ? '' : 'WHERE archived = 0'} ORDER BY sort, created_at`).all() as OrgRow[]).map(toOrg);
+  }
+  getOrg(id: string | null | undefined): OrgView | null {
+    if (!id) return null;
+    const r = this.db.prepare('SELECT * FROM orgs WHERE id = ?').get(id) as OrgRow | undefined;
+    return r ? toOrg(r) : null;
+  }
+  insertOrg(o: { name: string; color?: string; icon?: string | null; id?: string }): OrgView {
+    const id = o.id ?? newId('o');
+    const sort = ((this.db.prepare('SELECT max(sort) m FROM orgs').get() as { m: number | null }).m ?? 0) + 1;
+    this.db.prepare('INSERT INTO orgs (id, name, color, icon, sort, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, o.name, o.color ?? '#2f80ed', o.icon ?? null, sort, nowIso());
+    bus.changed('org');
+    return this.getOrg(id)!;
+  }
+  updateOrg(id: string, patch: Partial<Omit<OrgView, 'id'>>): OrgView | null {
+    const cols: string[] = [];
+    const vals: unknown[] = [];
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined) continue;
+      cols.push(`${k} = ?`);
+      vals.push(typeof v === 'boolean' ? (v ? 1 : 0) : v);
+    }
+    if (cols.length) this.db.prepare(`UPDATE orgs SET ${cols.join(', ')} WHERE id = ?`).run(...vals, id);
+    bus.changed('org');
+    return this.getOrg(id);
+  }
+  /** 팀·프로젝트가 속한 조직 */
+  orgOfTeam(teamId: string | null | undefined): string {
+    return (teamId && (this.db.prepare('SELECT org_id FROM teams WHERE id = ?').get(teamId) as { org_id: string | null } | undefined)?.org_id) || DEFAULT_ORG;
+  }
+  /** 팀(과 그 팀의 기록)을 다른 조직으로 옮긴다 */
+  moveTeamToOrg(teamId: string, orgId: string): void {
+    this.db.transaction(() => {
+      for (const t of ['teams']) this.db.prepare(`UPDATE ${t} SET org_id = ? WHERE id = ?`).run(orgId, teamId);
+      for (const t of TEAM_ORG_TABLES) this.db.prepare(`UPDATE ${t} SET org_id = ? WHERE team_id = ?`).run(orgId, teamId);
+      this.db.prepare('UPDATE tasks SET org_id = ? WHERE id = (SELECT task_id FROM teams WHERE id = ?)').run(orgId, teamId);
+    })();
+    bus.changed('team');
+  }
+  /** 프로젝트와 그 프로젝트의 팀·기록을 다른 조직으로 */
+  moveProjectToOrg(projectId: string, orgId: string): void {
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE projects SET org_id = ? WHERE id = ?').run(orgId, projectId);
+      for (const t of ['tasks', 'proposals', 'scripts']) this.db.prepare(`UPDATE ${t} SET org_id = ? WHERE project_id = ?`).run(orgId, projectId);
+      for (const tm of this.db.prepare('SELECT id FROM teams WHERE project_id = ?').all(projectId) as { id: string }[]) this.moveTeamToOrg(tm.id, orgId);
+    })();
+    bus.changed('project');
   }
   getProject(id: string | null | undefined): Project | null {
     if (!id) return null;
@@ -124,14 +187,15 @@ export class Store {
     const r = this.db.prepare('SELECT * FROM projects WHERE lower(name) = lower(?) OR id = ?').get(name, name) as ProjectRow | undefined;
     return r ? toProject(r) : null;
   }
-  insertProject(pin: Omit<Project, 'id' | 'git_mode' | 'protected_branches'> & Partial<Pick<Project, 'git_mode' | 'protected_branches'>>): Project {
+  insertProject(pin: Omit<Project, 'id' | 'git_mode' | 'protected_branches' | 'org_id'> & Partial<Pick<Project, 'git_mode' | 'protected_branches' | 'org_id'>>): Project {
     const p: Omit<Project, 'id'> = { git_mode: 'none', protected_branches: ['prod', 'main', 'master'], ...pin };
     const id = newId('p');
     const ts = nowIso();
     this.db.prepare(`INSERT INTO projects (id, name, path, base_ref, deps_strategy, heavy_patterns, blocked_patterns, memory_paths, default_template_id, git_mode, protected_branches, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, p.name, p.path, p.base_ref, p.deps_strategy, JSON.stringify(p.heavy_patterns), JSON.stringify(p.blocked_patterns), JSON.stringify(p.memory_paths), p.default_template_id, p.git_mode, JSON.stringify(p.protected_branches), ts, ts);
+    if (p.org_id) this.db.prepare('UPDATE projects SET org_id = ? WHERE id = ?').run(p.org_id, id);
     bus.changed('project');
-    return { id, ...p };
+    return this.getProject(id)!;
   }
   updateProject(id: string, patch: Partial<Omit<Project, 'id' | 'path'>>): Project | null {
     const cur = this.getProject(id);
@@ -175,11 +239,12 @@ export class Store {
   }
 
   /* ---------- tasks ---------- */
-  insertTask(t: { project_id: string | null; title: string; instruction: string; brief: string; priority: Priority; template_id: string | null; budget_usd: number | null }): TaskRow {
+  insertTask(t: { org_id?: string | null; project_id: string | null; title: string; instruction: string; brief: string; priority: Priority; template_id: string | null; budget_usd: number | null }): TaskRow {
     const id = newId('t');
     const ts = nowIso();
     this.db.prepare(`INSERT INTO tasks (id, project_id, title, instruction, brief, priority, status, template_id, budget_usd, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`)
       .run(id, t.project_id, t.title, t.instruction, t.brief, t.priority, t.template_id, t.budget_usd, ts, ts);
+    if (t.org_id && !t.project_id) this.db.prepare('UPDATE tasks SET org_id = ? WHERE id = ?').run(t.org_id, id);
     return this.getTask(id)!;
   }
   getTask(id: string | null | undefined): TaskRow | null {
@@ -193,10 +258,11 @@ export class Store {
   }
 
   /* ---------- proposals ---------- */
-  insertProposal(p: Omit<ProposalView, 'id' | 'status' | 'task_id' | 'project_name' | 'template_name'>): ProposalView {
+  insertProposal(p: Omit<ProposalView, 'id' | 'status' | 'task_id' | 'project_name' | 'template_name' | 'org_id'> & { org_id?: string | null }): ProposalView {
     const id = newId('pr');
     this.db.prepare(`INSERT INTO proposals (id, project_id, title, instruction, brief, template_id, roles, priority, budget_usd, note, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`)
       .run(id, p.project_id, p.title, p.instruction, p.brief, p.template_id, JSON.stringify(p.roles), p.priority, p.budget_usd, p.note, nowIso());
+    if (p.org_id && !p.project_id) this.db.prepare('UPDATE proposals SET org_id = ? WHERE id = ?').run(p.org_id, id);
     bus.changed('proposal');
     return this.getProposal(id)!;
   }
@@ -221,7 +287,7 @@ export class Store {
   }
   private toProposalView(r: ProposalRow): ProposalView {
     return {
-      id: r.id, project_id: r.project_id, project_name: this.getProject(r.project_id)?.name ?? null, title: r.title, instruction: r.instruction, brief: r.brief,
+      id: r.id, org_id: r.org_id, project_id: r.project_id, project_name: this.getProject(r.project_id)?.name ?? null, title: r.title, instruction: r.instruction, brief: r.brief,
       template_id: r.template_id, template_name: this.getTemplate(r.template_id)?.name ?? null, roles: parseJson<TemplateRole[]>(r.roles, []),
       priority: r.priority, budget_usd: r.budget_usd, note: r.note, status: r.status, task_id: r.task_id,
     };
@@ -238,6 +304,8 @@ export class Store {
       readable_team_ids: t.readable_team_ids ?? '[]', worktree_path: t.worktree_path ?? null, branch: t.branch ?? null, base_sha: t.base_sha ?? null,
       state: t.state ?? 'queued', pinned: t.pinned ?? 0, priority: t.priority ?? 'normal', budget_usd: t.budget_usd ?? null, ts,
     });
+    // 프로젝트가 없으면 만든 쪽(총괄·화면)의 조직으로
+    if (t.org_id && !t.project_id) this.db.prepare('UPDATE teams SET org_id = ? WHERE id = ?').run(t.org_id, id);
     bus.changed('team');
     return this.getTeam(id)!;
   }
@@ -245,7 +313,8 @@ export class Store {
     if (!id) return null;
     return (this.db.prepare('SELECT * FROM teams WHERE id = ?').get(id) as TeamRow | undefined) ?? null;
   }
-  listTeams(where = "state != 'archived'"): TeamRow[] {
+  listTeams(where = "state != 'archived'", orgId?: string | null): TeamRow[] {
+    if (orgId) return this.db.prepare(`SELECT * FROM teams WHERE (${where}) AND org_id = ? ORDER BY created_at DESC`).all(orgId) as TeamRow[];
     return this.db.prepare(`SELECT * FROM teams WHERE ${where} ORDER BY created_at DESC`).all() as TeamRow[];
   }
   updateTeam(id: string, patch: Partial<TeamRow>): TeamRow | null {
@@ -265,11 +334,12 @@ export class Store {
   }
 
   /* ---------- agents ---------- */
-  insertAgent(a: { team_id: string | null; role_key: string; role_name: string; model: Model; run_mode: RunMode; parent_agent_id?: string | null; system_prompt: string; allowed_tools: string[] }): AgentRow {
+  insertAgent(a: { org_id?: string | null; team_id: string | null; role_key: string; role_name: string; model: Model; run_mode: RunMode; parent_agent_id?: string | null; system_prompt: string; allowed_tools: string[] }): AgentRow {
     const id = newId('a');
     const ts = nowIso();
     this.db.prepare(`INSERT INTO agents (id, team_id, role_key, role_name, model, run_mode, parent_agent_id, system_prompt, allowed_tools, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(id, a.team_id, a.role_key, a.role_name, a.model, a.run_mode, a.parent_agent_id ?? null, a.system_prompt, JSON.stringify(a.allowed_tools), ts, ts);
+    if (a.org_id && !a.team_id) this.db.prepare('UPDATE agents SET org_id = ? WHERE id = ?').run(a.org_id, id);
     return this.getAgent(id)!;
   }
   getAgent(id: string | null | undefined): AgentRow | null {
@@ -282,8 +352,9 @@ export class Store {
   agentByRole(teamId: string, roleKey: string): AgentRow | null {
     return (this.db.prepare('SELECT * FROM agents WHERE team_id = ? AND role_key = ?').get(teamId, roleKey) as AgentRow | undefined) ?? null;
   }
-  poAgent(): AgentRow | null {
-    return (this.db.prepare("SELECT * FROM agents WHERE team_id IS NULL AND role_key = 'po'").get() as AgentRow | undefined) ?? null;
+  /** 조직의 총괄 행(조직마다 하나) */
+  poAgent(orgId: string = DEFAULT_ORG): AgentRow | null {
+    return (this.db.prepare("SELECT * FROM agents WHERE team_id IS NULL AND role_key = 'po' AND org_id = ? ORDER BY created_at LIMIT 1").get(orgId) as AgentRow | undefined) ?? null;
   }
   updateAgent(id: string, patch: Partial<AgentRow>): void {
     const keys = Object.keys(patch).filter((k) => k !== 'id');
@@ -454,42 +525,54 @@ export class Store {
   }
 
   /* ---------- 총괄 학습 ---------- */
-  listKnowledge(): KnowledgeView[] {
-    return this.db.prepare("SELECT * FROM po_knowledge ORDER BY kind DESC, name").all() as KnowledgeView[];
+  /** orgId 를 주면 그 조직 것 + 공통 메모(org_id NULL). 없으면 전부(설정 화면) */
+  listKnowledge(orgId?: string | null): KnowledgeView[] {
+    if (orgId) return this.db.prepare('SELECT * FROM po_knowledge WHERE org_id = ? OR org_id IS NULL ORDER BY kind DESC, name').all(orgId) as KnowledgeView[];
+    return this.db.prepare('SELECT * FROM po_knowledge ORDER BY kind DESC, name').all() as KnowledgeView[];
   }
-  knowledgeCount(): number { return (this.db.prepare('SELECT count(*) n FROM po_knowledge').get() as { n: number }).n; }
-  getKnowledge(idOrName: string): KnowledgeView | null {
+  knowledgeCount(orgId?: string | null): number {
+    const r = orgId ? this.db.prepare('SELECT count(*) n FROM po_knowledge WHERE org_id = ? OR org_id IS NULL').get(orgId) : this.db.prepare('SELECT count(*) n FROM po_knowledge').get();
+    return (r as { n: number }).n;
+  }
+
+  /** orgId 를 주면 그 조직 것을 먼저, 없으면 공통 메모에서 찾는다 */
+  getKnowledge(idOrName: string, orgId?: string | null): KnowledgeView | null {
+    if (orgId) return (this.db.prepare('SELECT * FROM po_knowledge WHERE (id = ? OR name = ?) AND (org_id = ? OR org_id IS NULL) ORDER BY org_id IS NULL LIMIT 1').get(idOrName, idOrName, orgId) as KnowledgeView | undefined) ?? null;
     return (this.db.prepare('SELECT * FROM po_knowledge WHERE id = ? OR name = ?').get(idOrName, idOrName) as KnowledgeView | undefined) ?? null;
   }
-  /** 같은 이름이면 고쳐 쓴다. */
-  saveKnowledge(k: { kind: 'skill' | 'note'; name: string; when_to_use?: string; body: string; source?: string }): { row: KnowledgeView; created: boolean } {
-    const cur = this.getKnowledge(k.name);
+  /** 같은 이름이면 고쳐 쓴다. orgId 를 주면 그 조직 기억으로(공통 메모는 고치지 않고 조직 것을 새로 만든다) */
+  saveKnowledge(k: { kind: 'skill' | 'note'; name: string; when_to_use?: string; body: string; source?: string }, orgId: string | null = DEFAULT_ORG): { row: KnowledgeView; created: boolean } {
+    const cur = (this.db.prepare('SELECT * FROM po_knowledge WHERE name = ? AND org_id IS ?').get(k.name, orgId) as KnowledgeView | undefined) ?? null;
     const ts = nowIso();
+    let id: string;
     if (cur) {
+      id = cur.id;
       this.db.prepare('UPDATE po_knowledge SET kind = ?, when_to_use = ?, body = ?, source = ?, updated_at = ? WHERE id = ?').run(k.kind, k.when_to_use ?? cur.when_to_use, k.body, k.source ?? cur.source, ts, cur.id);
     } else {
-      this.db.prepare('INSERT INTO po_knowledge (id, kind, name, when_to_use, body, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(newId('k'), k.kind, k.name, k.when_to_use ?? '', k.body, k.source ?? '', ts, ts);
+      id = newId('k');
+      this.db.prepare('INSERT INTO po_knowledge (id, org_id, kind, name, when_to_use, body, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, orgId, k.kind, k.name, k.when_to_use ?? '', k.body, k.source ?? '', ts, ts);
     }
-    const row = this.getKnowledge(k.name)!;
+    const row = this.getKnowledge(id)!;
     this.unindex('knowledge', row.id);
     this.index('knowledge', row.id, `[총괄 ${row.kind === 'skill' ? '스킬' : '메모'}] ${row.name}: ${row.when_to_use}\n${row.body}`, null);
     bus.changed('knowledge');
     return { row, created: !cur };
   }
-  updateKnowledge(id: string, patch: Partial<Pick<KnowledgeView, 'name' | 'when_to_use' | 'body' | 'kind'>>): KnowledgeView | null {
+  updateKnowledge(id: string, patch: Partial<Pick<KnowledgeView, 'name' | 'when_to_use' | 'body' | 'kind' | 'org_id'>>): KnowledgeView | null {
     const cur = this.getKnowledge(id);
     if (!cur) return null;
     const n = { ...cur, ...patch };
-    this.db.prepare('UPDATE po_knowledge SET kind = ?, name = ?, when_to_use = ?, body = ?, updated_at = ? WHERE id = ?').run(n.kind, n.name, n.when_to_use, n.body, nowIso(), cur.id);
+    this.db.prepare('UPDATE po_knowledge SET kind = ?, name = ?, when_to_use = ?, body = ?, org_id = ?, updated_at = ? WHERE id = ?').run(n.kind, n.name, n.when_to_use, n.body, patch.org_id !== undefined ? patch.org_id : cur.org_id ?? null, nowIso(), cur.id);
     const row = this.getKnowledge(cur.id)!;
     this.unindex('knowledge', row.id);
     this.index('knowledge', row.id, `[총괄 ${row.kind === 'skill' ? '스킬' : '메모'}] ${row.name}: ${row.when_to_use}\n${row.body}`, null);
     bus.changed('knowledge');
     return row;
   }
-  deleteKnowledge(idOrName: string): boolean {
-    const cur = this.getKnowledge(idOrName);
-    if (!cur) return false;
+  /** onlyOrg 를 주면 그 조직 것만 지운다(총괄은 공통 메모를 못 지움) */
+  deleteKnowledge(idOrName: string, onlyOrg?: string): boolean {
+    const cur = this.getKnowledge(idOrName, onlyOrg);
+    if (!cur || (onlyOrg && cur.org_id !== onlyOrg)) return false;
     this.db.prepare('DELETE FROM po_knowledge WHERE id = ?').run(cur.id);
     this.unindex('knowledge', cur.id);
     bus.changed('knowledge');
@@ -498,13 +581,15 @@ export class Store {
   touchKnowledge(id: string): void { this.db.prepare('UPDATE po_knowledge SET uses = uses + 1, last_used_at = ? WHERE id = ?').run(nowIso(), id); }
 
   /* ---------- 총괄 ---------- */
-  addPoEvent(type: string, teamId: string | null, payload: Record<string, unknown> = {}): number {
+  addPoEvent(type: string, teamId: string | null, payload: Record<string, unknown> = {}, orgId?: string | null): number {
     const team = this.getTeam(teamId);
-    const r = this.db.prepare('INSERT INTO po_events (type, team_id, task_id, payload, created_at) VALUES (?, ?, ?, ?, ?)').run(type, teamId, team?.task_id ?? null, JSON.stringify(payload), nowIso());
+    const r = this.db.prepare('INSERT INTO po_events (type, team_id, task_id, payload, created_at, org_id) VALUES (?, ?, ?, ?, ?, ?)').run(type, teamId, team?.task_id ?? null, JSON.stringify(payload), nowIso(), orgId ?? team?.org_id ?? null);
     bus.emit('po_event', Number(r.lastInsertRowid));
     return Number(r.lastInsertRowid);
   }
-  pendingPoEvents(): { id: number; type: string; team_id: string | null; task_id: string | null; payload: string; created_at: string }[] {
+  /** orgId 를 주면 그 조직 총괄이 처리할 사건만 */
+  pendingPoEvents(orgId?: string | null): { id: number; type: string; team_id: string | null; task_id: string | null; payload: string; created_at: string; org_id?: string | null }[] {
+    if (orgId) return this.db.prepare('SELECT * FROM po_events WHERE handled_at IS NULL AND org_id = ? ORDER BY id').all(orgId) as { id: number; type: string; team_id: string | null; task_id: string | null; payload: string; created_at: string }[];
     return this.db.prepare('SELECT * FROM po_events WHERE handled_at IS NULL ORDER BY id').all() as { id: number; type: string; team_id: string | null; task_id: string | null; payload: string; created_at: string }[];
   }
   markPoEventsHandled(ids: number[]): void {
@@ -516,11 +601,13 @@ export class Store {
     this.db.prepare('INSERT INTO po_decisions (team_id, actor, action, reason, created_at) VALUES (?, ?, ?, ?, ?)').run(teamId, actor, action, reason, nowIso());
     bus.changed('decision');
   }
-  addChat(c: { role: 'user' | 'po' | 'event'; body: string; proposal_id?: string | null; links?: { label: string; href: string }[]; tone?: string | null; team_id?: string | null }): ChatRow {
+  /** org_id 를 안 주면 팀·제안 카드의 조직(없으면 기본 조직)으로 */
+  addChat(c: { role: 'user' | 'po' | 'event'; body: string; proposal_id?: string | null; links?: { label: string; href: string }[]; tone?: string | null; team_id?: string | null; org_id?: string | null }): ChatRow {
     const ts = nowIso();
-    const r = this.db.prepare('INSERT INTO po_chat (role, body, proposal_id, links, tone, team_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(c.role, c.body, c.proposal_id ?? null, c.links ? JSON.stringify(c.links) : null, c.tone ?? null, c.team_id ?? null, ts);
-    const row: ChatRow = { id: Number(r.lastInsertRowid), role: c.role, body: c.body, proposal_id: c.proposal_id ?? null, links: c.links ? JSON.stringify(c.links) : null, tone: c.tone ?? null, team_id: c.team_id ?? null, created_at: ts };
+    const r = this.db.prepare('INSERT INTO po_chat (role, body, proposal_id, links, tone, team_id, created_at, org_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(c.role, c.body, c.proposal_id ?? null, c.links ? JSON.stringify(c.links) : null, c.tone ?? null, c.team_id ?? null, ts, c.org_id ?? null);
+    const org = (this.db.prepare('SELECT org_id FROM po_chat WHERE id = ?').get(r.lastInsertRowid) as { org_id: string | null }).org_id;
+    const row: ChatRow = { id: Number(r.lastInsertRowid), role: c.role, body: c.body, proposal_id: c.proposal_id ?? null, links: c.links ? JSON.stringify(c.links) : null, tone: c.tone ?? null, team_id: c.team_id ?? null, created_at: ts, org_id: org };
     bus.emitEvent({ type: 'chat', row });
     this.indexChat(row.id, c.role, c.body, c.team_id ?? null);
     return row;
@@ -540,10 +627,10 @@ export class Store {
     this.setKv('chat_indexed_upto', max);
     return rows.length;
   }
-  chat(limit = 200, beforeId?: number): ChatView[] {
+  chat(limit = 200, beforeId?: number, orgId: string = DEFAULT_ORG): ChatView[] {
     const rows = (beforeId
-      ? this.db.prepare('SELECT * FROM po_chat WHERE id < ? ORDER BY id DESC LIMIT ?').all(beforeId, limit)
-      : this.db.prepare('SELECT * FROM po_chat ORDER BY id DESC LIMIT ?').all(limit)) as ChatRow[];
+      ? this.db.prepare('SELECT * FROM po_chat WHERE id < ? AND org_id = ? ORDER BY id DESC LIMIT ?').all(beforeId, orgId, limit)
+      : this.db.prepare('SELECT * FROM po_chat WHERE org_id = ? ORDER BY id DESC LIMIT ?').all(orgId, limit)) as ChatRow[];
     return rows.reverse().map(toChatView);
   }
 
@@ -563,17 +650,21 @@ export class Store {
     const seen = this.getKv<number>(`seen:team:${teamId}`, 0);
     return (this.db.prepare("SELECT count(*) n FROM messages WHERE team_id = ? AND id > ? AND kind IN ('report','question') AND from_label = 'PM'").get(teamId, seen) as { n: number }).n;
   }
-  poUnread(): number {
-    const seen = this.getKv<number>('seen:po', 0);
-    return (this.db.prepare("SELECT count(*) n FROM po_chat WHERE id > ? AND role = 'po'").get(seen) as { n: number }).n;
+  poUnread(orgId?: string): number {
+    const seen = this.getKv<number>(orgId ? `seen:po:${orgId}` : 'seen:po', this.getKv<number>('seen:po', 0));
+    if (orgId) return (this.db.prepare("SELECT count(*) n FROM po_chat WHERE id > ? AND role = 'po' AND org_id = ?").get(seen, orgId) as { n: number }).n;
+    return this.listOrgs().reduce((a, o) => a + this.poUnread(o.id), 0);
   }
   markTeamSeen(teamId: string, upToId?: number): void {
     const max = upToId ?? ((this.db.prepare('SELECT max(id) m FROM messages WHERE team_id = ?').get(teamId) as { m: number | null }).m ?? 0);
     if (max > this.getKv<number>(`seen:team:${teamId}`, 0)) { this.setKv(`seen:team:${teamId}`, max); bus.changed('seen'); }
   }
-  markPoSeen(upToId?: number): void {
+  markPoSeen(upToId?: number, orgId?: string): void {
     const max = upToId ?? ((this.db.prepare('SELECT max(id) m FROM po_chat').get() as { m: number | null }).m ?? 0);
-    if (max > this.getKv<number>('seen:po', 0)) { this.setKv('seen:po', max); bus.changed('seen'); }
+    const keys = orgId ? [`seen:po:${orgId}`] : ['seen:po', ...this.listOrgs().map((o) => `seen:po:${o.id}`)];
+    let changed = false;
+    for (const k of keys) if (max > this.getKv<number>(k, this.getKv<number>('seen:po', 0))) { this.setKv(k, max); changed = true; }
+    if (changed) bus.changed('seen');
   }
   /** 알림 다시 보낼 목록: 안 본 답변 중 가장 오래된 시각 포함 */
   unreadDigest(): { items: { kind: 'team' | 'po'; id: string | null; name: string; count: number; oldest: string }[] } {
@@ -594,7 +685,7 @@ export class Store {
     const agents = this.teamAgents(t.id).map((a) => this.agentView(a));
     const busy = agents.find((a) => a.state === 'busy');
     return {
-      id: t.id, task_id: t.task_id, project_id: t.project_id, project_name: this.getProject(t.project_id)?.name ?? null, name: t.name, title: task?.title ?? t.name,
+      id: t.id, org_id: t.org_id, task_id: t.task_id, project_id: t.project_id, project_name: this.getProject(t.project_id)?.name ?? null, name: t.name, title: task?.title ?? t.name,
       managed_by: t.managed_by, lifetime: t.lifetime, state: t.state, stage: t.stage, priority: t.priority, pinned: !!t.pinned, paused_reason: t.paused_reason, pause_kind: t.pause_kind,
       question: parseJson(t.question, null), cost_usd: t.cost_usd, budget_usd: t.budget_usd, branch: t.branch, worktree_path: t.worktree_path, error: t.error,
       started_at: t.started_at, finished_at: t.finished_at, created_at: t.created_at, last_activity_at: t.last_activity_at, last_heartbeat_at: t.last_heartbeat_at,
@@ -652,13 +743,13 @@ export class Store {
 
 function toProject(r: ProjectRow): Project {
   return {
-    id: r.id, name: r.name, path: r.path, base_ref: r.base_ref, deps_strategy: r.deps_strategy as Project['deps_strategy'],
+    id: r.id, org_id: r.org_id, name: r.name, path: r.path, base_ref: r.base_ref, deps_strategy: r.deps_strategy as Project['deps_strategy'],
     heavy_patterns: parseJson(r.heavy_patterns, []), blocked_patterns: parseJson(r.blocked_patterns, []), memory_paths: parseJson(r.memory_paths, []), default_template_id: r.default_template_id,
     git_mode: r.git_mode === 'push' ? 'push' : 'none', protected_branches: parseJson(r.protected_branches, ['prod', 'main', 'master']),
   };
 }
 function toChatView(r: ChatRow): ChatView {
-  return { id: r.id, role: r.role as ChatView['role'], body: r.body, proposal_id: r.proposal_id, links: parseJson(r.links, []), tone: r.tone, team_id: r.team_id, created_at: r.created_at };
+  return { id: r.id, org_id: r.org_id ?? null, role: r.role as ChatView['role'], body: r.body, proposal_id: r.proposal_id, links: parseJson(r.links, []), tone: r.tone, team_id: r.team_id, created_at: r.created_at };
 }
 
 export const BUILTIN_TEMPLATES: TeamTemplate[] = [

@@ -19,7 +19,7 @@ import { GitCleanWatcher } from './projects/cleanwatch.ts';
 import { OllamaManager } from './search/ollama.ts';
 import { bus } from './bus.ts';
 import { Engine, realSampler } from './po/engine.ts';
-import { PoAgent } from './po/agent.ts';
+import { PoHub } from './po/hub.ts';
 import { HeavySlots } from './po/slots.ts';
 import { Search } from './search/index.ts';
 import { seedTemplates, Store } from './store.ts';
@@ -60,7 +60,7 @@ const orch = new Orchestrator({ cfg, store, runner, slots, notifier, accounts, i
 const search = new Search(store);
 const engine = new Engine({ store, orch, slots, sampler: realSampler(), notifier });
 const gitClean = new GitCleanWatcher({ cfg, store, orch, onChange: () => bus.emitEvent({ type: 'state', reason: 'git-clean' }) });
-const po = new PoAgent({ cfg, store, runner, orch, search, notifier, onGitCleaned: () => void gitClean.refresh(), accounts });
+const po = new PoHub({ cfg, store, runner, orch, search, notifier, onGitCleaned: () => void gitClean.refresh(), accounts });
 
 orch.recover();
 engine.start();
