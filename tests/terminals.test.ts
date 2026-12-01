@@ -107,3 +107,50 @@ describe('터미널', () => {
     expect(remote(rh)).toMatch(/remote/);
   });
 });
+
+/* ---------- 2차: tmux 로 서버가 다시 시작해도 살아남기(이 맥에 tmux 가 있을 때만) ---------- */
+import { findTmux, realTmux } from '../server/terminals.ts';
+
+const tmuxBin = findTmux();
+describe.skipIf(!tmuxBin)('터미널 tmux 유지', () => {
+  it('서버가 내려가도(관리자 stopAll) 세션은 살고, 새 관리자가 되찾아 이어 쓴다 · 닫으면 세션도 끝난다', async () => {
+    const { store, cfg } = testEnv();
+    const sock = `hl-test-${process.pid}`;
+    const tmux = realTmux(tmuxBin!, join(cfg.home, 'tmux'), sock);
+    const dir = mkdtempSync(join(tmpdir(), 'hl-tmux-'));
+    try {
+      const m1 = new TerminalManager({ store, onChange: () => {}, tmux, shell: '/bin/sh' });
+      const g = m1.createGroup({ name: 'g', cwd: dir });
+      const v = await m1.create({ groupId: g.id, cols: 80, rows: 20 });
+      expect(tmux.run(['has-session', '-t', v.id]).ok).toBe(true);
+      expect(m1.view().persistent).toBe(true);
+      expect(m1.fragileCount()).toBe(0);
+      m1.stopAll(); // 서버 내려감
+      expect(tmux.run(['has-session', '-t', v.id]).ok).toBe(true);
+
+      const m2 = new TerminalManager({ store, onChange: () => {}, tmux, shell: '/bin/sh' });
+      expect(m2.restore()).toBe(1);
+      expect(m2.list().map((x) => x.name)).toEqual(['g 1']);
+      let out = '';
+      const off = m2.attach(v.id, (x) => { if (x.t === 'o') out += x.d; });
+      await new Promise((r) => setTimeout(r, 800));
+      m2.write(v.id, 'echo HL_$((6*7)); pwd\r');
+      await new Promise((r) => setTimeout(r, 1200));
+      expect(out).toContain('HL_42');
+      expect(out).toContain(dir.replace(/^\/private/, '').split('/').pop());
+      off();
+      m2.close(v.id);
+      expect(tmux.run(['has-session', '-t', v.id]).ok).toBe(false);
+    } finally {
+      tmux.run(['kill-server']);
+    }
+  }, 20000);
+});
+
+import { stripQueries } from '../server/terminals.ts';
+describe('다시 그리기 정리', () => {
+  it('터미널에 묻는 제어문(DA·DECRQM·DSR·색 묻기)은 빼고 나머지 출력은 그대로', () => {
+    const raw = 'a\x1b[c\x1b[>c\x1b[?2026$p\x1b[6n\x1b]11;?\x07\x1b[31mred\x1b[0m\r\nb';
+    expect(stripQueries(raw)).toBe('a\x1b[31mred\x1b[0m\r\nb');
+  });
+});

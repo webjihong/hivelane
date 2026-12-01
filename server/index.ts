@@ -2,6 +2,7 @@ import { initServerI18n } from './i18n.ts';
 import { diskVersion, VERSION } from './version.ts';
 import { SERVER_EN } from './locales/en/index.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { ensureDirs, loadConfig } from './config.ts';
 import { openDb } from './db/index.ts';
@@ -26,7 +27,7 @@ import { Orchestrator } from './teams/orchestrator.ts';
 import { createApp } from './http/app.ts';
 import { applyPendingRestore, BackupManager } from './backup/index.ts';
 import { UpdateChecker } from './updates.ts';
-import { TerminalManager } from './terminals.ts';
+import { findTmux, realTmux, TerminalManager } from './terminals.ts';
 import { attachTerminalWs } from './http/termws.ts';
 
 const cfg = loadConfig();
@@ -93,7 +94,10 @@ backups.start();
 const updates = new UpdateChecker({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'update' }), notify: (title, body) => void notifier.send({ title, body, level: 'info', url: '/#home', tag: 'update' }) });
 updates.start();
 // 터미널(node-pty) — 그룹은 설정에 남고, 터미널은 서버가 켜져 있는 동안만
-const terminals = new TerminalManager({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'terminals' }) });
+// tmux 가 있으면 터미널을 Hivelane 전용 tmux 세션에서 돌려 서버가 다시 시작해도 살린다
+const tmuxBin = findTmux();
+const terminals = new TerminalManager({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'terminals' }), tmux: tmuxBin ? realTmux(tmuxBin, join(cfg.home, 'tmux'), `hivelane-${cfg.port}`) : null });
+try { terminals.restore(); } catch (e) { log.warn('tmux 터미널 되찾기 실패', e); }
 const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, accounts, backups, updates, terminals });
 const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (info) => {
   log.info(`Hivelane 관제실 http://${cfg.host}:${info.port} · 데이터 ${cfg.home}`);
@@ -118,8 +122,8 @@ if (underLaunchd) {
   const updTimer = setInterval(() => {
     const next = diskVersion();
     if (next === VERSION || next === '0.0.0') return;
-    // 열린 터미널도 「일하는 중」 — 다시 시작하면 셸이 꺼진다
-    const busy = store.listTeams("state IN ('running','reviving')").length > 0 || po.busy || terminals.aliveCount() > 0;
+    // tmux 없이 열린 터미널도 「일하는 중」 — 다시 시작하면 셸이 꺼진다(tmux 터미널은 살아남는다)
+    const busy = store.listTeams("state IN ('running','reviving')").length > 0 || po.busy || terminals.fragileCount() > 0;
     if (busy) return;
     log.info(`새 버전 ${next} 감지(지금 ${VERSION}) · 일하는 팀이 없어 다시 시작`);
     clearInterval(updTimer);

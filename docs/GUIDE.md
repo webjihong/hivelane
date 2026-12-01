@@ -159,3 +159,14 @@ Switching only happens between Claude accounts, or between Codex accounts. Creat
 - You can set a cost cap per task; when it's exceeded, a human is asked.
 - Remote access is allowed only for the owner account. Settings can only be changed on the Mac.
 - The Lead's deleting actions (git cleanup, shutting down standing teams, etc.) only run in a turn responding to a message you sent. Worktrees and branches that another Claude session might be using are left alone.
+
+## 10. Terminal
+
+The icon strip on the far left switches between **AI** (Lead, teams, everything above) and **Terminal**.
+
+- **Groups:** click **+** at the top of the terminal list, give the group a name and a start folder (pick one of your projects or type a path). Every terminal you open in that group starts in that folder. Edit or delete a group with **⋯**.
+- **Terminals:** **+** next to a group opens another terminal. Click the name at the top to rename it, **×** in the list to close it.
+- **Split:** the two split buttons at the top open a new terminal of the same group beside or below the current one (up to 4). **⇄** switches the direction, **⤢** opens one pane on its own, **×** on a pane removes it from the split (the terminal keeps running). The layout is saved per device.
+- **They keep running:** terminals live in the server, so closing the window or switching to AI doesn't stop them — open them again and the output is still there.
+- **Server restarts:** if [tmux](https://github.com/tmux/tmux) is installed (`brew install tmux`), terminals run in Hivelane's own tmux sessions and survive server restarts and updates. Without tmux they stop when the server restarts, and automatic update restarts wait until you close them.
+- **Phone:** the phone (Tailscale) can use terminals too, but only for the registered owner account.

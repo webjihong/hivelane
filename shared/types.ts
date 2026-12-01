@@ -336,7 +336,7 @@ export interface TerminalView {
   cols: number;
   rows: number;
 }
-export interface TerminalsView { groups: TerminalGroup[]; terminals: TerminalView[]; /** node-pty 를 못 불러왔으면 이유 */ unavailable: string | null }
+export interface TerminalsView { groups: TerminalGroup[]; terminals: TerminalView[]; /** node-pty 를 못 불러왔으면 이유 */ unavailable: string | null; /** tmux 로 돌아서 서버가 다시 시작해도 터미널이 살아 있는가 */ persistent?: boolean }
 
 /** 설치 방식: Homebrew cask · DMG 로 옮긴 맥 앱 · 저장소에서 직접 */
 export type InstallKind = 'brew' | 'app' | 'source';

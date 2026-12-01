@@ -39,4 +39,11 @@ export default {
   '← 목록': '← List',
   '이름 바꾸기': 'Rename',
   '+ 새 터미널': '+ New terminal',
+  '옆으로 나누기': 'Split right',
+  '아래로 나누기': 'Split down',
+  '나누기 방향 바꾸기': 'Switch split direction',
+  '이 터미널만 크게': 'Open this terminal alone',
+  '나누기에서 빼기(터미널은 그대로)': 'Remove from split (terminal keeps running)',
+  'tmux 를 설치하면 서버가 다시 시작해도 터미널이 그대로 남습니다.': 'Install tmux to keep terminals running when the server restarts.',
+  'tmux 로 실행 중 — 서버가 다시 시작해도 터미널이 남습니다.': 'Running in tmux — terminals survive server restarts.',
 } as Record<string, string>;

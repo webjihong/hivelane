@@ -2,11 +2,14 @@
  * 터미널 — 맥의 실제 셸(node-pty)을 화면(xterm.js)에 WebSocket 으로 잇는다.
  * - 그룹 = 이름 + 시작 폴더. 설정 저장소(settings 의 'terminal_groups')에 남는다. 그룹의 「+ 터미널」은 그 폴더에서 시작한다.
  * - 터미널은 서버가 들고 있어 화면을 닫았다 열어도 이어진다(최근 출력 보관 → 다시 붙으면 먼저 보낸다).
- * - 서버가 다시 시작하면 터미널은 꺼진다(그룹은 남는다).
+ * - tmux 가 있으면(2차) 셸을 Hivelane 전용 tmux 서버(-L hivelane)의 세션 안에서 돌린다.
+ *   서버(Hivelane)가 다시 시작해도 tmux 세션은 살아 있고, 다시 뜨면 목록('terminal_sessions')으로 되찾아 다시 붙는다.
+ *   tmux 가 없으면 1차처럼 서버가 셸을 직접 들고 있고, 서버가 다시 시작하면 꺼진다.
  * - 원격(휴대폰)도 주인 계정이면 쓸 수 있다 — 접속 확인은 HTTP 와 같은 규칙(server/http/termws.ts).
  */
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -18,6 +21,8 @@ const log = logger('terminal');
 /** 다시 붙을 때 보내 줄 최근 출력(터미널마다) */
 const KEEP = 256 * 1024;
 const KV = 'terminal_groups';
+/** tmux 로 살아 있는 터미널의 이름·그룹 등(서버가 다시 뜨면 이걸로 되찾는다) */
+const KV_SESSIONS = 'terminal_sessions';
 
 /** node-pty 의 필요한 모양만(테스트에서 가짜를 넣을 수 있게) */
 export interface Pty {
@@ -30,12 +35,23 @@ export interface Pty {
 }
 export type SpawnPty = (shell: string, args: string[], opts: { cwd: string; env: Record<string, string>; cols: number; rows: number; name: string }) => Pty;
 
+/** tmux 명령 실행기(테스트에서 가짜를 넣을 수 있게) */
+export interface Tmux {
+  bin: string;
+  /** -L <소켓> -f <설정> 이 붙은 인자 */
+  base: string[];
+  run(args: string[], env?: Record<string, string>): { ok: boolean; out: string };
+}
+
 interface Live {
   view: TerminalView;
   pty: Pty | null;
   buf: string;
   subs: Set<(m: TermMessage) => void>;
+  /** tmux 세션으로 도는가(서버가 다시 떠도 산다) */
+  tmux: boolean;
 }
+type SavedSession = Pick<TerminalView, 'id' | 'groupId' | 'seq' | 'name' | 'cwd' | 'createdAt' | 'cols' | 'rows'>;
 export type TermMessage = { t: 'o'; d: string } | { t: 'x'; code: number };
 
 /** 화면에 보낼 오류 — key 는 한국어 원문(서버 번역 st 의 키), vars 는 {이름} 자리 값 */
@@ -50,7 +66,7 @@ export function shellEnv(src: NodeJS.ProcessEnv = process.env): Record<string, s
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(src)) {
     if (v == null) continue;
-    if (k === 'ELECTRON_RUN_AS_NODE' || k === 'NODE_ENV' || k.startsWith('HIVELANE_') || k === 'VITEST' || k.startsWith('npm_')) continue;
+    if (k === 'ELECTRON_RUN_AS_NODE' || k === 'NODE_ENV' || k.startsWith('HIVELANE_') || k === 'VITEST' || k.startsWith('npm_') || k === 'TMUX' || k === 'TMUX_PANE') continue;
     out[k] = v;
   }
   out.TERM = 'xterm-256color';
@@ -70,13 +86,55 @@ export function normalizeCwd(cwd: string | null | undefined): string {
   return p;
 }
 
+/** Hivelane 전용 tmux 설정: 상태 줄 숨김(화면은 우리 것), 마우스로 스크롤, 넉넉한 기록, 키 지연 없음 */
+export const TMUX_CONF = [
+  'set -g status off',
+  'set -g mouse on',
+  'set -g history-limit 20000',
+  'set -g default-terminal "xterm-256color"',
+  'set -ga terminal-overrides ",xterm-256color:Tc"',
+  'set -sg escape-time 0',
+  'set -g destroy-unattached off',
+  'set -g exit-empty on',
+  'setw -g aggressive-resize on',
+  'set -g window-size latest',
+  '',
+].join('\n');
+
+/** 맥에서 tmux 찾기(launchd 로 뜬 서버는 PATH 가 짧아 흔한 위치도 본다). 없으면 null */
+export function findTmux(): string | null {
+  for (const p of ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/usr/bin/tmux']) if (existsSync(p)) return p;
+  try { const p = execFileSync('/bin/sh', ['-c', 'command -v tmux'], { encoding: 'utf8', timeout: 3000 }).trim(); return p || null; } catch { return null; }
+}
+
+/** 실제 tmux 실행기. socket 은 Hivelane 전용(-L) — 사용자가 쓰는 tmux 와 섞이지 않는다 */
+export function realTmux(bin: string, home: string, socket = 'hivelane'): Tmux {
+  mkdirSync(home, { recursive: true });
+  const conf = join(home, 'tmux.conf');
+  writeFileSync(conf, TMUX_CONF);
+  const base = ['-L', socket, '-f', conf];
+  return {
+    bin,
+    base,
+    run(args, env) {
+      try { return { ok: true, out: execFileSync(bin, [...base, ...args], { encoding: 'utf8', timeout: 5000, env: env ?? shellEnv(), stdio: ['ignore', 'pipe', 'pipe'] }) }; } catch (e) {
+        const err = e as { stdout?: string; stderr?: string; message?: string };
+        return { ok: false, out: `${err.stdout ?? ''}${err.stderr ?? err.message ?? ''}`.trim() };
+      }
+    },
+  };
+}
+
 export class TerminalManager {
   private readonly live = new Map<string, Live>();
   private spawnFn: SpawnPty | null;
   private loadError: string | null = null;
+  private stopping = false;
+  private readonly tmux: Tmux | null;
 
-  constructor(private readonly d: { store: Store; onChange: () => void; spawn?: SpawnPty; shell?: string }) {
+  constructor(private readonly d: { store: Store; onChange: () => void; spawn?: SpawnPty; shell?: string; tmux?: Tmux | null }) {
     this.spawnFn = d.spawn ?? null;
+    this.tmux = d.tmux ?? null;
   }
 
   /** node-pty 를 처음 쓸 때 불러온다(없거나 빌드가 안 맞아도 서버는 뜬다) */
@@ -142,15 +200,41 @@ export class TerminalManager {
   }
 
   /* ---------- 터미널 ---------- */
-  list(): TerminalView[] { return [...this.live.values()].map((l) => ({ ...l.view })); }
-  /** 살아 있는 터미널 수(업데이트 재시작을 미룰 때 본다) */
+  list(): TerminalView[] { return [...this.live.values()].map((l) => ({ ...l.view })).sort((a, b) => a.createdAt.localeCompare(b.createdAt)); }
+  /** 살아 있는 터미널 수 */
   aliveCount(): number { return [...this.live.values()].filter((l) => l.view.alive).length; }
+  /** 서버가 다시 시작하면 꺼지는 터미널 수(tmux 가 없을 때) — 업데이트 재시작을 미룰 때 본다 */
+  fragileCount(): number { return [...this.live.values()].filter((l) => l.view.alive && !l.tmux).length; }
 
-  view(): TerminalsView { return { groups: this.groups(), terminals: this.list(), unavailable: this.loadError }; }
+  view(): TerminalsView { return { groups: this.groups(), terminals: this.list(), unavailable: this.loadError, persistent: !!this.tmux }; }
+
+  private saveSessions(): void {
+    if (!this.tmux) return;
+    const s: SavedSession[] = [...this.live.values()].filter((l) => l.tmux && l.view.alive).map(({ view: v }) => ({ id: v.id, groupId: v.groupId, seq: v.seq, name: v.name, cwd: v.cwd, createdAt: v.createdAt, cols: v.cols, rows: v.rows }));
+    this.d.store.setKv(KV_SESSIONS, s);
+  }
+
+  /** 서버가 뜰 때: tmux 에 살아 있는 세션을 되찾는다(없어진 것은 목록에서 뺀다) */
+  restore(): number {
+    if (!this.tmux) return 0;
+    const saved = this.d.store.getKv<SavedSession[]>(KV_SESSIONS, []);
+    const ls = this.tmux.run(['list-sessions', '-F', '#{session_name}']);
+    const alive = new Set(ls.ok ? ls.out.split('\n').map((x) => x.trim()).filter(Boolean) : []);
+    let n = 0;
+    for (const s of saved) {
+      if (!alive.has(s.id) || this.live.has(s.id)) continue;
+      const pid = Number(this.tmux.run(['display-message', '-p', '-t', s.id, '#{pane_pid}']).out.trim()) || 0;
+      this.live.set(s.id, { view: { ...s, pid, alive: true, exitCode: null }, pty: null, buf: '', subs: new Set(), tmux: true });
+      n++;
+    }
+    this.saveSessions();
+    if (n) { log.info(`tmux 터미널 ${n}개를 되찾았습니다`); this.d.onChange(); }
+    return n;
+  }
 
   async create(input: { groupId: string; name?: string; cols?: number; rows?: number }): Promise<TerminalView> {
     const g = this.group(input.groupId);
-    const spawn = await this.spawner();
+    await this.spawner();
     let cwd: string;
     try { cwd = normalizeCwd(g.cwd); } catch { cwd = homedir(); }
     const inGroup = this.list().filter((v) => v.groupId === g.id);
@@ -158,27 +242,56 @@ export class TerminalManager {
     const shell = this.d.shell ?? (process.env.SHELL || '/bin/zsh');
     const cols = clamp(input.cols ?? 100, 20, 500);
     const rows = clamp(input.rows ?? 30, 5, 200);
-    const pty = spawn(shell, ['-l'], { cwd, env: shellEnv(), cols, rows, name: 'xterm-256color' });
-    const view: TerminalView = {
-      id: `term-${randomUUID().slice(0, 8)}`, groupId: g.id, seq: n, name: input.name?.trim() || `${g.name} ${n}`,
-      cwd, pid: pty.pid, alive: true, exitCode: null, createdAt: new Date().toISOString(), cols, rows,
-    };
-    const l: Live = { view, pty, buf: '', subs: new Set() };
-    this.live.set(view.id, l);
+    const id = `term-${randomUUID().slice(0, 8)}`;
+    let pid = 0;
+    let useTmux = false;
+    if (this.tmux) {
+      const r = this.tmux.run(['new-session', '-d', '-s', id, '-c', cwd, '-x', String(cols), '-y', String(rows), '--', shell, '-l']);
+      if (r.ok) {
+        useTmux = true;
+        pid = Number(this.tmux.run(['display-message', '-p', '-t', id, '#{pane_pid}']).out.trim()) || 0;
+      } else log.warn(`tmux 세션을 만들지 못해 직접 셸로 엽니다: ${r.out}`);
+    }
+    const view: TerminalView = { id, groupId: g.id, seq: n, name: input.name?.trim() || `${g.name} ${n}`, cwd, pid, alive: true, exitCode: null, createdAt: new Date().toISOString(), cols, rows };
+    const l: Live = { view, pty: null, buf: '', subs: new Set(), tmux: useTmux };
+    this.live.set(id, l);
+    await this.connect(l, shell);
+    this.saveSessions();
+    log.info(`터미널 열림 ${id} · ${g.name} · ${cwd}${useTmux ? ' · tmux' : ''}`);
+    this.d.onChange();
+    return { ...l.view };
+  }
+
+  /** 셸(또는 tmux 세션에 붙는 tmux 클라이언트)을 pty 로 띄워 출력을 받는다 */
+  private async connect(l: Live, shell?: string): Promise<void> {
+    const spawn = await this.spawner();
+    const { cols, rows, cwd, id } = l.view;
+    const pty = l.tmux && this.tmux
+      ? spawn(this.tmux.bin, [...this.tmux.base, 'attach-session', '-t', id], { cwd, env: shellEnv(), cols, rows, name: 'xterm-256color' })
+      : spawn(shell ?? this.d.shell ?? (process.env.SHELL || '/bin/zsh'), ['-l'], { cwd, env: shellEnv(), cols, rows, name: 'xterm-256color' });
+    if (!l.tmux) l.view.pid = pty.pid;
+    l.pty = pty;
+    l.buf = '';
     pty.onData((d) => {
+      if (l.pty !== pty) return;
       l.buf = (l.buf + d).slice(-KEEP);
       for (const f of l.subs) f({ t: 'o', d });
     });
     pty.onExit((e) => {
+      if (l.pty !== pty) return;
+      l.pty = null;
+      if (this.stopping || !this.live.has(id)) return;
+      // tmux 클라이언트만 떨어진 것이면(세션은 살아 있음) 붙어 있는 화면이 있을 때 다시 붙는다
+      if (l.tmux && this.tmux?.run(['has-session', '-t', id]).ok) {
+        if (l.subs.size) void this.connect(l).catch((err) => log.warn(`tmux 다시 붙기 실패 ${id}: ${String(err)}`));
+        return;
+      }
       l.view.alive = false;
       l.view.exitCode = e.exitCode;
-      l.pty = null;
       for (const f of l.subs) f({ t: 'x', code: e.exitCode });
+      this.saveSessions();
       this.d.onChange();
     });
-    log.info(`터미널 열림 ${view.id} · ${g.name} · ${cwd}`);
-    this.d.onChange();
-    return { ...view };
   }
 
   private get(id: string): Live {
@@ -192,6 +305,7 @@ export class TerminalManager {
     const n = name.trim();
     if (!n) throw new TermError('이름을 적으세요');
     l.view.name = n;
+    this.saveSessions();
     this.d.onChange();
     return { ...l.view };
   }
@@ -206,25 +320,31 @@ export class TerminalManager {
     try { l.pty?.resize(c, r); } catch { /* 이미 끝남 */ }
   }
 
-  /** 끄고 목록에서 뺀다 */
+  /** 끄고 목록에서 뺀다(tmux 세션도 끝낸다) */
   close(id: string): void {
     const l = this.get(id);
-    try { l.pty?.kill(); } catch { /* 이미 끝남 */ }
-    l.subs.clear();
     this.live.delete(id);
+    try { l.pty?.kill(); } catch { /* 이미 끝남 */ }
+    if (l.tmux) this.tmux?.run(['kill-session', '-t', id]);
+    l.subs.clear();
+    this.saveSessions();
     this.d.onChange();
   }
 
-  /** 붙기: 지금까지의 출력을 먼저 주고, 이후 출력을 흘려 준다 */
+  /** 붙기: 지금까지의 출력을 먼저 주고, 이후 출력을 흘려 준다. 되찾은 tmux 세션이면 이때 클라이언트를 띄운다 */
   attach(id: string, fn: (m: TermMessage) => void): () => void {
     const l = this.get(id);
-    if (l.buf) fn({ t: 'o', d: l.buf });
+    if (l.buf) fn({ t: 'o', d: stripQueries(l.buf) });
     if (!l.view.alive) fn({ t: 'x', code: l.view.exitCode ?? 0 });
     l.subs.add(fn);
+    if (l.view.alive && !l.pty && l.tmux) void this.connect(l).catch((e) => { log.warn(`tmux 붙기 실패 ${id}: ${String(e)}`); fn({ t: 'x', code: -1 }); });
     return () => { l.subs.delete(fn); };
   }
 
+  /** 서버를 내릴 때: tmux 세션은 두고(클라이언트만 떨어진다) 직접 셸만 끈다 */
   stopAll(): void {
+    this.stopping = true;
+    this.saveSessions();
     for (const l of this.live.values()) { try { l.pty?.kill(); } catch { /* 무시 */ } }
     this.live.clear();
   }
@@ -240,6 +360,22 @@ export function fixSpawnHelper(): void {
   for (const p of [join(root, 'build', 'Release', 'spawn-helper'), join(root, 'prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper')]) {
     try { if (existsSync(p) && (statSync(p).mode & 0o111) === 0) chmodSync(p, 0o755); } catch { /* 권한 없음 — 그대로 두고 오류로 알린다 */ }
   }
+}
+
+/**
+ * 다시 그릴 출력에서 「터미널에 묻는」 제어문을 뺀다.
+ * tmux·셸은 처음 붙을 때 장치 속성(DA)·모드(DECRQM)·커서 위치 등을 묻는다. 이 기록을 새 화면에 그대로 다시 보내면
+ * 새 xterm 이 또 대답하고, 그 대답이 셸 입력으로 들어가 프롬프트에 「1;2c0;276;0c…」 같은 글자가 찍힌다.
+ */
+export function stripQueries(s: string): string {
+  return s
+    .replace(/\x1b\[[>=?]?[\d;]*c/g, '') // 장치 속성 DA1·DA2·DA3
+    .replace(/\x1b\[\??[\d;]*\$p/g, '') // 모드 묻기 DECRQM
+    .replace(/\x1b\[\??[56]n/g, '') // 상태·커서 위치 DSR
+    .replace(/\x1b\[>[\d;]*q/g, '') // 터미널 이름 XTVERSION
+    .replace(/\x1b\[\?u/g, '') // 키보드 모드 묻기
+    .replace(/\x1b\][\d;]*\?(?:\x07|\x1b\\)/g, '') // 색 묻기 OSC 10/11/4 …;?
+    .replace(/\x1bP\+q[^\x1b]*\x1b\\/g, ''); // XTGETTCAP
 }
 
 function clamp(n: number, lo: number, hi: number): number { return Math.max(lo, Math.min(hi, Math.round(Number.isFinite(n) ? n : lo))); }
