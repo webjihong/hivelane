@@ -90,7 +90,9 @@ export default {
   '「{name}」 접속 대상이 올바르지 않습니다(예: deploy@10.0.0.5:22 · ~/.ssh/config 별칭)': '“{name}”: invalid SSH target (e.g. deploy@10.0.0.5:22 or a ~/.ssh/config alias)',
   '「{name}」 포워딩이 올바르지 않습니다(예: L 5432:localhost:5432 · D 1080)': '“{name}”: invalid forward (e.g. L 5432:localhost:5432 or D 1080)',
   '새 버전 {v} 이 나왔습니다': 'Hivelane {v} is available',
-  '터미널에서 brew upgrade --cask hivelane — 일하는 팀이 없을 때 서버가 새 버전으로 저절로 다시 시작합니다.': 'Run brew upgrade --cask hivelane in Terminal — the server switches to the new version by itself once no team is working.',
+  'Hivelane 의 「업데이트하기」를 누르거나 터미널에서 brew upgrade --cask hivelane — 일하는 팀이 없을 때 서버가 새 버전으로 저절로 다시 시작합니다.': 'Click “Update now” in Hivelane or run brew upgrade --cask hivelane in Terminal — the server switches to the new version by itself once no team is working.',
   '릴리스 페이지에서 새 DMG 를 받아 응용 프로그램 폴더의 Hivelane 을 바꾸세요. 일하는 팀이 없을 때 서버가 새 버전으로 저절로 다시 시작합니다.': 'Download the new DMG from the releases page and replace Hivelane in your Applications folder. The server switches to the new version by itself once no team is working.',
   '저장소에서 git pull 후 npm run service:restart 를 실행하세요.': 'In the repository, run git pull and then npm run service:restart.',
+  'Homebrew 로 설치한 경우에만 앱에서 바로 업데이트할 수 있습니다': 'Updating from the app only works when Hivelane was installed with Homebrew',
+  'brew 를 찾지 못했습니다(/opt/homebrew/bin/brew)': 'Could not find brew (/opt/homebrew/bin/brew)',
 } as Record<string, string>;

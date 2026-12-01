@@ -19,9 +19,30 @@ function Command({ cmd }: { cmd: string }) {
   );
 }
 
+/** Homebrew: 「업데이트하기」가 brew upgrade --cask hivelane 을 대신 돌린다 */
+function BrewUpgrade({ u }: { u: UpdateView }) {
+  const g = u.upgrade;
+  const run = () => act(async () => { await api('/api/update/install', 'POST', {}); await refreshState(); }, t('업데이트를 시작했습니다'));
+  const fallback = <span className="muted small">{t('또는 터미널에서')} <Command cmd={BREW} /></span>;
+  const log = g?.log ? <details className="upd-log"><summary>{t('brew 출력 보기')}</summary><pre>{g.log}</pre></details> : null;
+  // 이번 버전을 위해 누른 기록만 본다(예전 버전 때 기록은 무시)
+  const mine = g && g.from === u.current ? g : null;
+  if (mine?.state === 'running') return <span className="upd-brew"><span className="upd-spin" aria-hidden="true" /> {t('업데이트 중… brew 가 새 버전을 받고 있습니다(1~3분)')}{log}</span>;
+  if (mine?.state === 'done' && mine.installed && mine.installed !== mine.from) {
+    return <span className="upd-brew ok">✓ {t('{v} 을 깔았습니다. 일하는 팀이 없을 때 서버가 새 버전으로 다시 시작합니다.', { v: mine.installed })}{log}</span>;
+  }
+  const msg = mine?.state === 'failed' ? t('업데이트하지 못했습니다.') : mine?.state === 'done' ? t('brew 가 끝났지만 새 버전이 깔리지 않았습니다.') : null;
+  return (
+    <span className="upd-brew">
+      {msg && <b className="upd-bad">{msg} </b>}
+      <button type="button" className="btn primary sm" onClick={() => void run()}>{mine ? t('다시 시도') : t('업데이트하기')}</button> {fallback}{log}
+    </span>
+  );
+}
+
 /** 설치 방식에 맞는 업데이트 방법 */
 function HowTo({ u }: { u: UpdateView }) {
-  if (u.install === 'brew') return <>{t('터미널에서')} <Command cmd={BREW} /></>;
+  if (u.install === 'brew') return <BrewUpgrade u={u} />;
   if (u.install === 'app') return <>{t('새 DMG 를 받아 응용 프로그램 폴더의 Hivelane 을 바꾸세요.')} <a href={u.url ?? '#'} target="_blank" rel="noreferrer">{t('DMG 받기')}</a></>;
   return <>{t('저장소에서')} <Command cmd="git pull && npm run service:restart" /></>;
 }

@@ -374,6 +374,21 @@ export interface UpdateView {
   checkedAt: string | null;
   error: string | null;
   install: InstallKind;
+  /** 앱에서 누른 brew 업데이트(없으면 한 번도 안 함) */
+  upgrade?: UpgradeState | null;
+}
+
+/** 「업데이트하기」(brew upgrade --cask hivelane) 진행 상태 */
+export interface UpgradeState {
+  state: 'running' | 'done' | 'failed';
+  startedAt: string;
+  finishedAt: string | null;
+  /** 누를 때 버전 */
+  from: string;
+  /** 끝난 뒤 디스크에 깔린 버전 */
+  installed: string | null;
+  /** brew 출력 끝부분 */
+  log: string;
 }
 
 export interface StateSnapshot {

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { installKind, isNewer, UpdateChecker } from '../server/updates.ts';
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { exitCodeOf, installKind, isNewer, UpdateChecker } from '../server/updates.ts';
 import { testEnv } from './helpers.ts';
 
 const release = (tag: string) => (async () => new Response(JSON.stringify({ tag_name: tag, html_url: `https://github.com/webjihong/hivelane/releases/tag/${tag}`, published_at: '2026-11-27T00:00:00Z', body: '- 고친 것' }), { status: 200 })) as unknown as typeof fetch;
@@ -44,5 +47,56 @@ describe('새 버전 확인', () => {
     expect(v.latest).toBe('1.0.3');
     expect(v.error).toContain('503');
     expect(sent).toHaveLength(0);
+  });
+});
+
+describe('앱에서 brew 업데이트', () => {
+  const fakeBrew = (dir: string, body: string) => {
+    const p = join(dir, 'brew');
+    writeFileSync(p, `#!/bin/sh\necho "brew $*"\n${body}\n`);
+    chmodSync(p, 0o755);
+    return p;
+  };
+  const waitFor = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 50)); };
+
+  it('brew 로 깐 경우에만, update → upgrade --cask hivelane 을 돌리고 결과를 남긴다', async () => {
+    const { store } = testEnv();
+    const dir = mkdtempSync(join(tmpdir(), 'hl-brew-'));
+    let changed = 0;
+    const u = new UpdateChecker({ store, current: '1.0.5', kind: 'brew', brew: fakeBrew(dir, 'exit 0'), upgradeLog: join(dir, 'logs', 'up.log'), diskVersion: () => '1.1.0', notify: () => {}, onChange: () => changed++ });
+    expect(u.view().upgrade).toBeNull();
+    expect(u.upgrade().upgrade?.state).toBe('running');
+    expect(u.upgrade().upgrade?.state).toBe('running'); // 두 번 눌러도 하나만
+    await waitFor(() => u.view().upgrade?.state !== 'running');
+    const s = u.view().upgrade!;
+    expect(s).toMatchObject({ state: 'done', from: '1.0.5', installed: '1.1.0' });
+    expect(s.log).toContain('brew update --quiet');
+    expect(s.log).toContain('brew upgrade --cask hivelane');
+    expect(s.log).not.toContain('__HIVELANE_BREW_EXIT__');
+    expect(changed).toBeGreaterThanOrEqual(2);
+  });
+
+  it('brew 가 실패하면 failed 와 출력', async () => {
+    const { store } = testEnv();
+    const dir = mkdtempSync(join(tmpdir(), 'hl-brew-'));
+    const u = new UpdateChecker({ store, current: '1.0.5', kind: 'brew', brew: fakeBrew(dir, 'case "$1" in upgrade) echo "Error: permission denied" >&2; exit 1;; esac'), upgradeLog: join(dir, 'up.log'), diskVersion: () => '1.0.5', notify: () => {}, onChange: () => {} });
+    u.upgrade();
+    await waitFor(() => u.view().upgrade?.state !== 'running');
+    expect(u.view().upgrade).toMatchObject({ state: 'failed', installed: '1.0.5' });
+    expect(u.view().upgrade?.log).toContain('permission denied');
+  });
+
+  it('DMG·소스 설치는 거절', () => {
+    const { store } = testEnv();
+    for (const kind of ['app', 'source'] as const) {
+      const u = new UpdateChecker({ store, current: '1.0.5', kind, upgradeLog: '/tmp/x.log', notify: () => {}, onChange: () => {} });
+      expect(() => u.upgrade()).toThrow();
+    }
+  });
+
+  it('종료 표시 읽기', () => {
+    expect(exitCodeOf('...\n__HIVELANE_BREW_EXIT__ 0\n')).toBe(0);
+    expect(exitCodeOf('__HIVELANE_BREW_EXIT__ 1')).toBe(1);
+    expect(exitCodeOf('still running')).toBeNull();
   });
 });

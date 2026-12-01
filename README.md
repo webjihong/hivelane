@@ -191,7 +191,7 @@ brew tap webjihong/hivelane https://github.com/webjihong/hivelane
 brew trust webjihong/hivelane     # Homebrew 7+: allow this tap
 brew install --cask hivelane
 
-# when a new version is out
+# when a new version is out (or click "Update now" in Hivelane)
 brew upgrade --cask hivelane
 ```
 

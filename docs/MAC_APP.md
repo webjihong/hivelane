@@ -104,10 +104,15 @@ Click the icon to see the items that need you and the working teams by name; cli
 
 ### 1-9. Updating to a new version
 
-1. Download the new DMG and drag it into the Applications folder as in 1-2. When asked whether to replace it, click **Replace**.
-2. Open the app and click the menu bar icon › **Restart server**. The new server takes over.
+Hivelane checks GitHub for a new version when the server starts and every 6 hours. When one is out, a card appears at the top of **Now**, and **Settings** shows the current and latest version with **Check now**.
 
-Your records (conversations, teams, settings) stay in the `~/.hivelane` folder, so everything carries over.
+- **Installed with Homebrew:** click **Update now** on the card (or in Settings). Hivelane runs `brew update` and `brew upgrade --cask hivelane` for you and shows progress; **Show brew output** opens the log if something goes wrong. You can also run `brew upgrade --cask hivelane` in Terminal yourself.
+- **Installed from the DMG:**
+
+  1. Download the new DMG and drag it into the Applications folder as in 1-2. When asked whether to replace it, click **Replace**.
+  2. Open the app and click the menu bar icon › **Restart server**. The new server takes over.
+
+Either way, once the new version is installed the server restarts on it by itself as soon as no team is working. Your records (conversations, teams, settings) stay in the `~/.hivelane` folder, so everything carries over.
 
 ### 1-10. Uninstalling
 

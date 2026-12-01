@@ -15,4 +15,13 @@ export default {
   '새 버전 {v}': 'new version {v}',
   '{when} 확인': 'checked {when}',
   '지금 확인': 'Check now',
+  '업데이트를 시작했습니다': 'Update started',
+  '또는 터미널에서': 'or in Terminal:',
+  'brew 출력 보기': 'Show brew output',
+  '업데이트 중… brew 가 새 버전을 받고 있습니다(1~3분)': 'Updating… brew is downloading the new version (1–3 min)',
+  '{v} 을 깔았습니다. 일하는 팀이 없을 때 서버가 새 버전으로 다시 시작합니다.': 'Installed {v}. The server restarts on the new version once no team is working.',
+  '업데이트하지 못했습니다.': 'The update failed.',
+  'brew 가 끝났지만 새 버전이 깔리지 않았습니다.': 'brew finished but the new version was not installed.',
+  '다시 시도': 'Try again',
+  '업데이트하기': 'Update now',
 } as Record<string, string>;

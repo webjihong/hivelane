@@ -566,6 +566,11 @@ export function createApp(d: AppDeps): Hono<Env> {
   /* ---------- 새 버전 ---------- */
   app.get('/api/update', (c) => { if (!d.updates) throw new HttpError(404, 'no update checker'); return c.json(d.updates.view()); });
   app.post('/api/update/check', async (c) => { if (!d.updates) throw new HttpError(404, 'no update checker'); return c.json(await d.updates.check()); });
+  // brew 로 깐 경우 앱에서 바로 업데이트(원격은 주인 계정만 들어온다)
+  app.post('/api/update/install', (c) => {
+    if (!d.updates) throw new HttpError(404, 'no update checker');
+    try { return c.json(d.updates.upgrade()); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); }
+  });
 
   /* ---------- 터미널(원격도 주인 계정이면 입력 허용 — 사람이 직접 고른 정책) ---------- */
   const term = () => { if (!d.terminals) throw new HttpError(404, st('터미널을 쓸 수 없는 서버입니다')); return d.terminals; };

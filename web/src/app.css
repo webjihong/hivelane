@@ -848,6 +848,15 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .upd-cmd { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .upd-cmd code { font: 12px ui-monospace, Menlo, monospace; background: var(--bg); border: 1px solid var(--line); padding: 1px 6px; border-radius: 6px; }
 .upd-row .upd-new { color: var(--accent); }
+.upd-brew { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.upd-brew.ok { color: var(--good, #1F8A4C); }
+.upd-brew .btn.sm { padding: 4px 12px; font-size: 13px; }
+.upd-bad { color: var(--crit, #c0392b); }
+.upd-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: upd-spin .8s linear infinite; display: inline-block; }
+@keyframes upd-spin { to { transform: rotate(360deg); } }
+.upd-log { flex-basis: 100%; font-size: 12px; color: var(--muted); }
+.upd-log summary { cursor: pointer; }
+.upd-log pre { margin: 6px 0 0; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; font: 11.5px/1.45 ui-monospace, Menlo, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--fg); }
 
 /* ---------- 맨 왼쪽 아이콘 줄(AI · 터미널) ---------- */
 .app.has-rail { grid-template-columns: 64px 272px minmax(0, 1fr); }
