@@ -269,6 +269,7 @@ export function Sidebar({ snap }: { snap: StateSnapshot }) {
               <button type="button" className="sb-fin-t" onClick={toggleDone} aria-expanded={showDone}>
                 <span className={`sb-chev${showDone ? ' open' : ''}`} aria-hidden="true">›</span>{t('끝난 팀')} <span className="sb-fin-n">{finTotal || done.length}</span>
               </button>
+              {gcN === 0 && snap.gitClean.running && <span className="sb-clean scanning" title={t('worktree·로컬 브랜치를 살펴보는 중입니다(서버가 다시 시작하면 몇 분 걸림)')}>{t('정리')} <b>…</b></span>}
               {gcN > 0 && <button type="button" className="sb-clean" onClick={() => setCleanOpen(true)} title={t('정리 가능 {r} · 확인 필요 {a} — 안 쓰는 worktree·로컬 브랜치', { r: snap.gitClean.remove, a: snap.gitClean.ask })}>{t('정리')} <b>{gcN}</b></button>}
             </div>
             {showDone && (

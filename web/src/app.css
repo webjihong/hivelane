@@ -1294,3 +1294,5 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .org-new-plus.sm { font-size: 22px; align-self: flex-start; color: var(--muted); }
 .org-card.org-new input { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); }
 .org-new-acts { display: flex; gap: 6px; justify-content: flex-end; }
+
+.sb-clean.scanning { opacity: .6; cursor: default; }
