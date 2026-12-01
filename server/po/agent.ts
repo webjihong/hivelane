@@ -53,6 +53,7 @@ export interface PoTools {
   scanGitCleanup(project: string): Promise<string>;
   terminalList(): string; terminalRead(id: string, lines?: number): string; terminalCheck(target: string, command: string): Promise<string>; terminalType(id: string, text: string): string;
   gitCleanup(p: { project: string; ids: string[]; discard_changes?: boolean; reason: string }): Promise<string>;
+  finishTeam(teamId: string): string;
   sendToTeam(teamId: string, msg: string): string; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; archiveTeam(teamId: string, reason: string): Promise<string>;
 }
 
@@ -147,7 +148,8 @@ export class PoAgent {
         const p = parseJson<Record<string, unknown>>(e.payload, {});
         if ((e.type === 'team_reply' || e.type === 'report') && typeof p.answer === 'string') {
           if (p.asked_by === '사용자') return `[사건] 팀 보고(사용자가 팀 채널에서 직접 시킨 일 · 사용자는 이미 답을 받음) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${String(p.status ?? '')}\n팀 답(참고):\n${truncate(String(p.answer), 800)}`;
-          return `[사건] ${EVENT_LABEL[e.type]} · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})${p.status ? ` · ${String(p.status)}` : ''}${p.asked ? `\n맡긴 일: ${String(p.asked)}` : ''}\n팀 답:\n${p.answer}`;
+          const close = p.awaiting_close ? '\n(업무팀이 완료를 보고했고 「업무팀 작업종료」 확인을 기다린다. 결과를 사용자에게 전하고 종료해도 될지 물어라. 종료 단추는 대화와 팀 채널에 이미 있다. 사용자가 이 대화에서 종료하라고 하면 finish_team 을 쓴다. 더 할 일이 있으면 send_to_team 으로 지시한다.)' : '';
+          return `[사건] ${EVENT_LABEL[e.type]} · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})${p.status ? ` · ${String(p.status)}` : ''}${p.asked ? `\n맡긴 일: ${String(p.asked)}` : ''}\n팀 답:\n${p.answer}${close}`;
         }
         if (e.type === 'forward') return `[다른 조직에서 전달] ${String(p.from_name ?? '')} 총괄(사용자 지시로 전달):\n${String(p.message ?? '')}`;
         return `[사건] ${EVENT_LABEL[e.type] ?? e.type} · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${truncate(JSON.stringify(p), 400)}`;
@@ -172,7 +174,7 @@ export class PoAgent {
       const res = await this.deps.runner.runTurn({
         agent: store.poAgent(this.orgId)!, team: null, prompt: resume ? prompt : this.bootstrap() + prompt, cwd: this.workDir(), systemAppend: prompted,
         allowedTools: ['Read', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', ...PO_TOOL_NAMES], additionalDirectories: [...projects.map((p) => p.path), cfg.uploadsDir], writableRoots: [this.workDir()],
-        blockedPatterns: [...DEFAULT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY,
+        blockedPatterns: [...PO_GIT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY,
         mcpServers: { hivelane: poMcpServer(impl) }, toolsImpl: impl, settingSources: [], resume, env: bound?.env, label: 'PO', priority: 'urgent', standing: true,
       }, handle);
       if (this.cancelled) {
@@ -235,7 +237,7 @@ export class PoAgent {
       if (bound?.reset) return null;
       const res = await this.deps.runner.runTurn({
         agent, team: null, cwd: this.workDir(), systemAppend: agent.system_prompt, allowedTools: [], additionalDirectories: [cfg.uploadsDir], writableRoots: [this.workDir()],
-        blockedPatterns: [...DEFAULT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY, settingSources: [], resume: agent.session_id, env: bound?.env, label: 'PO', priority: 'urgent', standing: true,
+        blockedPatterns: [...PO_GIT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY, settingSources: [], resume: agent.session_id, env: bound?.env, label: 'PO', priority: 'urgent', standing: true,
         prompt: `Hivelane 이 「조직」으로 나뉜다. 이 대화는 여기서 끝나고, 다음부터는 아래 요약만 가지고 새 세션으로 이어 간다. 도구를 쓰지 말고, 지금까지의 대화에서 다음을 빠짐없이 마크다운으로 정리해라(각 항목에 팀 id·프로젝트·날짜를 붙인다):
 1. 진행 중인 일(누가 무엇을, 어디까지)
 2. 미결 사항·사용자 결정 대기·약속한 후속 조치
@@ -454,6 +456,12 @@ ${chat}
         this.chat({ role: 'event', body: `↗ 「${to.name}」 총괄에게 전달: ${truncate(message, 300)}`, tone: 'info' });
         return `「${to.name}」 총괄에게 전달했다(원문만, 기록·첨부는 넘기지 않음).`;
       },
+      finishTeam: (teamId) => {
+        if (!this.userTurn) return '거절: 업무팀 작업종료는 사용자가 이번 대화에서 종료하라고 했을 때만 한다. 사용자에게 결과를 전하고 종료할지 물어라.';
+        if (!this.own(teamId)) return OTHER;
+        try { orch.finalizeTask(teamId, st('총괄')); return '업무팀을 작업종료했다(끝난 팀으로). 필요하면 끝난 팀에서 업무팀으로 복귀할 수 있다.'; }
+        catch (e) { return `종료하지 못했다: ${e instanceof Error ? e.message : String(e)}`; }
+      },
       sendToTeam: (teamId, msg) => { if (!this.own(teamId)) return store.getTeam(teamId) ? OTHER : '없는 팀이다.'; const r = orch.message(teamId, msg, 'po'); return r === 'delivered' ? '전달했다.' : '팀이 멈춰 있어 재개될 때 전달된다.'; },
       setPriority: (teamId, p) => { if (!this.own(teamId)) return OTHER; orch.setPriority(teamId, p, 'agent'); return `우선순위를 ${p}로 바꿨다.`; },
       archiveTeam: async (teamId, reason) => {
@@ -468,9 +476,11 @@ ${chat}
   }
 }
 
-const PO_TOOL_NAMES = ['list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'forward_to_org'].map((n) => `mcp__hivelane__${n}`);
+const PO_TOOL_NAMES = ['list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'forward_to_org', 'finish_team'].map((n) => `mcp__hivelane__${n}`);
 
 /** 총괄의 Bash 는 진단·조회용. 프로세스 종료·시스템 변경은 사람 몫. */
+/** 총괄은 어느 브랜치든 PR 만들기·병합·고치기·닫기를 할 수 있다. 저장소·릴리스 만들기·지우기는 계속 막는다 */
+export const PO_GIT_BLOCKED = DEFAULT_BLOCKED.map((p) => (p === '\\bgh\\s+(pr|release|repo)\\s+(create|merge|delete|edit)' ? '\\bgh\\s+(release|repo)\\s+(create|merge|delete|edit|upload)' : p));
 export const PO_BLOCKED = ['\\b(kill|pkill|killall)\\b', '\\blaunchctl\\s+(unload|load|bootout|bootstrap|remove|kill|stop|disable)', '\\b(shutdown|reboot|halt)\\b', '\\bdefaults\\s+write\\b', '\\bnpm\\s+(i|install|ci|uninstall)\\b', '\\bbrew\\s+(install|uninstall|upgrade|remove)\\b', '\\btailscale\\s+(up|down|serve|funnel|logout)'];
 
 const roleSchema = z.object({ key: z.string(), name: z.string(), model: z.enum(['opus', 'sonnet', 'haiku']), mode: z.enum(['session', 'subagent']), tools: z.enum(['pm', 'write', 'verify', 'read']), prompt: z.string().optional() });
@@ -517,6 +527,7 @@ function poMcpServer(impl: PoTools) {
     }, async (a) => text(await impl.gitCleanup(a))),
     T('end_standing_team', '직속 팀을 종료(보관)한다. 사용자가 이번 대화에서 그 팀을 끝내라고 명시했을 때만. 그 밖의 이유(한가함·오류·리소스)로는 절대 끝내지 않는다', { team_id: z.string(), reason: z.string().describe('사용자 요청 원문 요약') },
       async (a) => text(await impl.endStanding(a.team_id, a.reason))),
+    T('finish_team', '완료를 보고한 업무 팀을 「업무팀 작업종료」로 끝난 팀에 보낸다. 사용자가 이번 대화에서 종료하라고 했을 때만(worktree·브랜치는 남아 다시 복귀 가능)', { team_id: z.string() }, async (a) => text(impl.finishTeam(a.team_id))),
     T('send_to_team', '팀 PM 에게 말을 전한다', { team_id: z.string(), message: z.string() }, async (a) => text(impl.sendToTeam(a.team_id, a.message))),
     T('set_priority', '팀 우선순위 변경', { team_id: z.string(), priority: z.enum(['urgent', 'normal', 'low']) }, async (a) => text(impl.setPriority(a.team_id, a.priority))),
     T('archive_team', '업무 팀을 「끝난 팀」으로 보낸다(보관). 끝남·실패·멈춤·대기·사람 확인 상태의 업무 팀만 된다(일하는 팀·직속 팀은 안 됨). worktree 가 남아 있으면 변경을 패치로 남기고 정리한다(브랜치는 남김). 사용자가 이 대화에서 그 팀을 닫으라고(끝내라·목록에서 빼라·보관하라) 했을 때만 쓴다. 일을 끝내려고 멈춤·재개를 우회하지 말 것.', { team_id: z.string(), reason: z.string().describe('사용자가 닫으라고 한 말과 이유') }, async (a) => text(await impl.archiveTeam(a.team_id, a.reason))),

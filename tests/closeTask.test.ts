@@ -74,6 +74,7 @@ describe('업무 팀을 끝난 팀으로 보내기(보관)', () => {
     const env = setup(async (spec) => { (spec.toolsImpl as TeamTools).report('done', '끝'); });
     const team = env.orch.createFromProposal(env.propose().id);
     await env.orch.start(team.id); await env.orch.idle();
+    env.orch.finalizeTask(team.id);
     expect(env.store.getTeam(team.id)!.state).toBe('done');
     env.store.updateTeam(team.id, { worktree_path: null }); // 폴더는 이미 정리된 팀(예: tm-58g1i2066)
     await env.orch.closeTask(team.id);

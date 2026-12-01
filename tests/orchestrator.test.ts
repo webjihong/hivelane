@@ -52,6 +52,7 @@ describe('오케스트레이터', () => {
     expect(env.store.teamAgents(team.id).map((a) => `${a.role_key}:${a.run_mode}`)).toEqual(['pm:session', 'dev:subagent', 'qa:subagent']);
     await env.orch.start(team.id);
     await env.orch.idle();
+    env.orch.finalizeTask(team.id); // 완료 보고 → 「업무팀 작업종료」
     const t = env.store.getTeam(team.id)!;
     expect(t.state).toBe('done');
     expect(t.branch).toMatch(/^hivelane\//);
@@ -61,7 +62,7 @@ describe('오케스트레이터', () => {
     expect(files).toEqual(['app/add.test.js:added', 'app/index.js:modified']);
     expect(env.store.checklist(team.id)).toEqual([{ idx: 0, text: 'add 를 더하기로', done: true }, { idx: 1, text: '테스트', done: false }]);
     expect(env.store.pendingPoEvents().map((e) => e.type)).toContain('report');
-    expect(env.notifier.sent.at(-1)?.title).toBe('업무 완료');
+    expect(env.notifier.sent.at(-1)?.title).toBe('업무 완료 · 종료 확인');
     // 서브에이전트 정의가 PM 세션에 붙었는지
     expect(Object.keys(env.runner.calls[0]!.subagents ?? {})).toEqual(['dev', 'qa']);
     expect(env.runner.calls[0]!.allowedTools).toContain('mcp__hivelane__report');
@@ -80,6 +81,7 @@ describe('오케스트레이터', () => {
     expect(w.state).toBe('waiting_human');
     expect(w.question).toMatchObject({ text: '90일? 전체?', options: ['90일', '전체'] });
     env.orch.answer(team.id, '90일'); await env.orch.idle();
+    env.orch.finalizeTask(team.id);
     expect(env.store.getTeam(team.id)!.state).toBe('done');
   });
 
@@ -99,6 +101,7 @@ describe('오케스트레이터', () => {
     expect(env.orch.message(team.id, '768px 도 확인')).toBe('queued');
     await env.orch.resume(team.id, 'engine', '초록');
     await env.orch.idle();
+    env.orch.finalizeTask(team.id);
     expect(env.store.getTeam(team.id)!.state).toBe('done');
   });
 
@@ -112,6 +115,7 @@ describe('오케스트레이터', () => {
     expect(t.state).toBe('waiting_human');
     expect(t.question?.options).toEqual(['계속 진행', '여기서 마무리']);
     env.orch.answer(team.id, '여기서 마무리');
+    env.orch.finalizeTask(team.id);
     expect(env.store.getTeam(team.id)!.state).toBe('done');
   });
 
@@ -136,6 +140,7 @@ describe('오케스트레이터', () => {
     expect(env.runner.calls.map((c) => `${c.agent.role_key}:${c.resume ?? '-'}`)).toEqual(['pm:-', 'dev:-', 'dev:dev-sess']);
     const msgs = env.store.teamDetail(team.id)!.messages.map((m) => `${m.from_label}>${m.to_label}:${m.kind}`);
     expect(msgs).toEqual(expect.arrayContaining(['PM>개발:handoff', '개발>PM:report']));
+    env.orch.finalizeTask(team.id);
     expect(env.store.getTeam(team.id)!.state).toBe('done');
   });
 
@@ -148,6 +153,7 @@ describe('오케스트레이터', () => {
     await env.orch.start(team.id); await env.orch.idle();
     expect(env.store.teamView(env.store.getTeam(team.id)!).question?.options[0]).toContain('+50%');
     env.orch.answer(team.id, '예산 +50% 하고 계속'); await env.orch.idle();
+    env.orch.finalizeTask(team.id);
     expect(env.store.getTeam(team.id)).toMatchObject({ state: 'done', budget_usd: 7.5 });
   });
 
@@ -179,6 +185,7 @@ describe('오케스트레이터', () => {
     expect(env.store.getTeam(team.id)!.state).toBe('queued');
     await env.orch.start(team.id); await env.orch.idle();
     expect(env.runner.calls[0]!.resume).toBe('old');
+    env.orch.finalizeTask(team.id);
     expect(env.store.getTeam(team.id)!.state).toBe('done');
   });
 
@@ -249,6 +256,7 @@ describe('리뷰 지적 회귀', () => {
     const team = env.orch.createFromProposal(env.propose().id);
     expect(() => env.orch.answer(team.id, '네')).toThrow(/질문이 없습니다/);
     await env.orch.start(team.id); await env.orch.idle();
+    env.orch.finalizeTask(team.id);
     expect(() => env.orch.answer(team.id, '네')).toThrow();
     expect(() => env.orch.message(team.id, '더 해줘')).toThrow(/끝난 팀/);
   });
@@ -282,6 +290,7 @@ describe('리뷰 지적 회귀', () => {
     const env = setup(async (spec) => { tools(spec).report('done', 'ok'); });
     const team = env.orch.createFromProposal(env.propose().id);
     await env.orch.start(team.id); await env.orch.idle();
+    env.orch.finalizeTask(team.id);
     const pm = env.store.agentByRole(team.id, 'pm')!;
     env.store.addAgentEvent({ agent_id: pm.id, team_id: team.id, kind: 'text', body: 'x' });
     env.store.updateTeam(team.id, { finished_at: '2020-01-01T00:00:00.000Z' });

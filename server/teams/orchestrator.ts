@@ -606,7 +606,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     return { from: m?.from_label ?? '', body: m?.body ?? '' };
   }
 
-  private finish(teamId: string, r: { status: 'done' | 'failed'; summary: string }): void {
+  private finish(teamId: string, r: { status: 'done' | 'failed'; summary: string }, o: { confirmed?: boolean } = {}): void {
     const { store } = this.deps;
     const team = store.getTeam(teamId)!;
     this.revokeGrants(teamId);
@@ -619,6 +619,16 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       // 총괄이 맡긴 일의 답은 총괄에게 사건으로 넘겨 사용자에게 전하게 한다
       if (asker.from === 'PO') store.addPoEvent('team_reply', teamId, { status: r.status, asked: truncate(asker.body, 300), answer: truncate(r.summary, 2500) });
       this.deps.notifier.send({ title: st('{name} 답변', { name: team.name }), body: truncate(r.summary, 300), level: r.status === 'done' ? 'good' : 'warn', url: `/#team-${teamId}`, tag: `ans-${teamId}`, scope: `team:${teamId}` });
+      return;
+    }
+    // 업무 완료 보고는 바로 끝내지 않는다: 사용자가 결과를 보고 「업무팀 작업종료」를 눌러야 끝난 팀으로 간다(더 시킬 일이 있으면 그대로 지시)
+    if (r.status === 'done' && !o.confirmed) {
+      const q = { text: st('업무를 끝냈다고 보고했습니다. 결과를 확인하고 「업무팀 작업종료」를 누르면 끝난 팀으로 갑니다. 더 할 일이 있으면 그대로 지시하세요.'), options: [st('업무팀 작업종료')], asked_at: nowIso(), kind: 'close' };
+      store.updateTeam(teamId, { state: 'waiting_human', stage: 4, question: JSON.stringify(q) });
+      store.addDecision(teamId, 'agent', 'done', st('업무 완료 보고 · 종료 확인 대기'));
+      store.addPoEvent('report', teamId, { status: 'done', asked_by: asker.from, answer: truncate(r.summary, 2500), awaiting_close: true });
+      store.addChat({ role: 'event', body: st('「{name}」 업무 완료 보고 · 결과를 확인하고 종료하세요', { name: team.name }), team_id: teamId, tone: 'good', links: [{ label: st('업무팀 작업종료'), href: `action:finish-team:${teamId}` }, { label: st('팀 채널 열기'), href: `#team-${teamId}` }] });
+      this.deps.notifier.send({ title: st('업무 완료 · 종료 확인'), body: `${team.name}\n${truncate(r.summary, 300)}`, level: 'good', url: `/#team-${teamId}`, scope: `team:${teamId}` });
       return;
     }
     store.updateTeam(teamId, { state: r.status, stage: r.status === 'done' ? 4 : team.stage, finished_at: nowIso(), question: null });
@@ -742,7 +752,8 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       store.addDecision(teamId, 'user', ok ? 'grant' : 'reject', (ok ? st('임시 권한 승인: {tools}', { tools: q.tools.join(', ') }) : st('임시 권한 거절: {tools}', { tools: q.tools.join(', ') })));
       text = ok ? `승인됨. 임시 권한(${q.tools.join(', ')})을 받았다. 이제 그 도구로 하던 일을 이어서 해라.` : `거절됨: ${text}. 그 도구 없이 할 수 있는 방법을 찾거나 report 해라.`;
     }
-    if (isOpt(text, '여기서 마무리')) { store.updateTeam(teamId, { question: null }); this.finish(teamId, { status: 'done', summary: `${st('사용자가 여기서 마무리를 선택했다.')}\n${store.summaries(teamId, 1)[0]?.body ?? ''}` }); return; }
+    if (q?.kind === 'close' && isOpt(text, '업무팀 작업종료')) { this.finalizeTask(teamId, st('사용자')); return; }
+    if (isOpt(text, '여기서 마무리')) { store.updateTeam(teamId, { question: null }); this.finish(teamId, { status: 'done', summary: `${st('사용자가 여기서 마무리를 선택했다.')}\n${store.summaries(teamId, 1)[0]?.body ?? ''}` }, { confirmed: true }); return; }
     store.updateTeam(teamId, { question: null, state: 'running', nudges: 0, paused_reason: null, pause_kind: null });
     const said = forAgent(this.deps.cfg, text);
     if (team.lifetime === 'standing') { store.updateTeam(teamId, { state: 'idle' }); this.wake(teamId, `사용자 답변: ${said}`); return; }
@@ -860,6 +871,55 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     store.updateTeam(teamId, { state: 'failed', finished_at: nowIso(), error: st('사용자가 중단'), paused_reason: null, question: null });
     if (t.task_id) store.updateTask(t.task_id, { status: 'failed', finished_at: nowIso() });
     store.addDecision(teamId, 'user', 'cancel', st('사용자가 중단'));
+  }
+
+  /** 「업무팀 작업종료」: 완료 보고 뒤 종료 확인을 기다리던 업무 팀을 끝난 팀으로(worktree·브랜치는 남겨 복귀할 수 있다) */
+  finalizeTask(teamId: string, by = '사용자'): void {
+    const { store } = this.deps;
+    const t = store.getTeam(teamId);
+    if (!t) throw new ConflictError(st('팀이 없습니다'));
+    if (t.lifetime !== 'task') throw new ConflictError(st('직속 팀은 작업종료가 없습니다'));
+    if (['done', 'failed', 'archived'].includes(t.state)) return;
+    if (this.isRunning(teamId)) throw new ConflictError(st('일하는 중인 팀은 종료할 수 없습니다. 끝난 뒤 다시 누르세요.'));
+    if (parseJson<{ kind?: string } | null>(t.question, null)?.kind !== 'close') throw new ConflictError(st('완료를 보고한 업무 팀만 작업종료할 수 있습니다. 다른 팀은 「팀 정리」를 쓰세요.'));
+    this.revokeGrants(teamId);
+    store.updateTeam(teamId, { state: 'done', stage: 4, finished_at: nowIso(), question: null, paused_reason: null, pause_kind: null });
+    if (t.task_id) store.updateTask(t.task_id, { status: 'done', finished_at: nowIso() });
+    store.db.prepare("UPDATE agents SET state = 'idle', current_step = '' WHERE team_id = ?").run(teamId);
+    store.addMessage({ team_id: teamId, from_label: 'PO 엔진', kind: 'engine', body: st('업무팀 작업종료({by}) · 끝난 팀에서 「업무팀으로 복귀」로 다시 열 수 있습니다', { by }) });
+    store.addDecision(teamId, by === st('총괄') ? 'agent' : 'user', 'finish', st('업무팀 작업종료({by})', { by }));
+    store.addChat({ role: 'event', body: st('「{name}」 업무팀 작업종료({by})', { name: t.name, by }), team_id: teamId, tone: 'info' });
+  }
+
+  /**
+   * 끝난 팀 → 다시 업무 팀으로. worktree 를 정리했으면 남겨 둔 브랜치로 다시 만들고, 정리 때 보관한 패치(커밋 안 한 변경)를 되살려 본다.
+   * 팀은 사람 지시를 기다리는 상태로 돌아온다(지시하면 같은 PM 대화로 이어서 일함).
+   */
+  async reopenTask(teamId: string, by = '사용자'): Promise<{ patch: 'none' | 'applied' | 'failed' }> {
+    const { store } = this.deps;
+    const t = store.getTeam(teamId);
+    if (!t) throw new ConflictError(st('팀이 없습니다'));
+    if (t.lifetime !== 'task') throw new ConflictError(st('직속 팀은 복귀할 수 없습니다'));
+    if (!['done', 'failed', 'archived'].includes(t.state)) throw new ConflictError(st('끝난 팀만 업무팀으로 복귀할 수 있습니다'));
+    if (t.worktree_path && !existsSync(t.worktree_path)) store.updateTeam(teamId, { worktree_path: null });
+    let patch: 'none' | 'applied' | 'failed' = 'none';
+    if (!store.getTeam(teamId)!.worktree_path) {
+      await this.ensureWorkspace(teamId);
+      const p = store.teamPatch(teamId);
+      const wt = store.getTeam(teamId)!.worktree_path;
+      if (p && wt && existsSync(p)) {
+        const { execFile } = await import('node:child_process');
+        patch = await new Promise((done) => execFile('git', ['-C', wt, 'apply', '--3way', '--whitespace=nowarn', p], (err) => done(err ? 'failed' : 'applied')));
+      }
+    }
+    store.db.prepare("UPDATE agents SET state = 'idle', current_step = '' WHERE team_id = ?").run(teamId);
+    const q = { text: st('끝난 팀에서 업무팀으로 복귀했습니다. 이어서 할 일을 적어 주세요.'), options: [], asked_at: nowIso() };
+    store.updateTeam(teamId, { state: 'waiting_human', finished_at: null, error: null, nudges: 0, question: JSON.stringify(q), paused_reason: null, pause_kind: null });
+    if (t.task_id) store.updateTask(t.task_id, { status: 'open', finished_at: null });
+    const note = patch === 'applied' ? st(' · 정리 때 보관한 변경을 되살림') : patch === 'failed' ? st(' · 보관한 변경은 자동으로 못 되살림(끝난 팀 › 정리 기록에서 변경 보기)') : '';
+    store.addMessage({ team_id: teamId, from_label: 'PO 엔진', kind: 'engine', body: st('업무팀으로 복귀({by}){note}', { by, note }) });
+    store.addDecision(teamId, 'user', 'reopen', st('업무팀으로 복귀({by})', { by }));
+    return { patch };
   }
 
   /** 「팀 정리」로 끝난 팀에 보낼 수 있는 업무 팀 상태(일하는 중이 아닌 것) */

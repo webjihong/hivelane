@@ -63,7 +63,7 @@ describe('직접 지시한 업무팀 완료는 PO 가 다시 전하지 않음', 
     const team = env.orch.createFromProposal(prop.id);
     env.store.addMessage({ team_id: team.id, from_label: '사용자', to_label: 'PM', kind: 'instruction', body: '직접 지시' });
     await env.orch.start(team.id);
-    await until(() => env.store.getTeam(team.id)!.state === 'done');
+    await until(() => env.store.getTeam(team.id)!.state === 'waiting_human'); // 완료 보고 → 종료 확인 대기
     await until(() => env.store.pendingPoEvents().length === 0, 8000);
     expect(env.poPrompts.at(-1)).toContain('사용자가 팀 채널에서 직접 시킨 일');
     expect(env.store.chat(50).some((c) => c.body.includes('답변이 왔습니다'))).toBe(false);

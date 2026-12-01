@@ -6,6 +6,7 @@ import { DOT_LABEL, dotOf, isApproval, sideNote } from './chan.ts';
 import { act, api, clock, go, refreshState, toast, useBox } from './store.ts';
 import { Team, useTeamDetail } from './Team.tsx';
 import { CLOSABLE, TeamCleanButton } from './GitClean.tsx';
+import { ReopenButton } from './Reopen.tsx';
 import { t, tn } from './i18n.ts';
 import { RichText, hhmm, money, whoLabel } from './ui.tsx';
 
@@ -149,7 +150,7 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
               draftKey={`team:${tm.id}`}
             />
           </div>
-        ) : <div className="tc-in muted">{t('끝난 팀입니다. 이어서 하려면 총괄에게 새 업무로 맡기세요.')}</div>}
+        ) : <div className="tc-in muted tc-fin">{t('끝난 팀입니다.')} {tm.lifetime === 'task' && snap.access !== 'remote' ? <ReopenButton teamId={tm.id} compact /> : t('이어서 하려면 총괄에게 새 업무로 맡기세요.')}</div>}
       </section>
       {detail && (
         <aside className="tc-detail" aria-label={t('팀 상세')}>

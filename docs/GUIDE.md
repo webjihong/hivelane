@@ -72,6 +72,10 @@ Clicking the button shows a list per repository split into **Removable** (pre-ch
 
 ### Finished teams · cleanup log
 
+- **End task team**: when a task team reports done it no longer ends by itself. An **End task team** button appears in the Lead chat and the team channel; press it after checking the result to move the team to finished teams. If there is more to do, just give the next instruction. You can also tell the Lead to end it.
+- **Back to task teams**: on the finished-teams page or a finished team's channel, **Back to task teams** reopens it in the same PM conversation. If its worktree was cleaned up, it is recreated from the kept branch and the kept changes are restored.
+- **Lead and PRs**: when you ask, the Lead can create, merge and edit GitHub PRs on any branch (repository/release operations and git push stay blocked).
+
 - Expanding "Finished teams" in the channel list shows the 20 most recent, and **View all** at the bottom takes you to the full finished-teams page (`#finished`). There you can search, filter by status (Done, Failed, Archived) and by repository, and load 50 more at a time. Teams that were archived after their worktree was cleaned up can also be opened here.
 - The **Cleanup log** tab (`#finished/log`) shows, newest first, the worktrees and branches deleted from the UI, by the Lead, with team buttons, or automatically.
 - Right before deleting a worktree, its changes (committed + uncommitted + new files) are saved to `~/.hivelane/archive/*.patch`. For branches that had unique commits, a commit patch and a restore command (`git branch <name> <sha>`) are saved. You can view them with **View changes** in the cleanup log or the file diff in team details, and the Lead can read them too. To restore, run `git apply <patch>` in the repository.
