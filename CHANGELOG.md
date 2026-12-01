@@ -5,6 +5,20 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3).
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.1.0 — 2026-12-01
+
+### Terminal: SSH servers and a dashboard
+- **SSH hosts and tunnels** as saved terminals: `user@host:port` or a `~/.ssh/config` alias, an optional key and a command after login; tunnels for port forwarding (`L` / `R` / `D`). Import hosts from `~/.ssh/config`. One login per server is shared, and keys and passwords are never stored.
+- **Dashboard** like an SSH client home screen: a quick connect bar (find a saved host or type `user@host` and press Enter), group and host cards (connect, edit, files, ask the Lead to check), card/list view and sorting, running terminals at the top.
+- **New host panel**: address, name and group, SSH port, username and key (pick one from `~/.ssh`, import a .pem or type a path). Pasting `user@host:port` fills the fields, and the ssh command is previewed.
+- **SSH keys**: the keys in `~/.ssh` with type, fingerprint, permissions (one-click fix), ssh-agent status (Add) and which hosts use them; import a .pem with 0600. Keys are never deleted.
+- **Port forwarding** page with an on/off switch per tunnel, and a **snippets** page to edit all snippets in one table.
+- **Snippets** (⌘ Snippets) per group, with `{placeholders}` asked for when inserted; **Broadcast** typing to all visible panes; **find** (⌘F) and **save** output; an **SSH file panel** to browse, download and upload.
+- **The Lead can look at your terminals**: list them, read their output and run read-only checks on an SSH server or local folder (uptime, df, logs, docker ps…). Commands that change things are typed into your terminal, never run by the Lead.
+
+### Fixed
+- The terminal screen could crash with "React error #300" when switching between the dashboard and a terminal.
+
 ## 1.0.5 — 2026-12-01
 
 ### Fixed

@@ -17,8 +17,6 @@ const VIEW_KEY = 'hl.term.view';
 const RECENT_KEY = 'hl.term.recent';
 const QUICK = 'tg-quick';
 const home = (p: string) => p.replace(/^\/Users\/[^/]+/, '~');
-const userOf = (target?: string) => (target?.includes('@') ? target.split('@')[0] : '');
-const hostOf = (target?: string) => (target ?? '').replace(/^.*@/, '').replace(/:\d+$/, '');
 const COLORS = ['#e8833a', '#2f80ed', '#16a085', '#8e44ad', '#c0392b', '#2c3e50', '#d4a017', '#27ae60'];
 const colorOf = (s: string) => COLORS[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length]!;
 function recent(): Record<string, number> { try { return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '{}') as Record<string, number>; } catch { return {}; } }
@@ -81,7 +79,7 @@ export function TermDashboard({ snap }: { snap: StateSnapshot }) {
     });
   };
 
-  const NAV: [Tab, string, number][] = [['hosts', t('호스트'), hosts.length], ['keys', t('키'), keys?.length ?? 0], ['tunnels', t('포트 포워딩'), tunnels.length], ['snippets', t('명령 조각'), tv?.snippets?.length ?? 0]];
+  const NAV: [Tab, string, number][] = [['hosts', t('호스트'), hosts.length], ['keys', t('키@nav'), keys?.length ?? 0], ['tunnels', t('포트 포워딩'), tunnels.length], ['snippets', t('명령 조각'), tv?.snippets?.length ?? 0]];
   return (
     <div className="d2">
       <form className="d2-bar" onSubmit={(e) => { e.preventDefault(); connect(); }}>
@@ -135,7 +133,7 @@ function HostsTab({ groups, all, terms, q }: { groups: TerminalGroup[]; all: Sav
     <div key={it.id} className={`d2-card${isOn(it) ? ' on' : ''}`}>
       <button type="button" className="d2-card-main" onClick={() => void openSaved(it, terms)} title={t('누르면 접속')}>
         <Avatar name={it.name} kind={it.kind ?? 'local'} />
-        <span className="d2-card-t"><b>{it.name}</b><span className="mono">{it.kind === 'ssh' ? `ssh${userOf(it.target) ? `, ${userOf(it.target)}` : ''} · ${hostOf(it.target)}` : home(it.cwd || it.group.cwd)}{it.command ? ` · ${it.command}` : ''}</span></span>
+        <span className="d2-card-t"><b>{it.name}</b><span className="mono">{it.kind === 'ssh' ? it.target : home(it.cwd || it.group.cwd)}{it.command ? ` · ${it.command}` : ''}</span></span>
         {isOn(it) && <span className="d2-live" title={t('연결 중')} />}
       </button>
       <span className="d2-card-acts">

@@ -75,4 +75,5 @@ export default {
   '키 파일 가져오기 (.pem)': 'Import key file (.pem)',
   '경로 직접 입력…': 'Enter a path…',
   '비밀번호는 저장하지 않습니다. 비밀번호로 들어가는 서버는 접속할 때 터미널에서 입력하세요. 키를 고르지 않으면 ssh 기본 키·에이전트를 씁니다.': 'Passwords are never saved. For servers that use a password, type it in the terminal when you connect. Without a key, ssh uses your default keys and agent.',
+  '키@nav': 'Keys',
 } as Record<string, string>;

@@ -105,7 +105,23 @@ Conversations, tool runs, changed files and summaries are all kept and searchabl
 
 For details, see [User guide › AI accounts and models](docs/GUIDE.md#8-ai-accounts-and-models).
 
-### 9. And more
+### 9. A built-in terminal for your projects and servers
+
+<img src="docs/images/en/terminal-dashboard.png" alt="Terminal dashboard: quick connect bar, groups, SSH hosts and running local terminals" width="900" />
+
+The **Terminal** icon on the far left (under AI) opens a terminal that lives in the Hivelane server, so it keeps running when you close the window, and with tmux it survives server restarts and updates.
+
+- **Groups with a start folder**: e.g. *Local dev* in your project folder with `api`, `site` and `worker` saved with their start commands. **▶** opens them all and runs each command.
+- **Tabs and drag-to-split layouts**: drag a tab onto the left, right, top or bottom of a pane to dock it. **Broadcast** types into every visible pane at once.
+- **SSH client dashboard**: a quick connect bar (`user@host`), host cards by group, card/list view, a side panel for new hosts (address, port, username, key), **SSH keys** from `~/.ssh` (permissions, fingerprint, ssh-agent, import .pem), **port forwarding** with on/off switches and a **snippets** editor. Passwords and keys are never stored in Hivelane.
+- **Files over SSH**: browse, download and upload next to the terminal.
+- **Ask the Lead to check a server**: the Lead can read your terminals and run **read-only** checks (uptime, df, logs, docker ps…) on a saved SSH server, then report what's wrong. Anything that changes the server is typed into your terminal for you to run.
+
+<img src="docs/images/en/terminal-split.png" alt="Three terminals of one group split side by side and top to bottom" width="900" />
+
+For details, see [User guide › Terminal](docs/GUIDE.md#10-terminal).
+
+### 10. And more
 
 - **PRs, repositories, scripts**: See checks and reviews on open PRs and merge them, and run frequently used terminal commands with a button (from your phone, too).
 - **Safety rails**: Teams can't write outside their own working folder, and dangerous commands like `git push --force` and `rm -rf` are blocked. Production database and deploy commands only run after **human approval**. Commits and pushes must be allowed per project.
