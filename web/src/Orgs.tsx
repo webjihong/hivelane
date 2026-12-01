@@ -38,9 +38,14 @@ export function OrgRail({ full }: { full: StateSnapshot }) {
     <div className="org-rail" role="tablist" aria-label={t('조직')}>
       {orgs.map((o, i) => {
         const need = orgNeeds(full, o.id);
+        // 일하는 중(팀이 도는 중이거나 총괄이 답하는 중): 깜빡이지 않는 고정 표시(초록 점 + 테두리)
+        const running = full.teams.filter((tm) => (tm.org_id ?? 'o-default') === o.id && tm.state === 'running').length;
+        const working = running > 0 || !!full.poByOrg?.[o.id]?.busy;
+        const tip = `${o.name}${i < 9 ? ` (⌘${i + 1})` : ''}${working ? ` · ${running ? t('일하는 팀 {n}', { n: running }) : t('총괄이 일하는 중')}` : ''}`;
         return (
-          <button key={o.id} type="button" role="tab" aria-selected={cur === o.id} className={`org-dot${cur === o.id ? ' on' : ''}`} style={{ background: o.color }} title={`${o.name}${i < 9 ? ` (⌘${i + 1})` : ''}`} onClick={() => switchOrg(o.id)}>
+          <button key={o.id} type="button" role="tab" aria-selected={cur === o.id} className={`org-dot${cur === o.id ? ' on' : ''}${working ? ' working' : ''}`} style={{ background: o.color }} title={tip} aria-label={tip} onClick={() => switchOrg(o.id)}>
             {o.icon || initial(o.name)}
+            {working && <span className="org-work" aria-hidden="true" />}
             {need > 0 && <span className="rail-badge">{need}</span>}
           </button>
         );

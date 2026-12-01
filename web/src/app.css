@@ -1296,3 +1296,8 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .org-new-acts { display: flex; gap: 6px; justify-content: flex-end; }
 
 .sb-clean.scanning { opacity: .6; cursor: default; }
+
+/* 조직이 일하는 중: 고정 표시(애니메이션 없음) — 밝은 초록 테두리 + 오른쪽 아래 초록 점 */
+.org-dot.working { opacity: 1; box-shadow: 0 0 0 2px var(--sb-bg), 0 0 0 3.5px #3ddc84; }
+.org-dot.working.on { box-shadow: 0 0 0 2px var(--sb-bg), 0 0 0 4px #fff, 0 0 0 5.5px #3ddc84; }
+.org-work { position: absolute; right: -4px; bottom: -4px; width: 11px; height: 11px; border-radius: 50%; background: #3ddc84; border: 2px solid var(--sb-bg); }
