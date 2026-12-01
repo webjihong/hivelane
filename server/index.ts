@@ -1,7 +1,7 @@
 import { initServerI18n } from './i18n.ts';
 import { diskVersion, VERSION } from './version.ts';
 import { SERVER_EN } from './locales/en/index.ts';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { ensureDirs, loadConfig } from './config.ts';
@@ -26,7 +26,7 @@ import { seedTemplates, Store } from './store.ts';
 import { Orchestrator } from './teams/orchestrator.ts';
 import { createApp } from './http/app.ts';
 import { applyPendingRestore, BackupManager } from './backup/index.ts';
-import { UpdateChecker } from './updates.ts';
+import { installKind, UpdateChecker } from './updates.ts';
 import { ImageGen } from './imagegen.ts';
 import { findTmux, realTmux, TerminalManager } from './terminals.ts';
 import { attachTerminalWs } from './http/termws.ts';
@@ -130,6 +130,11 @@ if (underLaunchd) {
     if (busy) return;
     log.info(`새 버전 ${next} 감지(지금 ${VERSION}) · 일하는 팀이 없어 다시 시작`);
     clearInterval(updTimer);
+    // 저장소에서 직접 도는 서버(git pull·릴리스로 버전이 바뀜)는 화면도 새로 빌드해야 새 화면이 나온다
+    if (installKind() === 'source') {
+      const r = spawnSync('npm', ['run', 'build'], { cwd: join(import.meta.dirname, '..'), stdio: 'ignore', timeout: 300_000, env: { ...process.env, NODE_ENV: '' } });
+      log.info(`화면 빌드 ${r.status === 0 ? '완료' : `실패(${r.status ?? r.error?.message})`}`);
+    }
     void shutdown('update');
   }, 60_000);
   updTimer.unref();
