@@ -11,7 +11,7 @@ import type { StateSnapshot, TerminalGroup, TerminalView } from '../../shared/ty
 import { t } from './i18n.ts';
 import { act, api, box, go, refreshState, snapshot, toast, useBox } from './store.ts';
 import { dropAt, leaves, prune, removeLeaf, rowOf, showIn, sideAt, type LayoutNode, type Side } from './termLayout.ts';
-import { broadcast, FilePanel, fanOut, panes, paneText, saveText, SearchBar, SnippetsPanel } from './termTools.tsx';
+import { broadcast, FilePanel, fanOut, KeysPanel, loadKeys, panes, paneText, saveText, SearchBar, SnippetsPanel, sshKeys } from './termTools.tsx';
 
 const LAST = 'hl.term.last';
 export function lastTerminalHash(): string {
@@ -29,6 +29,8 @@ function KindIcon({ kind }: { kind?: TerminalView['kind'] }) {
 /* ---------- 이름 바꾸기(그 자리에서) — 맥 앱(Electron)은 브라우저 prompt 창을 띄우지 못해 입력칸으로 바꾼다 ---------- */
 type RenameTarget = { kind: 'term' | 'group'; id: string; where: 'side' | 'tab' | 'cell' };
 const renaming = box<RenameTarget | null>(null);
+/** 대시보드의 「고치기」 → 왼쪽 목록에서 그 그룹 편집 열기 */
+const editGroupReq = box<string | null>(null);
 const isRenaming = (r: RenameTarget | null, kind: RenameTarget['kind'], id: string, where: RenameTarget['where']) => !!r && r.kind === kind && r.id === id && r.where === where;
 function saveName(kind: RenameTarget['kind'], id: string, name: string): void {
   void act(async () => { await api(kind === 'term' ? `/api/terminals/${id}` : `/api/terminal-groups/${id}`, 'PUT', { name }); await refreshState(); });
@@ -81,6 +83,8 @@ function GroupForm({ snap, group, onDone }: { snap: StateSnapshot; group?: Termi
   const [cwd, setCwd] = useState(group?.cwd ?? '');
   const [items, setItems] = useState<Item[]>(() => (group?.items ?? []).map((x) => ({ id: x.id, name: x.name, kind: x.kind ?? 'local', cwd: x.cwd ?? '', command: x.command ?? '', target: x.target ?? '', identity: x.identity ?? '', forward: x.forward ?? '' })));
   const open = group ? (snap.terminals?.terminals ?? []).filter((v) => v.groupId === group.id && v.alive) : [];
+  const keys = useBox(sshKeys);
+  useEffect(() => { if (sshKeys.get() === null) void loadKeys(); }, []);
   const pick = (path: string) => {
     setCwd(path);
     const p = projects.find((x) => x.path === path);
@@ -131,6 +135,7 @@ function GroupForm({ snap, group, onDone }: { snap: StateSnapshot; group?: Termi
       <label>{t('시작 폴더')}<input className="mono" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="~/Desktop/jobs/my-app" /></label>
       <p className="tm-hint">{t('이 그룹에서 여는 터미널은 이 폴더에서 시작합니다. 비우면 홈 폴더.')}</p>
 
+      <datalist id="hl-ssh-keys">{(keys ?? []).map((k) => <option key={k.name} value={`~/.ssh/${k.name}`}>{k.type ?? ''}</option>)}</datalist>
       <div className="tm-items">
         <div className="tm-items-h">{t('저장된 터미널')} <span className="tm-hint">{t('「그룹 실행 ▶」을 누르면 모두 열고 시작 명령을 실행합니다')}</span></div>
         {items.map((x, i) => (
@@ -145,7 +150,7 @@ function GroupForm({ snap, group, onDone }: { snap: StateSnapshot; group?: Termi
             {x.kind === 'tunnel'
               ? <input className="mono wide" value={x.forward} onChange={(e) => setItem(i, { forward: e.target.value })} placeholder={t('포워딩 (예: L 5432:localhost:5432 · D 1080)')} aria-label={t('포워딩')} />
               : <input className="mono wide" value={x.command} onChange={(e) => setItem(i, { command: e.target.value })} placeholder={x.kind === 'ssh' ? t('접속 뒤 명령 (선택, 예: cd /srv/app)') : t('시작 명령 (예: npm run dev)')} aria-label={t('시작 명령')} />}
-            {x.kind !== 'local' && <input className="mono wide" value={x.identity} onChange={(e) => setItem(i, { identity: e.target.value })} placeholder={t('키 파일 (선택, 예: ~/.ssh/id_ed25519)')} aria-label={t('키 파일')} />}
+            {x.kind !== 'local' && <input className="mono wide" list="hl-ssh-keys" value={x.identity} onChange={(e) => setItem(i, { identity: e.target.value })} placeholder={t('키 파일 (선택, 예: ~/.ssh/id_ed25519)')} aria-label={t('키 파일')} />}
             <button type="button" className="tm-x on" title={t('빼기')} aria-label={t('빼기')} onClick={() => setItems((l) => l.filter((_, j) => j !== i))}>×</button>
           </div>
         ))}
@@ -176,6 +181,8 @@ export function TermSidebar({ snap, cur }: { snap: StateSnapshot; cur?: string }
     void act(async () => { await api(`/api/terminals/${v.id}`, 'DELETE'); await refreshState(); if (cur === v.id) go('#terminal'); });
   };
   const ren = useBox(renaming);
+  const editReq = useBox(editGroupReq);
+  useEffect(() => { if (editReq) { setEditing(editReq); setAdding(false); editGroupReq.set(null); } }, [editReq]);
   const renameTerm = (v: TerminalView) => renaming.set({ kind: 'term', id: v.id, where: 'side' });
   const renameGroup = (g: TerminalGroup) => renaming.set({ kind: 'group', id: g.id, where: 'side' });
   const removeGroup = (g: TerminalGroup, n: number) => {
@@ -192,6 +199,11 @@ export function TermSidebar({ snap, cur }: { snap: StateSnapshot; cur?: string }
         </button>
       </div>
       <div className="sb-scroll">
+        <a href="#terminal" className={`sb-now${!cur ? ' on' : ''}`}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5" /><rect x="14" y="3" width="7" height="5" rx="1.5" /><rect x="14" y="12" width="7" height="9" rx="1.5" /><rect x="3" y="16" width="7" height="5" rx="1.5" /></svg>
+          {t('대시보드')}
+          {(tv?.terminals.filter((x) => x.alive).length ?? 0) > 0 && <span className="sb-now-n">{tv!.terminals.filter((x) => x.alive).length}</span>}
+        </a>
         {!tv && <div className="sb-empty">{t('서버를 새 버전으로 다시 시작하면 쓸 수 있습니다.')}</div>}
         {tv?.unavailable && <div className="tm-warn">{t('터미널 모듈(node-pty)을 불러오지 못했습니다.')} <span className="mono">{tv.unavailable}</span></div>}
         {adding && <div className="tm-panel"><GroupForm snap={snap} onDone={() => setAdding(false)} /></div>}
@@ -401,6 +413,7 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
     commit(dropAt(root, target, moving, side), moving);
   };
 
+  if (!v && !id) return <TermDashboard snap={snap} />;
   if (!v) {
     return (
       <div className="tm-empty">
@@ -494,6 +507,85 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
         <div className="tm-panes">{mobile ? cell(v.id) : root && render(root)}</div>
         {filesTerm && (filesTerm.kind === 'ssh' || filesTerm.kind === 'tunnel') && <FilePanel key={filesTerm.id} term={filesTerm} onClose={() => setFilesFor(null)} />}
       </div>
+    </div>
+  );
+}
+
+/* ---------- 대시보드(#terminal) — 실행 중 그룹 · 저장된 그룹 · SSH 키 ---------- */
+function TermDashboard({ snap }: { snap: StateSnapshot }) {
+  const tv = snap.terminals;
+  const groups = tv?.groups ?? [];
+  const terms = tv?.terminals ?? [];
+  const running = groups.filter((g) => terms.some((x) => x.groupId === g.id && x.alive));
+  const closeAll = (g: TerminalGroup) => {
+    const live = terms.filter((x) => x.groupId === g.id && x.alive);
+    if (!confirm(t('「{name}」 그룹의 실행 중인 터미널 {n}개를 모두 닫을까요?', { name: g.name, n: live.length }))) return;
+    void act(async () => { for (const x of live) await api(`/api/terminals/${x.id}`, 'DELETE'); await refreshState(); }, t('모두 닫았습니다'));
+  };
+  const target = (it: { kind?: string; target?: string; forward?: string; cwd?: string }) => (it.kind === 'tunnel' ? `${it.target} [${it.forward}]` : it.kind === 'ssh' ? it.target : it.cwd ? it.cwd : '');
+  return (
+    <div className="td">
+      <header className="td-h">
+        <h1>{t('터미널')}</h1>
+        <span className="muted">{t('실행 중 {a}개 · 그룹 {g}개 · 저장된 터미널 {s}개', { a: terms.filter((x) => x.alive).length, g: groups.length, s: groups.reduce((n, g) => n + (g.items?.length ?? 0), 0) })}{tv?.persistent ? ` · ${t('tmux 로 유지')}` : ''}</span>
+      </header>
+
+      <section className="td-sec">
+        <div className="td-sec-h"><h2>{t('실행 중')}</h2></div>
+        {!running.length && <div className="td-empty">{t('지금 열린 터미널이 없습니다. 아래 그룹의 ▶ 로 저장된 터미널을 한 번에 여세요.')}</div>}
+        <div className="td-grid">
+          {running.map((g) => {
+            const live = terms.filter((x) => x.groupId === g.id && x.alive);
+            return (
+              <article key={g.id} className="td-card run">
+                <div className="td-card-h"><b>{g.name}</b><span className="td-badge">{t('{n}개 실행 중', { n: live.length })}</span></div>
+                <div className="td-path mono">{home(g.cwd)}</div>
+                <ul className="td-list">
+                  {live.map((x) => (
+                    <li key={x.id}><a href={`#terminal/${x.id}`}><span className="tm-dot live" aria-hidden="true" /> <KindIcon kind={x.kind} /> {x.name}</a><span className="td-sub mono">{x.target ?? home(x.cwd)}</span></li>
+                  ))}
+                </ul>
+                <div className="td-acts">
+                  <a className="btn primary" href={`#terminal/${live[0]!.id}`}>{t('열기')}</a>
+                  {(g.items?.length ?? 0) > 0 && <button type="button" className="btn" onClick={() => void runGroup(g)}>▶ {t('저장된 것 모두')}</button>}
+                  <button type="button" className="btn" onClick={() => closeAll(g)}>{t('모두 닫기')}</button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="td-sec">
+        <div className="td-sec-h"><h2>{t('저장된 그룹')}</h2><span className="muted">{t('▶ 를 누르면 저장된 터미널을 모두 열고 시작 명령을 실행합니다')}</span></div>
+        {!groups.length && <div className="td-empty">{t('그룹이 없습니다. 왼쪽 위 + 로 만드세요.')}</div>}
+        <div className="td-grid">
+          {groups.map((g) => {
+            const liveN = terms.filter((x) => x.groupId === g.id && x.alive).length;
+            return (
+              <article key={g.id} className="td-card">
+                <div className="td-card-h"><b>{g.name}</b>{liveN > 0 && <span className="td-badge">{t('{n}개 실행 중', { n: liveN })}</span>}</div>
+                <div className="td-path mono">{home(g.cwd)}</div>
+                {(g.items?.length ?? 0) > 0 ? (
+                  <ul className="td-list">
+                    {g.items!.map((it) => {
+                      const on = terms.some((x) => x.presetId === it.id && x.alive);
+                      return <li key={it.id}><span><span className={`tm-dot${on ? ' live' : ''}`} aria-hidden="true" /> <KindIcon kind={it.kind} /> {it.name}</span><span className="td-sub mono">{target(it)}{it.command ? ` · ${it.command}` : ''}</span></li>;
+                    })}
+                  </ul>
+                ) : <div className="td-empty sm">{t('저장된 터미널이 없습니다 — 고치기에서 추가하세요')}</div>}
+                <div className="td-acts">
+                  {(g.items?.length ?? 0) > 0 && <button type="button" className="btn primary" onClick={() => void runGroup(g)}>▶ {t('그룹 실행')}</button>}
+                  <button type="button" className="btn" onClick={() => void openNew(g.id)}>{t('+ 터미널')}</button>
+                  <button type="button" className="btn" onClick={() => editGroupReq.set(g.id)}>{t('고치기')}</button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
+      <KeysPanel />
     </div>
   );
 }

@@ -11,6 +11,7 @@ import type { BackupManager } from '../backup/index.ts';
 import type { UpdateChecker } from '../updates.ts';
 import { TermError, type TerminalManager } from '../terminals.ts';
 import { readSshConfig } from '../ssh.ts';
+import { addToAgent, expandKeyPath, fixKeyPerm, importKey, listKeys } from '../sshKeys.ts';
 import type { GitCleanWatcher } from '../projects/cleanwatch.ts';
 import { readPatch } from '../projects/archive.ts';
 import { run } from '../util.ts';
@@ -572,6 +573,13 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.post('/api/terminal-groups', async (c) => { const b = await body(c, z.object({ name: z.string().min(1).max(60), cwd: z.string().max(1000).nullable().optional() })); return c.json(term().createGroup(b)); });
   const presetZ = z.object({ id: z.string().max(50).optional(), name: z.string().max(60), kind: z.enum(['local', 'ssh', 'tunnel']).optional(), cwd: z.string().max(1000).optional(), command: z.string().max(2000).optional(), target: z.string().max(300).optional(), identity: z.string().max(500).optional(), forward: z.string().max(200).optional() });
   app.get('/api/terminals/ssh-config', (c) => c.json(readSshConfig()));
+  /* SSH 키(PEM): ~/.ssh 에 그대로 두고 보기·가져오기·권한 고치기·에이전트에 넣기(지우기는 없음) */
+  const keyUse = (path: string) => term().groups().flatMap((g) => (g.items ?? []).filter((it) => it.identity && expandKeyPath(it.identity) === path).map((it) => `${g.name} › ${it.name}`));
+  const keyErr = (e: unknown) => new HttpError(400, e instanceof Error ? e.message : String(e));
+  app.get('/api/ssh-keys', async (c) => c.json(await listKeys(keyUse)));
+  app.post('/api/ssh-keys/import', async (c) => { const b = await body(c, z.object({ name: z.string().max(80), text: z.string().max(64 * 1024) })); try { return c.json({ path: importKey(b.name, b.text) }); } catch (e) { throw keyErr(e); } });
+  app.post('/api/ssh-keys/:name/fix-perm', (c) => { try { fixKeyPerm(c.req.param('name')); } catch (e) { throw keyErr(e); } return c.json({ ok: true }); });
+  app.post('/api/ssh-keys/:name/agent', async (c) => { try { return c.json(await addToAgent(c.req.param('name'))); } catch (e) { throw keyErr(e); } });
   app.put('/api/terminal-snippets', async (c) => { const b = await body(c, z.object({ items: z.array(z.object({ id: z.string().max(50).optional(), name: z.string().max(60).optional(), command: z.string().max(4000), groupId: z.string().max(40).nullable().optional(), run: z.boolean().optional() })).max(200) })); return c.json(term().saveSnippets(b.items)); });
   app.post('/api/terminals/:id/input', async (c) => { const b = await body(c, z.object({ data: z.string().max(10000), enter: z.boolean().optional() })); term().typeInto(c.req.param('id'), b.data, b.enter); return c.json({ ok: true }); });
   app.get('/api/terminals/:id/text', (c) => c.json({ text: term().readText(c.req.param('id'), Number(c.req.query('lines') ?? 500)) }));

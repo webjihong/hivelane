@@ -228,3 +228,51 @@ export function FilePanel({ term, onClose }: { term: TerminalView; onClose: () =
     </aside>
   );
 }
+
+/* ---------- SSH 키(PEM) ---------- */
+export interface SshKeyView { name: string; path: string; type: string | null; bits: number | null; fingerprint: string | null; encrypted: boolean; permOk: boolean; mode: string; inAgent: boolean; usedBy: string[]; modifiedAt: string }
+export const sshKeys = box<SshKeyView[] | null>(null);
+export async function loadKeys(): Promise<void> { try { sshKeys.set(await api<SshKeyView[]>('/api/ssh-keys')); } catch { sshKeys.set([]); } }
+
+export function KeysPanel() {
+  const keys = useBox(sshKeys);
+  useEffect(() => { void loadKeys(); }, []);
+  const importFile = async (f: File) => {
+    const text = await f.text();
+    await act(async () => { await api('/api/ssh-keys/import', 'POST', { name: f.name, text }); await loadKeys(); }, t('가져왔습니다: ~/.ssh/{name}', { name: f.name }));
+  };
+  const fix = (k: SshKeyView) => act(async () => { await api(`/api/ssh-keys/${encodeURIComponent(k.name)}/fix-perm`, 'POST', {}); await loadKeys(); }, t('권한을 고쳤습니다(나만 읽기·쓰기)'));
+  const agent = (k: SshKeyView) => act(async () => {
+    const r = await api<{ ok: boolean; message: string }>(`/api/ssh-keys/${encodeURIComponent(k.name)}/agent`, 'POST', {});
+    if (!r.ok) throw new Error(t('에이전트에 넣지 못했습니다(암호가 걸린 키는 터미널에서 ssh-add 하세요): {m}', { m: r.message }));
+    await loadKeys();
+  }, t('에이전트에 넣었습니다'));
+  return (
+    <section className="td-sec">
+      <div className="td-sec-h">
+        <h2>{t('SSH 키')}</h2>
+        <span className="muted">{t('~/.ssh 의 키를 그대로 씁니다 · Hivelane 에 저장하지 않음')}</span>
+        <label className="btn td-right">{t('키 가져오기')}<input type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ''; }} /></label>
+      </div>
+      {keys === null && <div className="td-empty">{t('불러오는 중…')}</div>}
+      {keys?.length === 0 && <div className="td-empty">{t('~/.ssh 에 개인 키가 없습니다. 「키 가져오기」로 .pem 파일을 넣으세요.')}</div>}
+      {!!keys?.length && (
+        <table className="td-keys">
+          <thead><tr><th>{t('이름')}</th><th>{t('종류')}</th><th>{t('지문')}</th><th>{t('권한')}</th><th>{t('에이전트')}</th><th>{t('쓰는 곳')}</th></tr></thead>
+          <tbody>
+            {keys.map((k) => (
+              <tr key={k.name}>
+                <td className="mono" title={k.path}>🔑 {k.name}</td>
+                <td>{k.type ? `${k.type}${k.bits ? ` ${k.bits}` : ''}` : k.encrypted ? t('암호 걸림') : '—'}</td>
+                <td className="mono td-fp" title={k.fingerprint ?? ''}>{k.fingerprint ? `${k.fingerprint.slice(0, 18)}…` : '—'}</td>
+                <td>{k.permOk ? <span className="td-ok">✓ {k.mode}</span> : <><span className="td-warn" title={t('다른 사람이 읽을 수 있으면 ssh 가 이 키를 거절합니다')}>⚠ {k.mode}</span> <button type="button" className="link-btn" onClick={() => void fix(k)}>{t('고치기')}</button></>}</td>
+                <td>{k.inAgent ? <span className="td-ok">✓ {t('있음')}</span> : <button type="button" className="link-btn" onClick={() => void agent(k)}>{t('넣기')}</button>}</td>
+                <td>{k.usedBy.length ? k.usedBy.map((u) => <span key={u} className="td-chip">{u}</span>) : <span className="muted">—</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
