@@ -5,6 +5,16 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3).
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.0.4 — 2026-12-01
+
+### Terminal
+- Rename groups and terminals: double-click the name, use ✎ in the list, or double-click a tab.
+- Saved terminals per group: a name, an optional subfolder and a start command (e.g. `api` · `api` · `npm run dev`). "Add open terminals" fills the list from what is open now. **▶ Run group** opens them all and runs each start command; ones already running are skipped.
+- Tabs at the top for every terminal in the group. Drag a tab (or a pane's header) onto another pane and drop it on the left, right, top or bottom edge to dock it there, or in the middle to swap. The drop area is highlighted with a label while you drag. Layouts are saved per group and per device.
+
+### Fixed
+- With tmux, start commands were printed twice because they were typed before the prompt appeared.
+
 ## 1.0.3 — 2026-12-01
 
 ### Terminal
