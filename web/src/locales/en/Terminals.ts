@@ -78,4 +78,9 @@ export default {
   '끌어서 칸 옆에 놓으면 화면을 나눕니다 · 두 번 누르면 이름 바꾸기': 'Drag next to a pane to split · double-click to rename',
   '누르면 지금 칸에 보여 줍니다 · 끌어서 칸 옆에 놓으면 화면을 나눕니다': 'Click to show in the current pane · drag next to a pane to split',
   '놓을 칸의 왼쪽·오른쪽·위·아래 가장자리에 놓으면 그쪽에 붙고, 가운데에 놓으면 그 칸과 바뀝니다': 'Drop on the left, right, top or bottom edge of a pane to dock there, or in the middle to replace it',
+  '그룹 이름 바꾸기': 'Rename group',
+  '누르면 지금 칸에 보여 줍니다 · 칸 가장자리로 끌어 놓으면 그쪽에 붙습니다 · 두 번 누르면 이름 바꾸기': 'Click to show in the current pane · drag to a pane edge to dock it there · double-click to rename',
+  '화면에 보이는 탭 — 다른 칸 가장자리로 끌어 놓으면 그쪽으로 옮깁니다 · 두 번 누르면 이름 바꾸기': 'Shown on screen — drag to another pane edge to move it there · double-click to rename',
+  '화면에 보이는 탭 — 칸이 하나뿐이라 옮길 곳이 없습니다. 화면을 나누려면 다른 탭을 이 칸 가장자리로 끌어 오세요 · 두 번 누르면 이름 바꾸기': 'Shown on screen — there is only one pane, so there is nowhere to move it. To split, drag another tab to an edge of this pane · double-click to rename',
+  '이 탭은 이미 유일한 칸에 보이고 있어 옮길 곳이 없습니다. 화면을 나누려면 다른 탭을 이 칸 가장자리로 끌어 오세요': 'This tab is already in the only pane, so there is nowhere to move it. To split the screen, drag another tab to an edge of this pane',
 } as Record<string, string>;

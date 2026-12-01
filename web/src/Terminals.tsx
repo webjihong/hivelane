@@ -9,7 +9,7 @@ import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
 import type { StateSnapshot, TerminalGroup, TerminalView } from '../../shared/types.ts';
 import { t } from './i18n.ts';
-import { act, api, go, refreshState, snapshot, toast } from './store.ts';
+import { act, api, box, go, refreshState, snapshot, toast, useBox } from './store.ts';
 import { dropAt, leaves, prune, removeLeaf, rowOf, showIn, sideAt, type LayoutNode, type Side } from './termLayout.ts';
 
 const LAST = 'hl.term.last';
@@ -17,6 +17,30 @@ export function lastTerminalHash(): string {
   try { const id = localStorage.getItem(LAST); return id ? `#terminal/${id}` : '#terminal'; } catch { return '#terminal'; }
 }
 const home = (p: string) => p.replace(/^\/Users\/[^/]+/, '~');
+
+/* ---------- 이름 바꾸기(그 자리에서) — 맥 앱(Electron)은 브라우저 prompt 창을 띄우지 못해 입력칸으로 바꾼다 ---------- */
+type RenameTarget = { kind: 'term' | 'group'; id: string; where: 'side' | 'tab' | 'cell' };
+const renaming = box<RenameTarget | null>(null);
+const isRenaming = (r: RenameTarget | null, kind: RenameTarget['kind'], id: string, where: RenameTarget['where']) => !!r && r.kind === kind && r.id === id && r.where === where;
+function saveName(kind: RenameTarget['kind'], id: string, name: string): void {
+  void act(async () => { await api(kind === 'term' ? `/api/terminals/${id}` : `/api/terminal-groups/${id}`, 'PUT', { name }); await refreshState(); });
+}
+/** 이름 입력칸: Enter·바깥 누르기 = 저장, Esc = 취소 */
+function NameEdit({ value, onSave, className }: { value: string; onSave: (v: string) => void; className?: string }) {
+  const done = useRef(false);
+  const finish = (v: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    renaming.set(null);
+    if (v != null && v.trim() && v.trim() !== value) onSave(v.trim());
+  };
+  return (
+    <input className={`tm-rename ${className ?? ''}`} defaultValue={value} maxLength={60} autoFocus aria-label={t('이름 바꾸기')}
+      onFocus={(e) => e.currentTarget.select()} onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') finish(e.currentTarget.value); else if (e.key === 'Escape') finish(null); }}
+      onBlur={(e) => finish(e.currentTarget.value)} />
+  );
+}
 
 /** 새 터미널을 만들고 그 화면으로 간다 */
 async function openNew(groupId: string): Promise<void> {
@@ -124,14 +148,9 @@ export function TermSidebar({ snap, cur }: { snap: StateSnapshot; cur?: string }
     if (v.alive && !confirm(t('「{name}」 터미널을 닫을까요? 실행 중인 프로그램도 함께 끝납니다.', { name: v.name }))) return;
     void act(async () => { await api(`/api/terminals/${v.id}`, 'DELETE'); await refreshState(); if (cur === v.id) go('#terminal'); });
   };
-  const renameTerm = (v: TerminalView) => {
-    const n = prompt(t('터미널 이름'), v.name);
-    if (n && n.trim() && n !== v.name) void act(async () => { await api(`/api/terminals/${v.id}`, 'PUT', { name: n }); await refreshState(); });
-  };
-  const renameGroup = (g: TerminalGroup) => {
-    const n = prompt(t('그룹 이름'), g.name);
-    if (n && n.trim() && n !== g.name) void act(async () => { await api(`/api/terminal-groups/${g.id}`, 'PUT', { name: n }); await refreshState(); });
-  };
+  const ren = useBox(renaming);
+  const renameTerm = (v: TerminalView) => renaming.set({ kind: 'term', id: v.id, where: 'side' });
+  const renameGroup = (g: TerminalGroup) => renaming.set({ kind: 'group', id: g.id, where: 'side' });
   const removeGroup = (g: TerminalGroup, n: number) => {
     if (!confirm(n ? t('「{name}」 그룹과 열린 터미널 {n}개를 닫을까요?', { name: g.name, n }) : t('「{name}」 그룹을 지울까요?', { name: g.name }))) return;
     void act(async () => { await api(`/api/terminal-groups/${g.id}`, 'DELETE'); await refreshState(); }, t('그룹을 지웠습니다'));
@@ -160,7 +179,10 @@ export function TermSidebar({ snap, cur }: { snap: StateSnapshot; cur?: string }
           return (
             <div key={g.id} className="tm-group">
               <div className="sb-h tm-gh">
-                <button type="button" className="tm-fold" aria-expanded={!folded[g.id]} onClick={() => fold(g.id)} onDoubleClick={() => renameGroup(g)} title={t('두 번 누르면 이름 바꾸기')}>{folded[g.id] ? '▸' : '▾'} <span className="tm-gname">{g.name}</span></button>
+                {isRenaming(ren, 'group', g.id, 'side')
+                  ? <NameEdit value={g.name} onSave={(n) => saveName('group', g.id, n)} className="tm-rename-g" />
+                  : <button type="button" className="tm-fold" aria-expanded={!folded[g.id]} onClick={() => fold(g.id)} onDoubleClick={() => renameGroup(g)} title={t('두 번 누르면 이름 바꾸기')}>{folded[g.id] ? '▸' : '▾'} <span className="tm-gname">{g.name}</span></button>}
+                <button type="button" className="sb-add tm-hov" title={t('그룹 이름 바꾸기')} aria-label={t('그룹 이름 바꾸기')} onClick={() => renameGroup(g)}>✎</button>
                 {(g.items?.length ?? 0) > 0 && <button type="button" className="sb-add tm-run" title={t('그룹 실행 — 저장된 터미널 {n}개 열기', { n: g.items!.length })} aria-label={t('그룹 실행')} onClick={() => void runGroup(g)}>▶</button>}
                 <button type="button" className="sb-add" title={t('이 그룹에 터미널 열기')} aria-label={t('이 그룹에 터미널 열기')} onClick={() => void openNew(g.id)}>+</button>
                 <button type="button" className="sb-add" title={t('그룹 고치기')} aria-label={t('그룹 고치기')} onClick={() => { setEditing(editing === g.id ? null : g.id); setAdding(false); }}>⋯</button>
@@ -175,7 +197,9 @@ export function TermSidebar({ snap, cur }: { snap: StateSnapshot; cur?: string }
               {!folded[g.id] && terms.map((v) => (
                 <div key={v.id} className={`sb-item tm-item${cur === v.id ? ' on' : ''}${v.alive ? '' : ' dim'}`}>
                   <span className={`tm-dot${v.alive ? ' live' : ''}`} aria-hidden="true" />
-                  <a href={`#terminal/${v.id}`} className="sb-name" onDoubleClick={(e) => { e.preventDefault(); renameTerm(v); }} title={t('두 번 누르면 이름 바꾸기')}>{v.name}</a>
+                  {isRenaming(ren, 'term', v.id, 'side')
+                    ? <NameEdit value={v.name} onSave={(n) => saveName('term', v.id, n)} />
+                    : <a href={`#terminal/${v.id}`} className="sb-name" onDoubleClick={(e) => { e.preventDefault(); renameTerm(v); }} title={t('두 번 누르면 이름 바꾸기')}>{v.name}</a>}
                   {!v.alive && <span className="sb-note t-muted">{t('끝남')}</span>}
                   <button type="button" className="tm-x" title={t('이름 바꾸기')} aria-label={t('이름 바꾸기')} onClick={() => renameTerm(v)}>✎</button>
                   <button type="button" className="tm-x" title={t('터미널 닫기')} aria-label={t('터미널 닫기')} onClick={() => close(v)}>×</button>
@@ -288,10 +312,7 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
     if (focus && focus !== v.id) go(`#terminal/${focus}`);
   };
 
-  const rename = (x: TerminalView) => {
-    const n = prompt(t('터미널 이름'), x.name);
-    if (n && n.trim() && n !== x.name) void act(async () => { await api(`/api/terminals/${x.id}`, 'PUT', { name: n }); await refreshState(); });
-  };
+  const ren = useBox(renaming);
   const close = (x: TerminalView) => {
     if (x.alive && !confirm(t('「{name}」 터미널을 닫을까요? 실행 중인 프로그램도 함께 끝납니다.', { name: x.name }))) return;
     void act(async () => {
@@ -361,7 +382,9 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
           <div className="tm-cell-h" draggable onDragStart={(e) => startDrag(e, p)} onDragEnd={endDrag} title={t('끌어서 다른 칸 옆으로 옮기기')}>
             <span className="tm-grip" aria-hidden="true">⠿</span>
             <span className={`tm-dot${p.alive ? ' live' : ''}`} aria-hidden="true" />
-            <span className="tm-cell-name" onDoubleClick={() => rename(p)}>{p.name}</span>
+            {isRenaming(ren, 'term', pid, 'cell')
+              ? <NameEdit value={p.name} onSave={(n) => saveName('term', pid, n)} />
+              : <span className="tm-cell-name" onDoubleClick={() => renaming.set({ kind: 'term', id: pid, where: 'cell' })} title={t('두 번 누르면 이름 바꾸기')}>{p.name}</span>}
             <button type="button" className="tm-ib" title={t('이 칸 빼기(터미널은 그대로)')} aria-label={t('이 칸 빼기(터미널은 그대로)')} onMouseDown={(e) => e.stopPropagation()} onClick={() => commit(removeLeaf(root, pid), pid === v.id ? leaves(removeLeaf(root, pid))[0] : undefined)}>×</button>
           </div>
         )}
@@ -387,10 +410,12 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
         <div className="tm-tabs" role="tablist" aria-label={t('터미널 탭')}>
           {groupTerms.map((x) => (
             <div key={x.id} role="tab" aria-selected={x.id === v.id} className={`tm-tab${x.id === v.id ? ' on' : ''}${shown.has(x.id) ? ' shown' : ''}${drag === x.id ? ' dragging' : ''}`}
-              draggable onDragStart={(e) => startDrag(e, x)} onDragEnd={endDrag} onClick={() => go(`#terminal/${x.id}`)} onDoubleClick={() => rename(x)}
-              title={shown.has(x.id) ? t('끌어서 칸 옆에 놓으면 화면을 나눕니다 · 두 번 누르면 이름 바꾸기') : t('누르면 지금 칸에 보여 줍니다 · 끌어서 칸 옆에 놓으면 화면을 나눕니다')}>
+              draggable={!isRenaming(ren, 'term', x.id, 'tab')} onDragStart={(e) => startDrag(e, x)} onDragEnd={endDrag} onClick={() => go(`#terminal/${x.id}`)} onDoubleClick={() => renaming.set({ kind: 'term', id: x.id, where: 'tab' })}
+              title={!shown.has(x.id) ? t('누르면 지금 칸에 보여 줍니다 · 칸 가장자리로 끌어 놓으면 그쪽에 붙습니다 · 두 번 누르면 이름 바꾸기')
+                : multi ? t('화면에 보이는 탭 — 다른 칸 가장자리로 끌어 놓으면 그쪽으로 옮깁니다 · 두 번 누르면 이름 바꾸기')
+                : t('화면에 보이는 탭 — 칸이 하나뿐이라 옮길 곳이 없습니다. 화면을 나누려면 다른 탭을 이 칸 가장자리로 끌어 오세요 · 두 번 누르면 이름 바꾸기')}>
               <span className={`tm-dot${x.alive ? ' live' : ''}`} aria-hidden="true" />
-              <span className="tm-tab-name">{x.name}</span>
+              {isRenaming(ren, 'term', x.id, 'tab') ? <NameEdit value={x.name} onSave={(n) => saveName('term', x.id, n)} /> : <span className="tm-tab-name">{x.name}</span>}
               <button type="button" className="tm-tab-x" title={t('터미널 닫기')} aria-label={t('터미널 닫기')} onClick={(e) => { e.stopPropagation(); close(x); }}>×</button>
             </div>
           ))}
@@ -405,7 +430,9 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
           </button>}
         </span>
       </header>
-      {drag && <div className="tm-drag-hint">{t('놓을 칸의 왼쪽·오른쪽·위·아래 가장자리에 놓으면 그쪽에 붙고, 가운데에 놓으면 그 칸과 바뀝니다')}</div>}
+      {drag && <div className="tm-drag-hint">{shown.has(drag) && shown.size === 1
+        ? t('이 탭은 이미 유일한 칸에 보이고 있어 옮길 곳이 없습니다. 화면을 나누려면 다른 탭을 이 칸 가장자리로 끌어 오세요')
+        : t('놓을 칸의 왼쪽·오른쪽·위·아래 가장자리에 놓으면 그쪽에 붙고, 가운데에 놓으면 그 칸과 바뀝니다')}</div>}
       <div className="tm-panes">{mobile ? cell(v.id) : root && render(root)}</div>
     </div>
   );
