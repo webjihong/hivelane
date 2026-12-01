@@ -5,6 +5,16 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3).
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.0.5 — 2026-12-01
+
+### Fixed
+- Terminal ✎ rename did nothing in the Mac app (Electron cannot show the browser's prompt dialog). Names are now edited in place in the list, tabs and pane headers: Enter or click away to save, Esc to cancel.
+- In light themes the buttons in the terminal group panel were white text on white.
+
+### Changed
+- ✎ and × in the terminal list only appear on mouse hover (always visible on touch devices).
+- Dragging the tab that is already the only pane now explains that there is nowhere to move it and how to split instead; tab tooltips and the guide say the same.
+
 ## 1.0.4 — 2026-12-01
 
 ### Terminal
