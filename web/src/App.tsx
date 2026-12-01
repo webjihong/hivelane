@@ -146,7 +146,7 @@ export function App() {
   else if (r.name === 'orgs') main = <div className="page"><OrgsOverview full={full} /></div>;
   else if (r.name === 'templates') main = <div className="page"><SettingsLayout cur="templates"><Templates snap={snap} /></SettingsLayout></div>;
   else if (r.name === 'scripts') main = <div className="page"><Scripts snap={snap} /></div>;
-  else if (r.name === 'finished') main = <div className="page"><Finished snap={snap} tab={r.tab} /></div>;
+  else if (r.name === 'finished') main = <div className="page"><Finished key={org} snap={snap} tab={r.tab} /></div>;
   else if (r.name === 'prs') main = <div className="page"><PrSection key={r.focus ?? ''} snap={snap} focus={r.focus} /></div>;
   else if (r.name === 'po') main = <Chat key={org} snap={snap} />;
   else if (r.name === 'team') main = <TeamChannel key={r.id} id={r.id} snap={snap} detail={!!r.detail} />;

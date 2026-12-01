@@ -56,10 +56,12 @@ class HttpError extends Error { constructor(public status: 400 | 403 | 404 | 409
 const pushLog = logger('push');
 
 /** 스냅샷엔 일하는 팀 전부 + 끝난 팀은 최근 것(7일 안 또는 최근 20개)만. 나머지는 /api/finished-teams 로 */
-export function snapshotTeams<T extends { lifetime: string; state: string; finished_at: string | null; updated_at: string }>(all: T[], now = Date.now()): T[] {
+export function snapshotTeams<T extends { lifetime: string; state: string; finished_at: string | null; updated_at: string; org_id?: string | null }>(all: T[], now = Date.now()): T[] {
   const fin = (t: T) => t.lifetime === 'task' && (t.state === 'done' || t.state === 'failed');
   const at = (t: T) => Date.parse(t.finished_at ?? t.updated_at) || 0;
-  const recent = new Set(all.filter(fin).sort((a, b) => at(b) - at(a)).filter((t, i) => i < 20 || now - at(t) < 7 * 86_400_000));
+  // 조직마다 최근 20개(또는 7일 안) — 다른 조직의 끝난 팀이 많아도 이 조직 것이 밀려나지 않게
+  const seen = new Map<string, number>();
+  const recent = new Set(all.filter(fin).sort((a, b) => at(b) - at(a)).filter((t) => { const o = t.org_id ?? ''; const i = seen.get(o) ?? 0; seen.set(o, i + 1); return i < 20 || now - at(t) < 7 * 86_400_000; }));
   return all.filter((t) => !fin(t) || recent.has(t));
 }
 
@@ -147,7 +149,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.get('/api/state', (c) => {
     const snap: StateSnapshot = {
       version: VERSION, update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings: store.getSettings(), resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(),
-      teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id) })), finishedCount: store.finishedCount(), proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, vapidPublicKey: notifier.vapidPublicKey(),
+      teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id) })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, vapidPublicKey: notifier.vapidPublicKey(),
     };
     return c.json(snap);
   });
@@ -222,8 +224,10 @@ export function createApp(d: AppDeps): Hono<Env> {
   const scriptZ = z.object({ project_id: z.string().nullable(), name: z.string().trim().min(1).max(60), command: z.string().trim().min(1).max(4000), cwd: z.string().max(500).default(''), confirm: z.boolean().default(false) });
   /* ---------- 끝난 팀 전체·정리 기록 ---------- */
   const num = (v: string | undefined, d: number) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : d; };
-  app.get('/api/finished-teams', (c) => c.json(store.finishedTeams({ q: c.req.query('q') ?? '', state: c.req.query('state') ?? '', projectId: c.req.query('project') || null, offset: num(c.req.query('offset'), 0), limit: num(c.req.query('limit'), 50) })));
-  app.get('/api/cleanup-log', (c) => c.json(store.cleanupLog({ projectId: c.req.query('project') || null, teamId: c.req.query('team') || null, offset: num(c.req.query('offset'), 0), limit: num(c.req.query('limit'), 50) })));
+  // 끝난 팀·정리 기록은 고른 조직 것만(?all=1 이면 전부)
+  const listOrg = (c: Context<Env>) => (c.req.query('all') ? null : orgOf(c));
+  app.get('/api/finished-teams', (c) => c.json(store.finishedTeams({ q: c.req.query('q') ?? '', state: c.req.query('state') ?? '', projectId: c.req.query('project') || null, offset: num(c.req.query('offset'), 0), limit: num(c.req.query('limit'), 50), orgId: listOrg(c) })));
+  app.get('/api/cleanup-log', (c) => c.json(store.cleanupLog({ projectId: c.req.query('project') || null, teamId: c.req.query('team') || null, offset: num(c.req.query('offset'), 0), limit: num(c.req.query('limit'), 50), orgId: listOrg(c) })));
   app.get('/api/cleanup-log/:id/patch', (c) => {
     const row = store.cleanupLogRow(Number(c.req.param('id')));
     if (!row?.patch_path) throw new HttpError(404, st('남겨 둔 패치가 없습니다'));
@@ -231,7 +235,12 @@ export function createApp(d: AppDeps): Hono<Env> {
   });
   /* ---------- worktree·로컬 브랜치 정리(화면) ---------- */
   const gc = () => { if (!d.gitClean) throw new HttpError(404, st('정리 기능을 쓸 수 없습니다')); return d.gitClean; };
-  app.get('/api/git-clean', async (c) => { if (c.req.query('refresh')) await gc().refresh(); return c.json({ summary: gc().summary, scans: gc().views }); });
+  app.get('/api/git-clean', async (c) => {
+    if (c.req.query('refresh')) await gc().refresh();
+    // 고른 조직 프로젝트의 정리 거리만
+    const pids = new Set(store.listProjects(orgOf(c)).map((p) => p.id));
+    return c.json({ summary: gc().summaryFor(pids), scans: gc().views.filter((v) => pids.has(v.project_id)) });
+  });
   app.post('/api/teams/:id/clean-worktree', async (c) => {
     localOnly(c);
     team(c.req.param('id'));

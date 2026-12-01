@@ -144,3 +144,24 @@ describe('조직 — 엔진 우선순위', () => {
     expect(startOrder([T({ id: 'x', priority: 'low' }), T({ id: 'y' })], []).map((t) => t.id)).toEqual(['y', 'x']);
   });
 });
+
+describe('조직 — 끝난 팀·정리 기록 범위', () => {
+  it('끝난 팀 목록·개수·정리 기록·스냅숏의 최근 끝난 팀이 조직마다', async () => {
+    const { snapshotTeams } = await import('../server/http/app.ts');
+    const { store, lamb, game, hive } = world();
+    const ids = applyMigration(store, { orgs: [{ key: 'A', name: 'A', color: '#e8833a', default: true }, { key: 'B', name: 'B', color: '#2f80ed' }], projects: { [lamb.id]: 'A', [game.id]: 'B', [hive.id]: 'A' } });
+    const fin = (name: string, project: string, at: string) => { const t = store.insertTeam({ name, project_id: project, state: 'done' }); store.updateTeam(t.id, { finished_at: at }); return t; };
+    for (let i = 0; i < 25; i++) fin(`A끝${i}`, lamb.id, `2026-11-30T00:${String(i).padStart(2, '0')}:00.000Z`);
+    const b = fin('B끝', game.id, '2020-01-01T00:00:00.000Z');
+    store.addCleanupLog({ project_id: game.id, team_id: b.id, kind: 'worktree', target: '/x', by: '사용자' });
+    expect(store.finishedCount(ids.B).done).toBe(1);
+    expect(store.finishedCount(DEFAULT_ORG).done).toBe(26); // world() 의 「조사」 팀 포함
+    expect(store.finishedTeams({ orgId: ids.B }).items.map((t) => t.name)).toEqual(['B끝']);
+    expect(store.cleanupLog({ orgId: ids.B }).total).toBe(1);
+    expect(store.cleanupLog({ orgId: DEFAULT_ORG }).total).toBe(0);
+    // 다른 조직의 최근 끝난 팀이 많아도 B 의 오래된 끝난 팀은 스냅숏에 남는다
+    const snap = snapshotTeams(store.listTeams(), Date.parse('2026-12-01T00:00:00Z'));
+    expect(snap.some((t) => t.id === b.id)).toBe(true);
+    expect(snap.filter((t) => t.org_id === DEFAULT_ORG && t.state === 'done').length).toBe(26); // 7일 안이라 모두
+  });
+});

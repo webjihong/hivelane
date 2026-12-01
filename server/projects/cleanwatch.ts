@@ -41,6 +41,12 @@ export class GitCleanWatcher {
     return { remove: all.filter((i) => i.verdict === 'remove').length, ask: all.filter((i) => i.verdict === 'ask').length, takenAt: this.takenAt, running: !!this.running };
   }
 
+  /** 조직별: 그 조직 프로젝트의 정리 거리만 */
+  summaryFor(projectIds: Set<string>): GitCleanSummary {
+    const all = [...this.scans.values()].filter((s) => projectIds.has(s.project_id)).flatMap((s) => s.items);
+    return { remove: all.filter((i) => i.verdict === 'remove').length, ask: all.filter((i) => i.verdict === 'ask').length, takenAt: this.takenAt, running: !!this.running };
+  }
+
   get views(): CleanScanView[] { return [...this.scans.values()].sort((a, b) => a.project_name.localeCompare(b.project_name)); }
 
   refresh(): Promise<void> {

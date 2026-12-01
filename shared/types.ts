@@ -444,6 +444,9 @@ export interface StateSnapshot {
   poByOrg?: Record<string, { unread: number; busy: boolean }>;
   /** 조직별 팀 CPU(%)·메모리(MB) 합계 */
   orgUsage?: Record<string, { cpu: number; rss: number }>;
+  /** 조직별 끝난 팀 수 · 정리 거리 */
+  finishedByOrg?: Record<string, { done: number; failed: number; archived: number }>;
+  gitCleanByOrg?: Record<string, GitCleanSummary>;
   version: string;
   /** 새 버전 확인(없으면 아직 확인 기능이 없는 서버) */
   update?: UpdateView;

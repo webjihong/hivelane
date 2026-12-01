@@ -144,6 +144,7 @@ export function scopeSnap(s: StateSnapshot | null, org: string): StateSnapshot |
     ...s, projects, teams: s.teams.filter(mine), proposals: s.proposals.filter(mine),
     scripts: s.scripts.filter((x) => inProj(x.project_id)), prs: s.prs.filter((x) => inProj(x.project_id)), repos: s.repos.filter((x) => inProj(x.project_id)),
     poBusy: po ? po.busy : s.poBusy, poUnread: po ? po.unread : s.poUnread,
+    finishedCount: s.finishedByOrg?.[id] ?? s.finishedCount, gitClean: s.gitCleanByOrg?.[id] ?? s.gitClean,
   };
 }
 

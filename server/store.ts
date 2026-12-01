@@ -468,9 +468,9 @@ export class Store {
       .run(nowIso(), r.project_id, r.team_id, r.kind, r.target, r.branch ?? null, r.by, r.discarded ? 1 : 0, r.patch_path ?? null, r.patch_files ?? 0, r.note ?? null);
     return Number(x.lastInsertRowid);
   }
-  cleanupLog(o: { offset?: number; limit?: number; projectId?: string | null; teamId?: string | null } = {}): { items: CleanupLogView[]; total: number } {
-    const where = '(@p IS NULL OR c.project_id = @p) AND (@t IS NULL OR c.team_id = @t)';
-    const args = { p: o.projectId ?? null, t: o.teamId ?? null };
+  cleanupLog(o: { offset?: number; limit?: number; projectId?: string | null; teamId?: string | null; orgId?: string | null } = {}): { items: CleanupLogView[]; total: number } {
+    const where = '(@p IS NULL OR c.project_id = @p) AND (@t IS NULL OR c.team_id = @t) AND (@o IS NULL OR c.org_id = @o)';
+    const args = { p: o.projectId ?? null, t: o.teamId ?? null, o: o.orgId ?? null };
     const total = (this.db.prepare(`SELECT count(*) n FROM cleanup_log c WHERE ${where}`).get(args) as { n: number }).n;
     const rows = this.db.prepare(`SELECT c.*, p.name project_name, t.name team_name FROM cleanup_log c LEFT JOIN projects p ON p.id = c.project_id LEFT JOIN teams t ON t.id = c.team_id WHERE ${where} ORDER BY c.id DESC LIMIT @lim OFFSET @off`)
       .all({ ...args, lim: Math.min(200, o.limit ?? 50), off: o.offset ?? 0 }) as (Omit<CleanupLogView, 'discarded' | 'patch'> & { discarded: number; patch_path: string | null })[];
@@ -484,11 +484,11 @@ export class Store {
     return (this.db.prepare("SELECT patch_path FROM cleanup_log WHERE team_id = ? AND kind = 'worktree' AND patch_path IS NOT NULL ORDER BY id DESC LIMIT 1").get(teamId) as { patch_path: string } | undefined)?.patch_path ?? null;
   }
   /** 끝난 팀 전체(보관 포함) — 검색·거르기·쪽 나누기 */
-  finishedTeams(o: { q?: string; state?: string; projectId?: string | null; offset?: number; limit?: number }): { items: FinishedTeamView[]; total: number } {
+  finishedTeams(o: { q?: string; state?: string; projectId?: string | null; offset?: number; limit?: number; orgId?: string | null }): { items: FinishedTeamView[]; total: number } {
     const states = o.state && ['done', 'failed', 'archived'].includes(o.state) ? [o.state] : ['done', 'failed', 'archived'];
-    const where = `t.lifetime = 'task' AND t.state IN (${states.map(() => '?').join(',')}) AND (? IS NULL OR t.project_id = ?) AND (? = '' OR t.name LIKE ? OR coalesce(k.title, '') LIKE ?)`;
+    const where = `t.lifetime = 'task' AND t.state IN (${states.map(() => '?').join(',')}) AND (? IS NULL OR t.project_id = ?) AND (? IS NULL OR t.org_id = ?) AND (? = '' OR t.name LIKE ? OR coalesce(k.title, '') LIKE ?)`;
     const q = (o.q ?? '').trim();
-    const args = [...states, o.projectId ?? null, o.projectId ?? null, q, `%${q}%`, `%${q}%`];
+    const args = [...states, o.projectId ?? null, o.projectId ?? null, o.orgId ?? null, o.orgId ?? null, q, `%${q}%`, `%${q}%`];
     const from = 'FROM teams t LEFT JOIN tasks k ON k.id = t.task_id LEFT JOIN projects p ON p.id = t.project_id';
     const total = (this.db.prepare(`SELECT count(*) n ${from} WHERE ${where}`).get(...args) as { n: number }).n;
     const rows = this.db.prepare(`SELECT t.id, t.name, coalesce(k.title, t.name) title, t.project_id, p.name project_name, t.state, t.finished_at, t.created_at, t.cost_usd, t.branch, t.worktree_path,
@@ -497,8 +497,10 @@ export class Store {
       ${from} WHERE ${where} ORDER BY coalesce(t.finished_at, t.updated_at) DESC LIMIT ? OFFSET ?`).all(...args, Math.min(200, o.limit ?? 50), o.offset ?? 0) as (Omit<FinishedTeamView, 'worktree' | 'patch'> & { worktree_path: string | null; has_patch: number | null })[];
     return { total, items: rows.map(({ worktree_path, has_patch, ...r }) => ({ ...r, summary: r.summary ? r.summary.replace(/\s+/g, ' ').slice(0, 200) : null, worktree: !!worktree_path, patch: !!has_patch })) };
   }
-  finishedCount(): { done: number; failed: number; archived: number } {
-    const rows = this.db.prepare("SELECT state, count(*) n FROM teams WHERE lifetime = 'task' AND state IN ('done','failed','archived') GROUP BY state").all() as { state: string; n: number }[];
+  finishedCount(orgId?: string | null): { done: number; failed: number; archived: number } {
+    const rows = (orgId
+      ? this.db.prepare("SELECT state, count(*) n FROM teams WHERE lifetime = 'task' AND state IN ('done','failed','archived') AND org_id = ? GROUP BY state").all(orgId)
+      : this.db.prepare("SELECT state, count(*) n FROM teams WHERE lifetime = 'task' AND state IN ('done','failed','archived') GROUP BY state").all()) as { state: string; n: number }[];
     const n = (k: string) => rows.find((r) => r.state === k)?.n ?? 0;
     return { done: n('done'), failed: n('failed'), archived: n('archived') };
   }
