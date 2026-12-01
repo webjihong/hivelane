@@ -5,6 +5,14 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3).
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.1.1 — 2026-12-01
+
+### Added
+- **Update now** for Homebrew installs: when a new version is out, the card on **Now** and the version line in **Settings** have an **Update now** button that runs `brew update` and `brew upgrade --cask hivelane` for you. It shows progress, success or failure with the brew output, and the server restarts on the new version once no team is working. DMG and source installs keep their usual instructions.
+
+### Changed
+- Terminal dashboard: host cards show the full `user@host`, and the hover buttons no longer take space from the text. The menu item reads "Keys" in English.
+
 ## 1.1.0 — 2026-12-01
 
 ### Terminal: SSH servers and a dashboard
