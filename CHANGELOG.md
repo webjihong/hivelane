@@ -2,8 +2,18 @@
 
 # Changelog
 
-Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3).
+Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3). The middle number goes up only for big features; smaller features, improvements and fixes go up the last number.
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
+
+## 1.3.1 — 2026-12-01
+
+### Changed
+- Organization icons show a steady **working** mark (green ring and dot, no blinking) while that organization's teams or Lead are working.
+- Finished teams, the "Clean up N" button, the finished-teams page, the cleanup log and the worktree/branch cleanup window now show only the current organization's items. Recent finished teams are kept per organization, so a busy organization no longer pushes another's out of the list.
+- While worktrees and branches are being checked after a server restart, the button shows "Clean up …" instead of disappearing.
+
+### Fixed
+- A server running from the repository now also rebuilds the web screen when it restarts itself for a new version (otherwise the old screen stayed).
 
 ## 1.3.0 — 2026-12-01
 
