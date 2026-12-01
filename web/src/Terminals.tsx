@@ -413,6 +413,9 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
     commit(dropAt(root, target, moving, side), moving);
   };
 
+  // 동시 입력 대상 = 지금 화면에 보이는 칸들 ★훅은 아래 조기 반환보다 먼저(대시보드↔터미널 오갈 때 훅 개수가 달라지면 React #300)
+  const shownKey = leaves(root).join(',');
+  useEffect(() => { const cur = broadcast.get(); if (cur.targets.join(',') !== shownKey) broadcast.set({ ...cur, targets: shownKey ? shownKey.split(',') : [] }); }, [shownKey]);
   if (!v && !id) return <TermDashboard snap={snap} />;
   if (!v) {
     return (
@@ -427,9 +430,6 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
 
   const shown = new Set(leaves(root));
   const multi = shown.size > 1;
-  // 동시 입력 대상 = 지금 화면에 보이는 칸들
-  const shownKey = [...shown].join(',');
-  useEffect(() => { const cur = broadcast.get(); if (cur.targets.join(',') !== shownKey) broadcast.set({ ...cur, targets: [...shown] }); }, [shownKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const sshOn = v.kind === 'ssh' || v.kind === 'tunnel';
   const filesTerm = filesFor ? byId.get(filesFor) : undefined;
   const saveOut = () => { const p = panes.get(v.id); if (p) saveText(v.name, paneText(p.term)); };
