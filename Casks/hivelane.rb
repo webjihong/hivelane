@@ -5,8 +5,8 @@
 #   brew upgrade --cask hivelane     # 새 버전으로 / update (서버는 일하는 팀이 없을 때 새 버전으로 저절로 다시 시작)
 # version·sha256 은 릴리스 때 scripts/release.ts 가 바꾼다.
 cask "hivelane" do
-  version "1.1.1"
-  sha256 "48c1f557e398f597791a66199fa58e31c0409ee041129cdd176fa8f168362e14"
+  version "1.2.0"
+  sha256 "fb1c3084fe4861d3f5d2ba8a23e450844121838676bcc24b9e8d3d31d1780dad"
 
   url "https://github.com/webjihong/hivelane/releases/download/v#{version}/Hivelane-#{version}-arm64.dmg"
   name "Hivelane"
