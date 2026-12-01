@@ -834,7 +834,7 @@ export function Settings({ snap, tab = 'engine' }: { snap: StateSnapshot; tab?: 
               <Row label={t('팀 구성 자동 승인')} sub={t('켜면 총괄 제안을 확인 없이 바로 시작')} htmlFor="set-auto">
                 <input className="switch" type="checkbox" id="set-auto" disabled={ro} checked={s.autoApprove} onChange={(e) => void saveSettings({ autoApprove: e.target.checked }, e.target.checked ? t('자동 승인을 켰습니다') : t('자동 승인을 껐습니다'))} />
               </Row>
-              <Row label={t('업무 기본 예산')} sub={t('비우면 무제한 · 팀마다 승인할 때 바꿀 수 있음')} htmlFor="set-budget"><BudgetField id="set-budget" value={s.defaultBudgetUsd} disabled={ro} onSave={(v) => saveSettings({ defaultBudgetUsd: v })} /></Row>
+              <Row label={t('업무 기본 예산')} sub={t('API 환산 금액 기준 · 비우면 무제한 · 팀마다 승인할 때 바꿀 수 있음')} htmlFor="set-budget"><BudgetField id="set-budget" value={s.defaultBudgetUsd} disabled={ro} onSave={(v) => saveSettings({ defaultBudgetUsd: v })} /></Row>
               <Row label={t('맥락 한도')} sub={t('넘으면 새 총괄 세션 + 요약으로 시작')} htmlFor="set-ctx"><NumField id="set-ctx" value={s.contextLimitTokens} unit={t('토큰')} step={1000} disabled={ro} onSave={(v) => saveSettings({ contextLimitTokens: v })} /></Row>
               <Row label={t('끝난 팀 worktree 자동 정리')} sub={t('끝난 지 이 일수가 지나면 변경을 패치로 남기고 worktree 를 지움(브랜치는 남김) · 0이면 끔')} htmlFor="set-autoclean"><NumField id="set-autoclean" value={s.autoCleanDays} unit={t('일')} step={1} disabled={ro} onSave={(v) => saveSettings({ autoCleanDays: Math.max(0, Math.min(365, Math.round(v))) })} /></Row>
             </div>

@@ -7,7 +7,7 @@ import { ChatInput } from './ChatInput.tsx';
 import { PrRow } from './Prs.tsx';
 import { act, api, clock, debounce, go, onLive, openAgent, refreshState, toast, useBox } from './store.ts';
 import { t } from './i18n.ts';
-import { AGENT_STATE_LABEL, ConfirmButton, KIND_LABEL, MODE_LABEL, PRI, RichText, Robot, STATE_LABEL, Steps, agoSec, elapsed, hhmm, lampState, money, whoLabel } from './ui.tsx';
+import { AGENT_STATE_LABEL, ConfirmButton, KIND_LABEL, MODE_LABEL, PRI, RichText, Robot, STATE_LABEL, Steps, agoSec, elapsed, hhmm, lampState, money, whoLabel, Cost, COST_TIP } from './ui.tsx';
 
 
 const ACTOR: Record<string, string> = { engine: t('총괄 엔진'), agent: t('총괄'), user: t('사용자') };
@@ -82,7 +82,7 @@ function Agents({ tm }: { tm: TeamView }) {
                 <span className="ag-t"><b>{a.role_name}</b><span className={`mdl ${MODEL_LABEL[a.model]}`}>{MODEL_LABEL[a.model]}</span><span className="muted small">{sub ? t('서브에이전트 · PM 세션 안') : MODE_LABEL[a.run_mode]}</span></span>
                 <span className="ag-step">{a.state === 'busy' && <span className="sdot run" />}{step}</span>
               </span>
-              <span className="ag-num mono muted">{money(a.cost_usd)}<br />{Math.round((a.tokens_in + a.tokens_out) / 1000)}k</span>
+              <span className="ag-num mono muted" title={COST_TIP}>{money(a.cost_usd)}<br />{Math.round((a.tokens_in + a.tokens_out) / 1000)}k</span>
             </button>
           );
         })}
@@ -194,7 +194,7 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
         {!standing && <Steps stage={tm.stage} />}
         <div className="row meta-row">
           {tm.branch && <span className="mono muted">{tm.branch}</span>}
-          <span className="muted">{money(tm.cost_usd)}{tm.budget_usd != null ? t(' / 상한 {amount}', { amount: money(tm.budget_usd) }) : ''}</span>
+          <span className="muted"><Cost usd={tm.cost_usd} />{tm.budget_usd != null ? t(' / 상한 {amount}', { amount: money(tm.budget_usd) }) : ''}</span>
           <span className="muted">{t('· 만듦 {time}', { time: hhmm(tm.created_at) })}{tm.started_at ? t(' · 시작 {time} · {elapsed}', { time: hhmm(tm.started_at), elapsed: elapsed(tm, now) }) : ''}{tm.finished_at ? t(' · 끝 {time}', { time: hhmm(tm.finished_at) }) : ''}</span>
         </div>
         {(tm.state === 'paused' || tm.state === 'queued') && tm.paused_reason && <div className="task-note warn">{tm.state === 'paused' && tm.pause_kind?.startsWith('engine') ? t('총괄 엔진이 멈춤 · 리소스가 회복되면 자동으로 재개합니다 · {reason}', { reason: tm.paused_reason }) : tm.paused_reason}</div>}

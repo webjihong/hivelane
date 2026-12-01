@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import type { Model, OrgMigrationDraft, OrgView, StateSnapshot } from '../../shared/types.ts';
 import { t } from './i18n.ts';
 import { act, api, currentOrg, go, refreshState, setOrg, snapshot, switchOrg, toast, useBox } from './store.ts';
-import { Section } from './ui.tsx';
+import { COST_TIP, Section } from './ui.tsx';
 
 const COLORS = ['#e8833a', '#2f80ed', '#16a085', '#8e44ad', '#c0392b', '#d4a017', '#27ae60', '#2c3e50'];
 const initial = (name: string) => [...name.trim()][0]?.toUpperCase() ?? '?';
@@ -96,7 +96,7 @@ export function OrgsOverview({ full }: { full: StateSnapshot }) {
                 <span>{t('진행 중 {n}@org', { n: active })}</span>
                 <span className={need ? 'hot' : ''}>{t('내 답 필요 {n}', { n: need })}</span>
                 <span>CPU {Math.round(use?.cpu ?? 0)}% · {t('메모리 {m}MB', { m: Math.round(use?.rss ?? 0) })}</span>
-                <span title={t('진행 중·최근 끝난 팀의 누적 비용')}>{t('누적 ${c}', { c: cost.toFixed(2) })}</span>
+                <span title={`${t('진행 중·최근 끝난 팀의 누적 비용')} · ${COST_TIP}`}>{t('API 환산 누적 ${c}', { c: cost.toFixed(2) })}</span>
               </span>
               {full.poByOrg?.[o.id]?.busy && <span className="muted small">{t('총괄이 일하는 중')}</span>}
             </button>

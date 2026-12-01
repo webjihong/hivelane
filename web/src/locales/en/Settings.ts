@@ -409,4 +409,5 @@ export default {
   '받기@모델': 'Download',
   '프로젝트@목록': 'Projects',
   '직속 팀@목록': 'Standing teams',
+  'API 환산 금액 기준 · 비우면 무제한 · 팀마다 승인할 때 바꿀 수 있음': 'Based on API-equivalent cost · empty = no limit · can be changed per team when approving',
 } as Record<string, string>;

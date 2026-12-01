@@ -4,7 +4,7 @@ import type { CleanupLogView, FinishedTeamView, StateSnapshot } from '../../shar
 import { TeamCleanButton } from './GitClean.tsx';
 import { ReopenButton } from './Reopen.tsx';
 import { api, toast } from './store.ts';
-import { money } from './ui.tsx';
+import { Cost, money } from './ui.tsx';
 import { locale, t } from './i18n.ts';
 
 const STATE: Record<string, string> = { done: t('완료'), failed: t('실패'), archived: t('보관') };
@@ -76,7 +76,7 @@ function TeamsTab({ snap }: { snap: StateSnapshot }) {
                   <span className={`chip st-${tm.state}`}>{STATE[tm.state] ?? tm.state}</span>
                   {tm.project_name && <span>{tm.project_name}</span>}
                   <span className="mono">{when(tm.finished_at)}</span>
-                  <span>{money(tm.cost_usd)}</span>
+                  <span><Cost usd={tm.cost_usd} /></span>
                   {tm.branch && <span className="mono muted">{tm.branch}</span>}
                   <span className="muted">{tm.worktree ? t('worktree 있음') : tm.patch ? t('정리됨 · 변경 패치 보관') : t('worktree 없음')}</span>
                 </div>

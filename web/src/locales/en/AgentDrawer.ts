@@ -25,4 +25,5 @@ export default {
   '시스템 프롬프트 (템플릿에서 수정)': 'System prompt (edit in the template)',
   '(비어 있음)': '(empty)',
   '허용 도구:': 'Allowed tools:',
+  'API 환산 비용': 'API-equiv. cost',
 } as Record<string, string>;

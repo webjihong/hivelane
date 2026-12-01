@@ -3,7 +3,7 @@ import type { AgentDetail, StateSnapshot } from '../../shared/types.ts';
 import { MODEL_LABEL } from './art.ts';
 import { api, debounce, onLive, openAgent, toast } from './store.ts';
 import { locale, t } from './i18n.ts';
-import { AGENT_STATE_LABEL, MODE_LABEL, hhmm, money } from './ui.tsx';
+import { AGENT_STATE_LABEL, COST_TIP, MODE_LABEL, hhmm, money } from './ui.tsx';
 
 const EV_LABEL: Record<string, [string, string]> = {
   text: [t('말'), 'text'], think: [t('생각'), 'think'], tool_use: [t('도구'), 'tool'], tool_result: [t('결과'), 'ok'], tool_error: [t('오류'), 'err'],
@@ -70,7 +70,7 @@ export function AgentDrawer({ id, snap }: { id: string; snap: StateSnapshot }) {
             <div className="kv">
               <div><small>{t('입력 토큰')}</small><b>{a.tokens_in.toLocaleString(locale())}</b></div>
               <div><small>{t('출력 토큰')}</small><b>{a.tokens_out.toLocaleString(locale())}</b></div>
-              <div><small>{t('비용')}</small><b>{money(a.cost_usd)}</b></div>
+              <div title={COST_TIP}><small>{t('API 환산 비용')}</small><b>{money(a.cost_usd)}</b></div>
               <div><small>session_id</small><b title={a.session_id ?? ''}>{a.session_id ? `${a.session_id.slice(0, 4)}…${a.session_id.slice(-3)}` : a.run_mode === 'subagent' ? t('PM 세션') : '—'}</b></div>
             </div>
             <div>

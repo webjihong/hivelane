@@ -8,7 +8,7 @@ import { Team, useTeamDetail } from './Team.tsx';
 import { CLOSABLE, TeamCleanButton } from './GitClean.tsx';
 import { FinishTeamButton, ReopenButton } from './Reopen.tsx';
 import { t, tn } from './i18n.ts';
-import { RichText, hhmm, money, whoLabel } from './ui.tsx';
+import { Cost, RichText, hhmm, money, whoLabel } from './ui.tsx';
 
 type Msg = TeamDetail['messages'][number];
 
@@ -65,7 +65,7 @@ function Head({ tm, snap, detail }: { tm: TeamView; snap: StateSnapshot; detail:
           {tm.lifetime === 'standing' ? t('직속 팀') : t('업무 팀')}{tm.project_name ? ` · ${tm.project_name}` : ''} · {note?.text ?? DOT_LABEL[dot]}
           {tm.env_mode === 'mine' && <span className="tc-chip">{t('내 환경')}</span>}
           {tm.busy_note && tm.state === 'running' && <span className="muted"> · {tm.busy_note}</span>}
-          <span className="muted"> · {money(tm.cost_usd)}</span>
+          <span className="muted"> · <Cost usd={tm.cost_usd} /></span>
         </div>
       </div>
       <div className="tc-acts">
