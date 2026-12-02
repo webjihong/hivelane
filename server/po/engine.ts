@@ -9,6 +9,7 @@ import { decide, slotsFor, ZoneTracker, type PolicyTeam } from './policy.ts';
 import { CpuMeter, descendants, listProcs, load1, memPercent, signalTree, sumUsage, type Proc } from './resources.ts';
 import type { HeavySlots } from './slots.ts';
 import type { Notifier } from '../notify/index.ts';
+import { flushFallbacks } from '../notify/route.ts';
 import type { Zone } from '../../shared/types.ts';
 
 const log = logger('engine');
@@ -105,6 +106,7 @@ export class Engine {
     this.retryDown(teams, now);
     this.runChecks(teams, now);
     this.remindUnread(now);
+    flushFallbacks(this.deps.store, this.deps.notifier, now);
 
     const ss = slots.stats;
     this.last = { cpu: Math.round(cpu), mem: Math.round(mem), zone: z.zone, heavyRunning: ss.running, heavyWaiting: ss.waiting, takenAt: nowIso() };

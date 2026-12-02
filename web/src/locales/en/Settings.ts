@@ -410,4 +410,8 @@ export default {
   '프로젝트@목록': 'Projects',
   '직속 팀@목록': 'Standing teams',
   'API 환산 금액 기준 · 비우면 무제한 · 팀마다 승인할 때 바꿀 수 있음': 'Based on API-equivalent cost · empty = no limit · can be changed per team when approving',
+  '총괄이 맡긴 일의 팀 알림': 'Team alerts for Lead-assigned work',
+  '끄면(기본) 총괄이 맡긴 일의 완료·답은 총괄 알림 하나로만 옵니다 · 켜면 팀 알림도 받습니다': 'Off (default): work the Lead assigned arrives as one Lead alert · On: also get the team alert',
+  '총괄 대신 알림': 'Fallback alert',
+  '총괄이 이 시간(분) 안에 결과를 전하지 않으면 팀 알림을 대신 보냅니다': 'If the Lead does not pass on the result within this many minutes, the team alert is sent instead',
 } as Record<string, string>;

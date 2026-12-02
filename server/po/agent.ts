@@ -22,6 +22,7 @@ import { archiveForCleanup } from '../projects/cleanwatch.ts';
 import { readPatch } from '../projects/archive.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG } from '../store.ts';
 import { linkProposal, linkTeam, type XorgLink } from '../xorg.ts';
+import { clearFallback } from '../notify/route.ts';
 import { join } from 'node:path';
 import type { AccountManager } from '../accounts.ts';
 import type { TerminalManager } from '../terminals.ts';
@@ -34,6 +35,9 @@ const log = logger('po');
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
 
 type Job = { kind: 'user'; text: string } | { kind: 'events' };
+
+/** 사람만 답할 것(명령 승인·임시 권한·예산)은 팀 알림으로 이미 사용자에게 갔다 */
+const HUMAN_ONLY_NOTE = '(이건 사용자가 이미 알림 받았다. 다시 전하지 말고 "-" 로 답한다. 다른 팀과 겹치는 등 위험이 있을 때만 한두 문장.)';
 
 const EVENT_LABEL: Record<string, string> = {
   team_reply: '팀 답변(총괄이 맡긴 일)', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애', forward: '다른 조직에서 전달', xorg_reply: '다른 조직 회신',
@@ -150,6 +154,7 @@ export class PoAgent {
         const t = store.getTeam(e.team_id);
         const p = parseJson<Record<string, unknown>>(e.payload, {});
         if ((e.type === 'team_reply' || e.type === 'report') && typeof p.answer === 'string') {
+          if (p.xorg) return `[사건] 팀 보고(다른 조직에서 온 요청 · 결과는 요청 원 조직 총괄에게 자동 회신됐고 알림도 그쪽이 한다) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${String(p.status ?? '')}\n팀 답(참고):\n${truncate(String(p.answer), 800)}\n(기록만 하고 "-" 로 답한다)`;
           if (p.asked_by === '사용자') return `[사건] 팀 보고(사용자가 팀 채널에서 직접 시킨 일 · 사용자는 이미 답을 받음) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${String(p.status ?? '')}\n팀 답(참고):\n${truncate(String(p.answer), 800)}`;
           const close = p.awaiting_close ? '\n(업무팀이 완료를 보고했고 「업무팀 작업종료」 확인을 기다린다. 결과를 사용자에게 전하고 종료해도 될지 물어라. 종료 단추는 대화와 팀 채널에 이미 있다. 사용자가 이 대화에서 종료하라고 하면 finish_team 을 쓴다. 더 할 일이 있으면 send_to_team 으로 지시한다.)' : '';
           return `[사건] ${EVENT_LABEL[e.type]} · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})${p.status ? ` · ${String(p.status)}` : ''}${p.asked ? `\n맡긴 일: ${String(p.asked)}` : ''}\n팀 답:\n${p.answer}${close}`;
@@ -157,6 +162,7 @@ export class PoAgent {
         if (e.type === 'xorg_reply') return p.kind === 'deployed'
           ? `[다른 조직 회신] 「${String(p.from_name ?? '')}」 조직: 맡긴 요청이 반영됐다(자동 회신)\n요청: ${String(p.asked ?? '')}\n팀: ${String(p.team_name ?? '')} (${String(p.team_id ?? '')})\n${String(p.answer ?? '')}`
           : `[다른 조직 회신] 「${String(p.from_name ?? '')}」 조직 총괄에게 맡긴 요청의 결과(자동 회신, 사용자에게 전한다)\n요청: ${String(p.asked ?? '')}\n팀: ${String(p.team_name ?? '')} (${String(p.team_id ?? '')}) · ${String(p.status ?? '')}${p.head ? ` · 커밋 ${String(p.head)}` : ''}\n결과:\n${String(p.answer ?? '')}${p.deploy ? `\n반영: ${String(p.deploy)}` : ''}`;
+        if (e.type === 'budget' || (e.type === 'ask_human' && (p.kind === 'approval' || p.kind === 'tools'))) return `[사건] ${EVENT_LABEL[e.type] ?? e.type}(사람만 답함) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${truncate(JSON.stringify(p), 400)}\n${HUMAN_ONLY_NOTE}`;
         if (e.type === 'forward') return `[다른 조직에서 전달] ${String(p.from_name ?? '')} 총괄(사용자 지시로 전달):\n${String(p.message ?? '')}`;
         return `[사건] ${EVENT_LABEL[e.type] ?? e.type} · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${truncate(JSON.stringify(p), 400)}`;
       }).join('\n'));
@@ -200,11 +206,18 @@ export class PoAgent {
       // 사용자가 팀 채널에서 직접 시킨 일의 완료 보고는 사용자가 이미 받았으니 제외
       const replies = events.filter((e) => e.type === 'team_reply' || e.type === 'xorg_reply' || (e.type === 'report' && parseJson<Record<string, unknown>>(e.payload, {}).asked_by !== '사용자'));
       const spoke = res.ok && !!say && say !== '-';
+      // 지시한 쪽이 알린다: 다른 조직 요청의 결과(xorg)는 요청 원 조직 총괄이 알리므로 여기선 알림 없이 기록만
+      const notifyReplies = replies.filter((e) => !parseJson<Record<string, unknown>>(e.payload, {}).xorg);
+      const one = new Set(notifyReplies.map((e) => e.team_id).filter(Boolean));
+      const leadUrl = one.size === 1 && !userTexts.length ? `/?org=${this.orgId}#team-${[...one][0]}` : `/?org=${this.orgId}#po`;
       if (!res.ok) this.chat({ role: 'event', body: st('총괄 응답 실패: {err}', { err: res.error ?? res.subtype }), tone: 'warn' });
       if (spoke) {
         const links = replies.filter((e) => e.team_id).map((e) => ({ label: st('{name} 채널', { name: store.getTeam(e.team_id)?.name ?? st('팀') }), href: `#team-${e.team_id}` }));
         this.chat({ role: 'po', body: say, links: links.length ? links : undefined });
-        if (userTexts.length || replies.length) void this.deps.notifier.send({ title: this.titled(replies.length && !userTexts.length ? st('총괄 · 팀 답변 전달') : st('총괄 답변')), body: truncate(say, 300), level: 'info', url: `/?org=${this.orgId}#po`, tag: `po-answer-${this.orgId}`, scope: 'po' });
+        if (userTexts.length || notifyReplies.length) {
+          void this.deps.notifier.send({ title: this.titled(notifyReplies.length && !userTexts.length ? st('총괄 · 팀 답변 전달') : st('총괄 답변')), body: truncate(say, 300), level: 'info', url: leadUrl, tag: `po-answer-${this.orgId}`, scope: 'po' });
+          clearFallback(store, notifyReplies.map((e) => e.team_id));
+        }
       } else {
         // 총괄이 말하지 않았거나 실패했어도 팀 답은 그대로 전한다
         for (const e of replies) {
@@ -212,7 +225,9 @@ export class PoAgent {
           if (typeof p.answer !== 'string') continue;
           const t = store.getTeam(e.team_id);
           this.chat({ role: 'po', body: `**${st('「{name}」 답변이 왔습니다', { name: t?.name ?? st('팀') })}**\n\n${truncate(p.answer, 1500)}`, links: e.team_id ? [{ label: st('팀 채널 열기'), href: `#team-${e.team_id}` }] : undefined, team_id: e.team_id });
-          void this.deps.notifier.send({ title: this.titled(st('총괄 · {name} 답변 전달', { name: t?.name ?? st('팀') })), body: truncate(p.answer, 300), level: 'info', url: `/?org=${this.orgId}#po`, tag: `po-answer-${this.orgId}`, scope: 'po' });
+          if (p.xorg) continue;
+          void this.deps.notifier.send({ title: this.titled(st('총괄 · {name} 답변 전달', { name: t?.name ?? st('팀') })), body: truncate(p.answer, 300), level: 'info', url: e.team_id ? `/?org=${this.orgId}#team-${e.team_id}` : `/?org=${this.orgId}#po`, tag: `po-answer-${this.orgId}`, scope: 'po' });
+          clearFallback(store, [e.team_id]);
         }
         // 이미 전했으니 다시 처리하지 않는다(실패로 남은 다른 사건은 다음 턴에)
         store.markPoEventsHandled(replies.map((e) => e.id));

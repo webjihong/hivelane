@@ -62,7 +62,9 @@ describe('오케스트레이터', () => {
     expect(files).toEqual(['app/add.test.js:added', 'app/index.js:modified']);
     expect(env.store.checklist(team.id)).toEqual([{ idx: 0, text: 'add 를 더하기로', done: true }, { idx: 1, text: '테스트', done: false }]);
     expect(env.store.pendingPoEvents().map((e) => e.type)).toContain('report');
-    expect(env.notifier.sent.at(-1)?.title).toBe('업무 완료 · 종료 확인');
+    // 총괄이 맡긴(제안에서 시작한) 일 → 팀 알림은 보내지 않고 총괄이 전한다(정해진 시간 안에 안 전하면 대신 알림)
+    expect(env.notifier.sent.some((n) => n.title === '업무 완료 · 종료 확인')).toBe(false);
+    expect(env.store.getKv<{ team_id: string }[]>('notify:fallback', []).map((e) => e.team_id)).toContain(team.id);
     // 서브에이전트 정의가 PM 세션에 붙었는지
     expect(Object.keys(env.runner.calls[0]!.subagents ?? {})).toEqual(['dev', 'qa']);
     expect(env.runner.calls[0]!.allowedTools).toContain('mcp__hivelane__report');
@@ -172,7 +174,7 @@ describe('오케스트레이터', () => {
     env.orch.wake(st.id, '또 점검');
     await until(() => env.runner.calls.length >= 3); await env.orch.idle();
     expect(env.store.getTeam(st.id)).toMatchObject({ state: 'idle', revived_count: 1 });
-    expect(env.notifier.sent.map((n) => n.title)).toEqual(expect.arrayContaining(['직속 팀 장애', '직속 팀 복구']));
+    expect(env.notifier.sent.map((n) => n.title)).toEqual(expect.arrayContaining(['총괄 · 직속 팀 장애', '총괄 · 직속 팀 복구']));
   });
 
   it('서버 재시작 복구: 돌던 팀은 대기열로, 세션이 있으면 이어서 시작', async () => {

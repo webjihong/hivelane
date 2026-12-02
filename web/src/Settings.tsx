@@ -866,6 +866,8 @@ export function Settings({ snap, tab = 'engine' }: { snap: StateSnapshot; tab?: 
         {tab === 'notify' && <Section title={t('알림')} sub={t('사람 확인 필요·완료·실패·장애')}>
           <div className="panel stack-s">
             <Row label={t('읽지 않은 답변 다시 알림')} sub={t('답을 안 읽으면 이 간격(분)마다 다시 알림 · 0이면 끔')} htmlFor="set-remind"><NumField id="set-remind" value={s.remindUnreadMin} unit={t('분')} step={5} disabled={ro} onSave={(v) => saveSettings({ remindUnreadMin: Math.max(0, Math.round(v)) })} /></Row>
+            <Row label={t('총괄이 맡긴 일의 팀 알림')} sub={t('끄면(기본) 총괄이 맡긴 일의 완료·답은 총괄 알림 하나로만 옵니다 · 켜면 팀 알림도 받습니다')} htmlFor="set-leadteam"><input className="switch" type="checkbox" id="set-leadteam" disabled={ro} checked={s.leadWorkTeamNotify} onChange={(e) => void saveSettings({ leadWorkTeamNotify: e.target.checked })} /></Row>
+            {!s.leadWorkTeamNotify && <Row label={t('총괄 대신 알림')} sub={t('총괄이 이 시간(분) 안에 결과를 전하지 않으면 팀 알림을 대신 보냅니다')} htmlFor="set-fallback"><NumField id="set-fallback" value={s.leadNotifyFallbackMin} unit={t('분')} step={1} disabled={ro} onSave={(v) => saveSettings({ leadNotifyFallbackMin: Math.max(1, Math.round(v)) })} /></Row>}
             <TextSetting label={t('슬랙 웹훅')} sub={t('비우면 끔')} value={s.slackWebhook ?? ''} placeholder="https://hooks.slack.com/services/…" mono disabled={ro} onSave={(v) => saveSettings({ slackWebhook: v.trim() || null })} />
             {isDesktopApp ? (
               <div className="set-col">

@@ -79,6 +79,10 @@ export interface Settings {
   slackWebhook: string | null;
   /** 읽지 않은 답변이 있으면 이 간격(분)마다 다시 알림. 0 = 끔 */
   remindUnreadMin: number;
+  /** 총괄이 맡긴 일의 완료·답을 팀 알림으로도 받기(기본 끔 — 총괄 알림만) */
+  leadWorkTeamNotify: boolean;
+  /** 총괄이 맡긴 일의 결과를 총괄이 이 시간(분) 안에 전하지 않으면 팀 알림을 대신 보낸다 */
+  leadNotifyFallbackMin: number;
   embedding: { provider: 'off' | 'ollama' | 'voyage'; model: string; url: string };
   /** 끝난 업무 팀의 worktree 를 이 일수가 지나면 변경을 패치로 남기고 자동 정리. 0 = 끔 */
   autoCleanDays: number;
@@ -102,6 +106,8 @@ export const DEFAULT_SETTINGS: Settings = {
   autoApprove: false,
   defaultBudgetUsd: null,
   remindUnreadMin: 30,
+  leadWorkTeamNotify: false,
+  leadNotifyFallbackMin: 5,
   poModel: 'opus',
   defaultAccount: 'default',
   poAccount: null,

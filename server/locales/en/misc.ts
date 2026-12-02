@@ -128,4 +128,6 @@ export default {
   '서버가 다시 시작해 반영됐습니다(지금 실행 중인 커밋 {sha}).': 'The server restarted and the change is live (running commit {sha}).',
   '반영됨': 'Deployed',
   '↩ 「{org}」 총괄에게 반영됨 알림 · {team} · {sha}': '↩ Told the “{org}” Lead it is deployed · {team} · {sha}',
+  '총괄 · {title}': 'Lead · {title}',
+  '팀 멈춤(보고 없음)': 'Team stalled (no report)',
 } as Record<string, string>;

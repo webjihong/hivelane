@@ -6,7 +6,8 @@ import type { AgentDefinition } from '@anthropic-ai/claude-agent-sdk';
 import type { AppConfig } from '../config.ts';
 import { bus } from '../bus.ts';
 import { logger } from '../log.ts';
-import type { Notifier } from '../notify/index.ts';
+import type { Notice, Notifier } from '../notify/index.ts';
+import { leadNotify, leadOwned, queueFallback } from '../notify/route.ts';
 import { addWorktree, collectChanges, isGoneWorktreeError, prepareDeps, pruneWorktrees, removeWorktree, slug } from '../projects/git.ts';
 import { saveWorktreePatch } from '../projects/archive.ts';
 import { effectiveBlocked, GH_RELEASE_APPROVAL, splitApproval, type AgentRow, type Store, type TeamRow } from '../store.ts';
@@ -276,7 +277,7 @@ export class Orchestrator {
       const msg = e instanceof Error ? e.message : String(e);
       store.updateTeam(teamId, { state: 'failed', error: st('작업 공간 준비 실패: {msg}', { msg }), finished_at: nowIso() });
       store.addDecision(teamId, 'engine', 'fail', st('작업 공간 준비 실패: {msg}', { msg }));
-      this.deps.notifier.send({ title: st('팀 시작 실패'), body: `${team.name}: ${msg}`, level: 'crit', url: `/#team-${teamId}` });
+      this.lead(team.org_id, { title: st('팀 시작 실패'), body: `${team.name}: ${msg}`, level: 'crit', url: `/#team-${teamId}` });
       return;
     }
     l.starting = false;
@@ -377,7 +378,7 @@ export class Orchestrator {
         const q = { text: l.asked.question, options: l.asked.options, asked_at: nowIso(), ...(l.asked.kind ? { kind: l.asked.kind, command: l.asked.command, tools: l.asked.tools } : {}) };
         store.updateTeam(teamId, { state: after.lifetime === 'standing' ? 'idle' : 'waiting_human', question: JSON.stringify(q) });
         store.addMessage({ team_id: teamId, from_label: 'PM', to_label: '사용자', kind: 'question', body: l.asked.question + (l.asked.options.length ? `\n${st('선택지: {options}', { options: l.asked.options.join(' / ') })}` : '') });
-        store.addPoEvent('ask_human', teamId, { question: l.asked.question });
+        store.addPoEvent('ask_human', teamId, { question: l.asked.question, ...(l.asked.kind ? { kind: l.asked.kind } : {}) });
         this.deps.notifier.send({ title: st('사람 확인 필요'), body: `${after.name}: ${l.asked.question}`, level: 'crit', url: `/#team-${teamId}`, tag: `ask-${teamId}`, scope: `team:${teamId}` });
         return;
       }
@@ -402,7 +403,7 @@ export class Orchestrator {
         const q = { text: st('PM 실행이 계속 실패합니다: {err}', { err: truncate(err, 300) }), options: [st('다시 시도'), st('여기서 마무리')], asked_at: nowIso() };
         store.updateTeam(teamId, { state: 'waiting_human', error: err, question: JSON.stringify(q) });
         store.addPoEvent('error', teamId, { error: err });
-        this.deps.notifier.send({ title: st('팀 오류'), body: `${after.name}: ${truncate(err, 200)}`, level: 'crit', url: `/#team-${teamId}` });
+        this.lead(after.org_id, { title: st('팀 오류'), body: `${after.name}: ${truncate(err, 200)}`, level: 'crit', url: `/#team-${teamId}` });
         return;
       }
       l.errors = 0;
@@ -414,7 +415,7 @@ export class Orchestrator {
           const asker = this.askerOf(teamId);
           store.addMessage({ team_id: teamId, from_label: 'PM', to_label: asker.from === 'PO' ? 'PO' : '사용자', kind: 'report', body: res.text.trim() });
           if (asker.from === 'PO') store.addPoEvent('team_reply', teamId, { status: 'done', asked: truncate(asker.body, 300), answer: truncate(res.text.trim(), 2500) });
-          this.deps.notifier.send({ title: st('{name} 답변', { name: after.name }), body: truncate(res.text.trim(), 300), level: 'good', url: `/#team-${teamId}`, tag: `ans-${teamId}`, scope: `team:${teamId}` });
+          this.teamDone(after, asker.from, false, { title: st('{name} 답변', { name: after.name }), body: truncate(res.text.trim(), 300), level: 'good', url: `/#team-${teamId}`, tag: `ans-${teamId}`, scope: `team:${teamId}` });
         }
         store.addSummary({ team_id: teamId, agent_id: pm.id, stage: '보고', body: truncate(res.text.trim() || st('(내용 없음)'), 4000) });
         return;
@@ -427,6 +428,7 @@ export class Orchestrator {
       const q = { text: st('PM이 report 없이 멈췄습니다. 마지막 말: {text}', { text: truncate(res.text, 300) }), options: [st('계속 진행'), st('여기서 마무리')], asked_at: nowIso() };
       store.updateTeam(teamId, { state: 'waiting_human', question: JSON.stringify(q), nudges: 0 });
       store.addPoEvent('stall', teamId, { reason: 'no_report' });
+      this.lead(after.org_id, { title: st('팀 멈춤(보고 없음)'), body: `${after.name}: ${truncate(res.text, 200)}`, level: 'warn', url: `/#team-${teamId}`, tag: `stall-${teamId}` });
       return;
     }
   }
@@ -617,12 +619,17 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const asker = this.askerOf(teamId);
     store.addMessage({ team_id: teamId, from_label: 'PM', to_label: asker.from === '사용자' ? '사용자' : 'PO', kind: 'report', body: r.summary });
     // 다른 조직에서 온 요청이었다면 결과를 그 조직 총괄에게 자동 회신(사용자 승인 없음)
-    try { replyToRequester(store, store.getTeam(teamId)!, r, this.deps.selfRepo); } catch (e) { log.warn('조직 간 회신 실패', e); }
+    let xorg = false;
+    try { xorg = replyToRequester(store, store.getTeam(teamId)!, r, this.deps.selfRepo); } catch (e) { log.warn('조직 간 회신 실패', e); }
+    // 다른 조직 요청의 결과는 요청 원 조직 총괄만 알린다(이 조직 총괄·팀 알림 없음)
+    const xo = xorg ? { xorg: true } : {};
     if (team.lifetime === 'standing') {
       store.updateTeam(teamId, { state: 'idle' });
       // 총괄이 맡긴 일의 답은 총괄에게 사건으로 넘겨 사용자에게 전하게 한다
-      if (asker.from === 'PO') store.addPoEvent('team_reply', teamId, { status: r.status, asked: truncate(asker.body, 300), answer: truncate(r.summary, 2500) });
-      this.deps.notifier.send({ title: st('{name} 답변', { name: team.name }), body: truncate(r.summary, 300), level: r.status === 'done' ? 'good' : 'warn', url: `/#team-${teamId}`, tag: `ans-${teamId}`, scope: `team:${teamId}` });
+      if (asker.from === 'PO') store.addPoEvent('team_reply', teamId, { status: r.status, asked: truncate(asker.body, 300), answer: truncate(r.summary, 2500), ...xo });
+      const n = { title: st('{name} 답변', { name: team.name }), body: truncate(r.summary, 300), level: r.status === 'done' ? 'good' as const : 'warn' as const, url: `/#team-${teamId}`, tag: `ans-${teamId}`, scope: `team:${teamId}` };
+      if (r.status === 'failed') this.lead(team.org_id, { ...n, scope: undefined });
+      else this.teamDone(team, asker.from, xorg, n);
       return;
     }
     // 업무 완료 보고는 바로 끝내지 않는다: 사용자가 결과를 보고 「업무팀 작업종료」를 눌러야 끝난 팀으로 간다(더 시킬 일이 있으면 그대로 지시)
@@ -630,16 +637,31 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       const q = { text: st('업무를 끝냈다고 보고했습니다. 결과를 확인하고 「업무팀 작업종료」를 누르면 끝난 팀으로 갑니다. 더 할 일이 있으면 그대로 지시하세요.'), options: [st('업무팀 작업종료')], asked_at: nowIso(), kind: 'close' };
       store.updateTeam(teamId, { state: 'waiting_human', stage: 4, question: JSON.stringify(q) });
       store.addDecision(teamId, 'agent', 'done', st('업무 완료 보고 · 종료 확인 대기'));
-      store.addPoEvent('report', teamId, { status: 'done', asked_by: asker.from, answer: truncate(r.summary, 2500), awaiting_close: true });
+      store.addPoEvent('report', teamId, { status: 'done', asked_by: asker.from, answer: truncate(r.summary, 2500), awaiting_close: true, ...xo });
       store.addChat({ role: 'event', body: st('「{name}」 업무 완료 보고 · 결과를 확인하고 종료하세요', { name: team.name }), team_id: teamId, tone: 'good', links: [{ label: st('업무팀 작업종료'), href: `action:finish-team:${teamId}` }, { label: st('팀 채널 열기'), href: `#team-${teamId}` }] });
-      this.deps.notifier.send({ title: st('업무 완료 · 종료 확인'), body: `${team.name}\n${truncate(r.summary, 300)}`, level: 'good', url: `/#team-${teamId}`, scope: `team:${teamId}` });
+      this.teamDone(team, asker.from, xorg, { title: st('업무 완료 · 종료 확인'), body: `${team.name}\n${truncate(r.summary, 300)}`, level: 'good', url: `/#team-${teamId}`, scope: `team:${teamId}` });
       return;
     }
     store.updateTeam(teamId, { state: r.status, stage: r.status === 'done' ? 4 : team.stage, finished_at: nowIso(), question: null });
     store.updateTask(team.task_id!, { status: r.status, finished_at: nowIso() });
     store.addDecision(teamId, 'agent', r.status, r.status === 'done' ? st('업무 완료 보고') : st('실패 보고'));
-    store.addPoEvent('report', teamId, { status: r.status, asked_by: asker.from, answer: truncate(r.summary, 2500) });
-    this.deps.notifier.send({ title: r.status === 'done' ? st('업무 완료') : st('업무 실패'), body: `${team.name}\n${truncate(r.summary, 300)}`, level: r.status === 'done' ? 'good' : 'crit', url: `/#team-${teamId}`, scope: `team:${teamId}` });
+    store.addPoEvent('report', teamId, { status: r.status, asked_by: asker.from, answer: truncate(r.summary, 2500), ...xo });
+    if (r.status === 'failed') this.lead(team.org_id, { title: st('업무 실패'), body: `${team.name}\n${truncate(r.summary, 300)}`, level: 'crit', url: `/#team-${teamId}` });
+    else this.teamDone(team, asker.from, xorg, { title: st('업무 완료'), body: `${team.name}\n${truncate(r.summary, 300)}`, level: 'good', url: `/#team-${teamId}`, scope: `team:${teamId}` });
+  }
+
+  /** 총괄 이름의 알림(실패·멈춤·장애) */
+  private lead(orgId: string | null | undefined, n: Notice): void { leadNotify(this.deps.store, this.deps.notifier, orgId, n); }
+
+  /**
+   * 완료·답 알림 — 「지시한 쪽이 알린다」. 사용자가 직접 시킨 일이면 팀 알림.
+   * 총괄이 맡긴 일이면 총괄이 전하므로 팀 알림은 대기(정해진 시간 안에 총괄이 안 전하면 대신 보냄). 설정에서 켜면 팀 알림도 바로.
+   * 다른 조직 요청의 결과면 요청 원 조직 총괄만 알린다.
+   */
+  private teamDone(team: TeamRow, askerFrom: string, xorg: boolean, n: Notice): void {
+    if (xorg) return;
+    if (!leadOwned(team.lifetime, askerFrom) || this.deps.store.getSettings().leadWorkTeamNotify) { void this.deps.notifier.send(n); return; }
+    queueFallback(this.deps.store, team.id, n);
   }
 
   /** 턴이 끝날 때마다 변경 파일 수집 + 같은 프로젝트 팀과 겹침 확인. */
@@ -684,7 +706,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       store.updateTeam(teamId, { state: 'paused' });
     }
     // 엔진 멈춤은 총괄을 깨우지 않는다(빨강 구간에 총괄 턴까지 돌면 부하만 늘어난다)
-    if (kind !== 'user') this.deps.notifier.send({ title: st('팀 일시정지'), body: `${team.name}: ${reason}`, level: 'warn', url: `/#team-${teamId}`, tag: `pause-${teamId}` });
+    if (kind !== 'user') this.lead(team.org_id, { title: st('팀 일시정지'), body: `${team.name}: ${reason}`, level: 'warn', url: `/#team-${teamId}`, tag: `pause-${teamId}` });
   }
 
   /** 강한 멈춤: 프로세스 트리 SIGSTOP. 엔진이 pids 를 넘긴다. */
@@ -822,7 +844,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     }).catch((e) => {
       l.starting = false;
       store.updateTeam(teamId, { state: 'down', error: String(e) });
-      this.deps.notifier.send({ title: st('직속 팀 시작 실패'), body: `${team.name}: ${e}`, level: 'crit' });
+      this.lead(team.org_id, { title: st('직속 팀 시작 실패'), body: `${team.name}: ${e}`, level: 'crit', url: `/#team-${team.id}` });
     });
   }
 
@@ -832,12 +854,12 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const team = store.getTeam(teamId)!;
     const l = this.L(teamId);
     store.updateTeam(teamId, { state: 'down', error: truncate(err, 500) });
-    notifier.send({ title: st('직속 팀 장애'), body: st('{name}: {err} · 되살리는 중', { name: team.name, err: truncate(err, 200) }), level: 'crit', url: `/#team-${teamId}` });
+    leadNotify(store, notifier, team.org_id, { title: st('직속 팀 장애'), body: st('{name}: {err} · 되살리는 중', { name: team.name, err: truncate(err, 200) }), level: 'crit', url: `/#team-${teamId}` });
     store.addPoEvent('standing_down', teamId, { error: err });
     store.updateTeam(teamId, { state: 'reviving' });
     if (l.errors > 3) {
       store.updateTeam(teamId, { state: 'down' });
-      notifier.send({ title: st('직속 팀 복구 실패'), body: st('{name}: 3번 연속 실패. 확인이 필요합니다.', { name: team.name }), level: 'crit', url: `/#team-${teamId}` });
+      leadNotify(store, notifier, team.org_id, { title: st('직속 팀 복구 실패'), body: st('{name}: 3번 연속 실패. 확인이 필요합니다.', { name: team.name }), level: 'crit', url: `/#team-${teamId}` });
       return false;
     }
     if (l.errors >= 2) {
@@ -846,7 +868,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       store.addDecision(teamId, 'engine', 'revive', st('이어가기 실패 반복 → 새 세션(지시서 + 최근 요약)'));
     } else store.addDecision(teamId, 'engine', 'revive', st('세션 이어가기로 재시도'));
     store.updateTeam(teamId, { state: 'running', revived_count: team.revived_count + 1, last_heartbeat_at: nowIso() });
-    notifier.send({ title: st('직속 팀 복구'), body: st('{name} 다시 가동', { name: team.name }), level: 'good', url: `/#team-${teamId}` });
+    leadNotify(store, notifier, team.org_id, { title: st('직속 팀 복구'), body: st('{name} 다시 가동', { name: team.name }), level: 'good', url: `/#team-${teamId}` });
     return true;
   }
 
