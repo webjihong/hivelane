@@ -726,15 +726,22 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     this.kick(teamId, '일시정지가 풀렸다. 할 일 목록을 확인하고 이어서 진행해라.');
   }
 
-  answer(teamId: string, text: string): void {
+  /** 총괄이 대신 답해도 되는 질문인가: PM 질문(ask_human)·완료 뒤 종료 대기. 예산·명령 승인·임시 권한은 사람만 답한다 */
+  static poCanAnswer(question: string | null): boolean {
+    if (!question) return false;
+    const k = parseJson<{ kind?: string } | null>(question, null)?.kind;
+    return !k || k === 'ask' || k === 'close';
+  }
+
+  answer(teamId: string, text: string, by: '사용자' | '총괄' = '사용자'): void {
     const { store } = this.deps;
     const team = store.getTeam(teamId);
     if (!team) throw new Error(st('팀이 없습니다'));
     if (!team.question || !['waiting_human', 'paused', 'idle', 'down'].includes(team.state) || this.isRunning(teamId)) throw new ConflictError(st('지금은 답할 질문이 없습니다'));
     const q = parseJson<{ kind?: string; command?: string; tools?: string[] } | null>(team.question, null);
     this.L(teamId).errors = 0;
-    store.addMessage({ team_id: teamId, from_label: '사용자', to_label: 'PM', kind: 'reply', body: text });
-    store.addDecision(teamId, 'user', 'answer', truncate(text, 200));
+    store.addMessage({ team_id: teamId, from_label: by === '총괄' ? 'PO' : '사용자', to_label: 'PM', kind: 'reply', body: text });
+    store.addDecision(teamId, by === '총괄' ? 'agent' : 'user', 'answer', truncate(text, 200));
     if (q?.kind === 'budget') {
       if (text.includes('마무리') || isOpt(text, '여기서 마무리')) { store.updateTeam(teamId, { question: null }); this.finish(teamId, { status: 'failed', summary: st('예산 상한에서 사용자가 마무리를 선택했다. 지금까지 사용 {cost}', { cost: `$${team.cost_usd.toFixed(2)}` }) }); return; }
       store.updateTeam(teamId, { budget_usd: Math.round((team.budget_usd ?? Math.max(1, team.cost_usd)) * 1.5 * 100) / 100 });
@@ -756,8 +763,8 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (isOpt(text, '여기서 마무리')) { store.updateTeam(teamId, { question: null }); this.finish(teamId, { status: 'done', summary: `${st('사용자가 여기서 마무리를 선택했다.')}\n${store.summaries(teamId, 1)[0]?.body ?? ''}` }, { confirmed: true }); return; }
     store.updateTeam(teamId, { question: null, state: 'running', nudges: 0, paused_reason: null, pause_kind: null });
     const said = forAgent(this.deps.cfg, text);
-    if (team.lifetime === 'standing') { store.updateTeam(teamId, { state: 'idle' }); this.wake(teamId, `사용자 답변: ${said}`); return; }
-    this.kick(teamId, `사용자 답변: ${said}`);
+    if (team.lifetime === 'standing') { store.updateTeam(teamId, { state: 'idle' }); this.wake(teamId, `${by} 답변: ${said}`); return; }
+    this.kick(teamId, `${by} 답변: ${said}`);
   }
 
   /** 사람이 팀 PM 에게 직접 지시. 돌고 있으면 다음 도구 호출 때 끼워 넣는다. */
@@ -777,7 +784,10 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (team.lifetime === 'standing') { this.wake(teamId, `${who} 지시: ${text}`); return team.state === 'paused' ? 'queued' : 'delivered'; }
     // 완료 보고 뒤 「업무팀 작업종료」를 기다리던 업무 팀에 총괄이 지시하면 그 지시로 바로 이어서 일한다
     // (예전엔 대기열에만 넣고 아무도 깨우지 않아 지시가 멈춰 있었다). 사람에게 온 질문(예산·승인·권한·ask_human)은 총괄이 대신 답하지 않는다
-    const closeWait = team.state === 'waiting_human' && parseJson<{ kind?: string } | null>(team.question, null)?.kind === 'close';
+    const qKind = parseJson<{ kind?: string } | null>(team.question, null)?.kind;
+    // PM 질문(ask_human)을 기다리는 업무 팀에 총괄이 말하면 그 질문의 답으로 처리한다(질문 카드는 답변됨, 팀은 바로 이어서 일함)
+    if (actor === 'po' && team.state === 'waiting_human' && team.question && (!qKind || qKind === 'ask')) { this.answer(teamId, text, '총괄'); return 'delivered'; }
+    const closeWait = team.state === 'waiting_human' && qKind === 'close';
     if (closeWait) {
       store.addChecklistItem(teamId, actor === 'user' ? st('(사용자 지시) {text}', { text: truncate(text, 200) }) : st('(총괄 지시) {text}', { text: truncate(text, 200) }));
       store.updateTeam(teamId, { question: null, state: 'running', nudges: 0, paused_reason: null, pause_kind: null });

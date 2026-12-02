@@ -8,7 +8,7 @@ import { logger } from '../log.ts';
 import type { Notifier } from '../notify/index.ts';
 import type { Search } from '../search/index.ts';
 import type { Store, TeamRow } from '../store.ts';
-import type { Orchestrator, TurnRunner } from '../teams/orchestrator.ts';
+import { Orchestrator, type TurnRunner } from '../teams/orchestrator.ts';
 import { parseJson, truncate } from '../util.ts';
 import { forAgent } from '../uploads.ts';
 import { poPrompt } from '../agents/prompts.ts';
@@ -462,7 +462,14 @@ ${chat}
         try { orch.finalizeTask(teamId, st('총괄')); return '업무팀을 작업종료했다(끝난 팀으로). 필요하면 끝난 팀에서 업무팀으로 복귀할 수 있다.'; }
         catch (e) { return `종료하지 못했다: ${e instanceof Error ? e.message : String(e)}`; }
       },
-      sendToTeam: (teamId, msg) => { if (!this.own(teamId)) return store.getTeam(teamId) ? OTHER : '없는 팀이다.'; const r = orch.message(teamId, msg, 'po'); return r === 'delivered' ? '전달했다.' : '팀이 멈춰 있어 재개될 때 전달된다.'; },
+      sendToTeam: (teamId, msg) => {
+        if (!this.own(teamId)) return store.getTeam(teamId) ? OTHER : '없는 팀이다.';
+        const before = store.getTeam(teamId)!;
+        const r = orch.message(teamId, msg, 'po');
+        if (r === 'delivered') return before.state === 'waiting_human' ? '질문의 답으로 전달했고 팀이 다시 일한다.' : '전달했다.';
+        if (before.state === 'waiting_human') return '전달만 해 두었다. 이 팀은 사람만 답할 수 있는 질문(예산·명령 승인·임시 권한)을 기다리고 있어, 사용자가 팀 채널 질문 카드에서 답해야 진행된다. 사용자에게 그렇게 알려라.';
+        return '팀이 멈춰 있어 재개될 때 전달된다.';
+      },
       setPriority: (teamId, p) => { if (!this.own(teamId)) return OTHER; orch.setPriority(teamId, p, 'agent'); return `우선순위를 ${p}로 바꿨다.`; },
       archiveTeam: async (teamId, reason) => {
         if (!this.own(teamId)) return OTHER;
@@ -470,7 +477,21 @@ ${chat}
         catch (e) { return `보내지 못했다: ${e instanceof Error ? e.message : String(e)}`; }
       },
       pauseTeam: async (teamId, reason) => { if (!this.own(teamId)) return OTHER; await orch.pause(teamId, 'user', st('총괄: {reason}', { reason })); return '멈췄다.'; },
-      resumeTeam: async (teamId) => { if (!this.own(teamId)) return OTHER; await orch.resume(teamId, 'user', st('총괄 재개')); return '재개했다.'; },
+      resumeTeam: async (teamId) => {
+        if (!this.own(teamId)) return OTHER;
+        const t0 = store.getTeam(teamId);
+        if (!t0) return '없는 팀이다.';
+        // 질문 대기는 「멈춤」이 아니라 답이 필요한 상태다 → 재개로는 풀리지 않는다(거짓 「재개했다」를 돌려주지 않음)
+        if (t0.state === 'waiting_human') {
+          return Orchestrator.poCanAnswer(t0.question)
+            ? '재개하지 못했다: 이 팀은 질문(또는 업무팀 작업종료 확인)을 기다리는 중이다. send_to_team 으로 답이나 추가 지시를 보내면 바로 이어서 일하고, 끝내려면 finish_team 을 쓴다.'
+            : '재개하지 못했다: 이 팀은 사람만 답할 수 있는 질문(예산·명령 승인·임시 권한)을 기다리는 중이다. 사용자가 팀 채널 질문 카드에서 답해야 한다.';
+        }
+        await orch.resume(teamId, 'user', st('총괄 재개'));
+        const t1 = store.getTeam(teamId)!;
+        if (t1.state === 'paused' || t1.state === 'waiting_human') return `재개하지 못했다: 지금 상태 ${t1.state}${t1.paused_reason ? `(${t1.paused_reason})` : ''}.`;
+        return `재개했다(지금 상태 ${t1.state}).`;
+      },
       pinTeam: (teamId, on) => { if (!this.own(teamId)) return OTHER; orch.pin(teamId, on, 'agent'); return on ? '멈추지 않음으로 설정했다.' : '해제했다.'; },
     };
   }

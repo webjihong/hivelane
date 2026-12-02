@@ -108,12 +108,50 @@ describe('종료 확인 대기 중 총괄 지시', () => {
     const team = env.orch.createFromProposal(env.propose().id);
     await env.orch.start(team.id); await env.orch.idle();
     expect(env.store.getTeam(team.id)!.state).toBe('waiting_human');
-    expect(env.po.tools().sendToTeam(team.id, '테스트 하나 더 추가해')).toBe('전달했다.');
+    expect(env.po.tools().sendToTeam(team.id, '테스트 하나 더 추가해')).toContain('다시 일한다');
     await env.orch.idle();
     expect(prompts.length).toBe(2);
     expect(prompts[1]).toContain('총괄 직접 지시: 테스트 하나 더 추가해');
     const t = env.store.getTeam(team.id)!;
     expect(t.state).toBe('waiting_human'); // 다시 완료 보고 → 다시 종료 확인 대기
     expect(JSON.parse(t.question!).kind).toBe('close');
+  });
+});
+
+describe('PM 질문 대기 중 총괄 지시·재개', () => {
+  it('ask_human 으로 기다리는 업무 팀에 총괄이 send_to_team 하면 질문의 답으로 처리해 바로 다시 일한다', async () => {
+    const prompts: string[] = [];
+    const env = setup(async (spec) => {
+      prompts.push(spec.prompt);
+      const tools = spec.toolsImpl as TeamTools;
+      if (prompts.length === 1) tools.askHuman('어느 결제 상태를 기준으로 할까요?', ['completed', 'paid']); else tools.report('done', '끝');
+    });
+    const team = env.orch.createFromProposal(env.propose().id);
+    await env.orch.start(team.id); await env.orch.idle();
+    expect(env.store.getTeam(team.id)!.state).toBe('waiting_human');
+    expect(env.store.getTeam(team.id)!.question).not.toBeNull();
+    // 재개로는 질문 대기가 풀리지 않는다 → 거짓 「재개했다」 대신 실패와 이유
+    const res = await env.po.tools().resumeTeam(team.id);
+    expect(res).toContain('재개하지 못했다');
+    expect(res).toContain('send_to_team');
+    // 총괄 지시 한 번 → 질문 카드 답변됨(question 비움) + running → PM 이 그 답으로 이어서 일함
+    expect(env.po.tools().sendToTeam(team.id, 'paid 기준으로 해')).toContain('질문의 답으로 전달');
+    expect(env.store.getTeam(team.id)!.question).toBeNull();
+    expect(['running', 'waiting_human']).toContain(env.store.getTeam(team.id)!.state);
+    await env.orch.idle();
+    expect(prompts[1]).toContain('총괄 답변: paid 기준으로 해');
+    const msgs = env.store.teamDetail(team.id)!.messages;
+    expect(msgs.some((m) => m.from_label === 'PO' && m.kind === 'reply' && m.body === 'paid 기준으로 해')).toBe(true);
+    expect(JSON.parse(env.store.getTeam(team.id)!.question!).kind).toBe('close'); // 끝나면 다시 종료 확인 대기
+  });
+
+  it('예산·승인처럼 사람만 답할 질문은 총괄이 풀지 못하고, 재개도 실패를 돌려준다', async () => {
+    const env = setup(async (spec) => { (spec.toolsImpl as TeamTools).askHuman('x', []); });
+    const team = env.orch.createFromProposal(env.propose().id);
+    await env.orch.start(team.id); await env.orch.idle();
+    env.store.updateTeam(team.id, { question: JSON.stringify({ text: '예산 상한', options: ['+50%', '여기서 마무리'], kind: 'budget' }) });
+    expect(env.po.tools().sendToTeam(team.id, '계속해')).toContain('사람만 답할 수 있는 질문');
+    expect(env.store.getTeam(team.id)!.state).toBe('waiting_human');
+    expect(await env.po.tools().resumeTeam(team.id)).toContain('재개하지 못했다');
   });
 });
