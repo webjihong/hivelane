@@ -21,6 +21,7 @@ import { st } from '../i18n.ts';
 import { archiveForCleanup } from '../projects/cleanwatch.ts';
 import { readPatch } from '../projects/archive.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG } from '../store.ts';
+import { linkProposal, linkTeam, type XorgLink } from '../xorg.ts';
 import { join } from 'node:path';
 import type { AccountManager } from '../accounts.ts';
 import type { TerminalManager } from '../terminals.ts';
@@ -35,7 +36,7 @@ const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
 type Job = { kind: 'user'; text: string } | { kind: 'events' };
 
 const EVENT_LABEL: Record<string, string> = {
-  team_reply: '팀 답변(총괄이 맡긴 일)', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애', forward: '다른 조직에서 전달',
+  team_reply: '팀 답변(총괄이 맡긴 일)', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애', forward: '다른 조직에서 전달', xorg_reply: '다른 조직 회신',
 };
 
 export interface PoTools {
@@ -67,6 +68,8 @@ export class PoAgent {
   terminals: TerminalManager | null = null;
   /** 이번 총괄 턴에 사용자 메시지가 있는가(직속 팀 생성·종료는 사용자가 시킨 턴에만) */
   private userTurn = false;
+  /** 이번 턴에 받은 다른 조직 요청(이 턴에 팀에 맡기면 결과가 그 조직으로 자동 회신된다) */
+  private fwd: XorgLink | null = null;
   private cancelled = false;
 
   /** 이 총괄이 맡은 조직 */
@@ -151,6 +154,9 @@ export class PoAgent {
           const close = p.awaiting_close ? '\n(업무팀이 완료를 보고했고 「업무팀 작업종료」 확인을 기다린다. 결과를 사용자에게 전하고 종료해도 될지 물어라. 종료 단추는 대화와 팀 채널에 이미 있다. 사용자가 이 대화에서 종료하라고 하면 finish_team 을 쓴다. 더 할 일이 있으면 send_to_team 으로 지시한다.)' : '';
           return `[사건] ${EVENT_LABEL[e.type]} · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})${p.status ? ` · ${String(p.status)}` : ''}${p.asked ? `\n맡긴 일: ${String(p.asked)}` : ''}\n팀 답:\n${p.answer}${close}`;
         }
+        if (e.type === 'xorg_reply') return p.kind === 'deployed'
+          ? `[다른 조직 회신] 「${String(p.from_name ?? '')}」 조직: 맡긴 요청이 반영됐다(자동 회신)\n요청: ${String(p.asked ?? '')}\n팀: ${String(p.team_name ?? '')} (${String(p.team_id ?? '')})\n${String(p.answer ?? '')}`
+          : `[다른 조직 회신] 「${String(p.from_name ?? '')}」 조직 총괄에게 맡긴 요청의 결과(자동 회신, 사용자에게 전한다)\n요청: ${String(p.asked ?? '')}\n팀: ${String(p.team_name ?? '')} (${String(p.team_id ?? '')}) · ${String(p.status ?? '')}${p.head ? ` · 커밋 ${String(p.head)}` : ''}\n결과:\n${String(p.answer ?? '')}${p.deploy ? `\n반영: ${String(p.deploy)}` : ''}`;
         if (e.type === 'forward') return `[다른 조직에서 전달] ${String(p.from_name ?? '')} 총괄(사용자 지시로 전달):\n${String(p.message ?? '')}`;
         return `[사건] ${EVENT_LABEL[e.type] ?? e.type} · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${truncate(JSON.stringify(p), 400)}`;
       }).join('\n'));
@@ -164,6 +170,8 @@ export class PoAgent {
     if (agent.system_prompt !== prompted) store.updateAgent(agent.id, { system_prompt: prompted });
     const impl = this.tools();
     this.userTurn = userTexts.length > 0;
+    const fe = [...events].reverse().find((e) => e.type === 'forward');
+    if (fe) { const p = parseJson<Record<string, unknown>>(fe.payload, {}); this.fwd = { from: String(p.from ?? ''), from_name: String(p.from_name ?? ''), asked: String(p.message ?? ''), at: new Date().toISOString() }; } else this.fwd = null;
     this.busy = true;
     bus.changed('po');
     const handle = new TurnHandle();
@@ -190,7 +198,7 @@ export class PoAgent {
       const say = res.text.trim();
       // 팀이 보낸 답(총괄이 맡긴 일의 결과·업무 완료)은 사용자에게 반드시 전해져야 한다
       // 사용자가 팀 채널에서 직접 시킨 일의 완료 보고는 사용자가 이미 받았으니 제외
-      const replies = events.filter((e) => e.type === 'team_reply' || (e.type === 'report' && parseJson<Record<string, unknown>>(e.payload, {}).asked_by !== '사용자'));
+      const replies = events.filter((e) => e.type === 'team_reply' || e.type === 'xorg_reply' || (e.type === 'report' && parseJson<Record<string, unknown>>(e.payload, {}).asked_by !== '사용자'));
       const spoke = res.ok && !!say && say !== '-';
       if (!res.ok) this.chat({ role: 'event', body: st('총괄 응답 실패: {err}', { err: res.error ?? res.subtype }), tone: 'warn' });
       if (spoke) {
@@ -216,6 +224,7 @@ export class PoAgent {
     } finally {
       this.busy = false;
       this.userTurn = false;
+      this.fwd = null;
       this.handle = null;
       bus.changed('po');
     }
@@ -340,7 +349,7 @@ ${chat}
         const tpl = store.getTemplate(p.template_id) ?? store.listTemplates()[0]!;
         const mine = store.listProjects(org);
         const pid = projectId(p.project) ?? (mine.length === 1 ? mine[0]!.id : null);
-        const prop = store.insertProposal({ org_id: org, project_id: pid, title: p.title, instruction: p.instruction, brief: p.brief, template_id: tpl.id, roles: p.roles?.length ? p.roles : tpl.roles, priority: p.priority, budget_usd: p.budget_usd ?? o?.default_budget_usd ?? s.defaultBudgetUsd, note: p.note ?? '' });
+        const prop = (() => { const pr = store.insertProposal({ org_id: org, project_id: pid, title: p.title, instruction: p.instruction, brief: p.brief, template_id: tpl.id, roles: p.roles?.length ? p.roles : tpl.roles, priority: p.priority, budget_usd: p.budget_usd ?? o?.default_budget_usd ?? s.defaultBudgetUsd, note: p.note ?? '' }); if (this.fwd?.from) linkProposal(store, pr.id, this.fwd); return pr; })();
         this.chat({ role: 'po', body: p.note?.trim() || st('「{title}」 팀 구성을 제안합니다.', { title: p.title }), proposal_id: prop.id });
         if (o?.auto_approve ?? s.autoApprove) {
           const team = orch.createFromProposal(prop.id);
@@ -403,6 +412,7 @@ ${chat}
         if (p.project && !pid) return `거절: 프로젝트 「${p.project}」 없음. list_projects 로 확인해라.`;
         if (!store.getTemplate(p.template_id)) return `거절: 템플릿 ${p.template_id} 없음.`;
         const t = orch.createStanding({ org_id: org, name: p.name, project_id: pid, template_id: p.template_id, roles: p.roles, brief: p.brief, check_command: p.check_command ?? null, check_interval_sec: p.check_command ? (p.check_interval_sec ?? 300) : null });
+        if (this.fwd?.from) linkTeam(store, t.id, this.fwd);
         this.chat({ role: 'event', body: st('직속 팀 생성 · 「{name}」 (총괄이 사용자 지시로 만듦)', { name: t.name }), team_id: t.id, tone: 'good' });
         return `직속 팀 ${t.id} 「${t.name}」 를 만들었다. 평소 대기하다가 지시·점검 이상 때 깨어나고, 사용자가 끝내라고 할 때까지 유지된다.`;
       },
@@ -465,6 +475,7 @@ ${chat}
       sendToTeam: (teamId, msg) => {
         if (!this.own(teamId)) return store.getTeam(teamId) ? OTHER : '없는 팀이다.';
         const before = store.getTeam(teamId)!;
+        if (this.fwd?.from) linkTeam(store, teamId, this.fwd); // 다른 조직 요청 → 결과 자동 회신
         const r = orch.message(teamId, msg, 'po');
         if (r === 'delivered') return before.state === 'waiting_human' ? '질문의 답으로 전달했고 팀이 다시 일한다.' : '전달했다.';
         if (before.state === 'waiting_human') return '전달만 해 두었다. 이 팀은 사람만 답할 수 있는 질문(예산·명령 승인·임시 권한)을 기다리고 있어, 사용자가 팀 채널 질문 카드에서 답해야 진행된다. 사용자에게 그렇게 알려라.';

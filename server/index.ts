@@ -27,6 +27,7 @@ import { Orchestrator } from './teams/orchestrator.ts';
 import { createApp } from './http/app.ts';
 import { applyPendingRestore, BackupManager } from './backup/index.ts';
 import { installKind, UpdateChecker } from './updates.ts';
+import { flushPendingDeploys, headOf } from './xorg.ts';
 import { ImageGen } from './imagegen.ts';
 import { findTmux, realTmux, TerminalManager } from './terminals.ts';
 import { attachTerminalWs } from './http/termws.ts';
@@ -56,10 +57,15 @@ accountsTimer.unref();
 setTimeout(() => { for (const a of accounts.list()) if (a.id !== 'default') void accounts.usage(a.id).refresh(); }, 15_000).unref();
 const runner = new AgentRunner({ store, slots, onRateLimit: () => usage.poke() });
 const imageGen = new ImageGen({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'image' }) });
-const orch = new Orchestrator({ cfg, store, runner, slots, notifier, accounts, imageGen });
+// 저장소에서 직접 도는 서버면 지금 커밋(조직 간 회신의 「반영됨」 판단용)
+const selfRoot = join(import.meta.dirname, '..');
+const runningSha = installKind() === 'source' ? headOf(selfRoot) : null;
+const orch = new Orchestrator({ cfg, store, runner, slots, notifier, accounts, imageGen, selfRepo: runningSha ? { root: selfRoot, runningSha } : null });
 const search = new Search(store);
 const engine = new Engine({ store, orch, slots, sampler: realSampler(), notifier });
 const gitClean = new GitCleanWatcher({ cfg, store, orch, onChange: () => bus.emitEvent({ type: 'state', reason: 'git-clean' }) });
+// 재시작을 기다리던 조직 간 회신에 「반영됨」 보내기
+try { flushPendingDeploys(store, runningSha); } catch (e) { log.warn('반영됨 회신 실패', e); }
 const po = new PoHub({ cfg, store, runner, orch, search, notifier, onGitCleaned: () => void gitClean.refresh(), accounts });
 
 orch.recover();

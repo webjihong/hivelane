@@ -122,4 +122,10 @@ export default {
   '업무팀으로 복귀({by}){note}': 'Back to task teams ({by}){note}',
   '업무팀으로 복귀({by})': 'Back to task teams ({by})',
   '{who} 지시로 이어서 진행': 'Continuing on an instruction from {who}',
+  '재시작 대기 — 일하는 팀이 없을 때 서버가 다시 시작하면 반영되고, 그때 「반영됨」을 다시 알립니다': 'Waiting for a restart — it takes effect when the server restarts once no team is working, and “deployed” is sent then',
+  '반영됨(지금 서버가 이 코드로 돌고 있음)': 'Deployed (the server is running this code now)',
+  '↩ 「{org}」 총괄에게 요청 결과를 자동 회신 · {team}{deploy}': '↩ Replied to the “{org}” Lead with the result · {team}{deploy}',
+  '서버가 다시 시작해 반영됐습니다(지금 실행 중인 커밋 {sha}).': 'The server restarted and the change is live (running commit {sha}).',
+  '반영됨': 'Deployed',
+  '↩ 「{org}」 총괄에게 반영됨 알림 · {team} · {sha}': '↩ Told the “{org}” Lead it is deployed · {team} · {sha}',
 } as Record<string, string>;
