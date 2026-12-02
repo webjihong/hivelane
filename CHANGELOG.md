@@ -5,6 +5,16 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3). The middle number goes up only for big features; smaller features, improvements and fixes go up the last number.
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.3.2 — 2026-12-02
+
+### Fixed
+- When a task team was waiting for **End task team**, an instruction from the Lead was queued but never delivered. The team now picks it up right away (questions meant for you — budget, approvals, tool permissions — still wait for you).
+- Settings › Image generation showed only the current organization's projects and teams; it is a shared setting, so it now lists all of them, and the log shows team names.
+
+### Changed
+- Team and member costs are labeled **API-equiv. $…** with a tooltip: it is the token usage priced at Claude API rates, not a bill — with a Pro/Max subscription you are not charged this. The default budget is based on the same figure.
+- README, website and user guide updated with new screenshots (organizations, End task team, image generation).
+
 ## 1.3.1 — 2026-12-01
 
 ### Changed
