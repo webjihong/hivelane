@@ -5,6 +5,11 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3). The middle number goes up only for big features; smaller features, improvements and fixes go up the last number.
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.3.3 — 2026-12-02
+
+### Fixed
+- After splitting into organizations, the "unread replies" reminder (phone push, Mac notification) kept counting Lead answers you had already read, because it used the old single read marker while the screen marks them as read per organization. Reminders now count per organization and open that organization's Lead chat.
+
 ## 1.3.2 — 2026-12-02
 
 ### Fixed
