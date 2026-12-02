@@ -165,3 +165,19 @@ describe('조직 — 끝난 팀·정리 기록 범위', () => {
     expect(snap.filter((t) => t.org_id === DEFAULT_ORG && t.state === 'done').length).toBe(26); // 7일 안이라 모두
   });
 });
+
+describe('조직 — 안 읽은 총괄 답 알림', () => {
+  it('재알림 목록은 조직마다의 읽음 표시로 센다(예전 하나짜리 표시가 멈춰 있어도 읽은 답을 다시 세지 않음)', () => {
+    const { store, lamb, game, hive } = world();
+    const ids = applyMigration(store, { orgs: [{ key: 'A', name: 'A', color: '#e8833a', default: true }, { key: 'B', name: 'B', color: '#2f80ed' }], projects: { [lamb.id]: 'A', [game.id]: 'B', [hive.id]: 'A' } });
+    store.setKv('seen:po', 0); // 예전 전역 표시는 멈춰 있다
+    const a = store.addChat({ role: 'po', body: 'A 답', org_id: DEFAULT_ORG });
+    const b1 = store.addChat({ role: 'po', body: 'B 답1', org_id: ids.B });
+    store.addChat({ role: 'po', body: 'B 답2', org_id: ids.B });
+    store.markPoSeen(a.id, DEFAULT_ORG);
+    store.markPoSeen(b1.id, ids.B);
+    const po = store.unreadDigest().items.filter((i) => i.kind === 'po');
+    expect(po).toEqual([expect.objectContaining({ id: ids.B, count: 1 })]);
+    expect(store.poUnread()).toBe(1);
+  });
+});

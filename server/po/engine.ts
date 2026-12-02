@@ -173,7 +173,7 @@ export class Engine {
     void this.deps.notifier?.send({
       title: st('읽지 않은 답변 {n}건', { n: total }),
       body: due.slice(0, 5).map((i) => st('· {name} {n}건', { name: i.name, n: i.count })).join('\n') + (due.length > 5 ? `\n· ${st('외 {n}곳', { n: due.length - 5 })}` : ''),
-      level: 'warn', tag: 'unread-remind', url: first.kind === 'po' ? '/#po' : `/#team-${first.id}`,
+      level: 'warn', tag: 'unread-remind', url: first.kind === 'po' ? (first.id ? `/?org=${first.id}#po` : '/#po') : `/#team-${first.id}`,
     });
   }
 

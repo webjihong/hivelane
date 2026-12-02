@@ -676,9 +676,13 @@ export class Store {
       const r = this.db.prepare("SELECT count(*) n, min(created_at) o FROM messages WHERE team_id = ? AND id > ? AND kind IN ('report','question') AND from_label = 'PM'").get(t.id, seen) as { n: number; o: string | null };
       if (r.n) items.push({ kind: 'team', id: t.id, name: this.getTask(t.task_id)?.title ?? t.name, count: r.n, oldest: r.o! });
     }
-    const seenPo = this.getKv<number>('seen:po', 0);
-    const p = this.db.prepare("SELECT count(*) n, min(created_at) o FROM po_chat WHERE id > ? AND role = 'po'").get(seenPo) as { n: number; o: string | null };
-    if (p.n) items.push({ kind: 'po', id: null, name: 'PO', count: p.n, oldest: p.o! });
+    // 총괄 답은 조직마다 읽음 표시가 따로다(화면이 조직별로 seen:po:<조직> 을 올린다). 예전 하나짜리 seen:po 로 세면 읽은 답도 계속 「안 읽음」이 된다
+    const base = this.getKv<number>('seen:po', 0);
+    for (const o of this.listOrgs()) {
+      const seenPo = this.getKv<number>(`seen:po:${o.id}`, base);
+      const p = this.db.prepare("SELECT count(*) n, min(created_at) o FROM po_chat WHERE id > ? AND role = 'po' AND org_id = ?").get(seenPo, o.id) as { n: number; o: string | null };
+      if (p.n) items.push({ kind: 'po', id: o.id, name: this.listOrgs().length > 1 ? `PO · ${o.name}` : 'PO', count: p.n, oldest: p.o! });
+    }
     return { items };
   }
 
