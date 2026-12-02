@@ -12,6 +12,19 @@ import { t } from './i18n.ts';
 import { act, api, box, go, refreshState, snapshot, toast, useBox } from './store.ts';
 import { dropAt, leaves, prune, removeLeaf, rowOf, showIn, sideAt, type LayoutNode, type Side } from './termLayout.ts';
 import { TermDashboard } from './TermDashboard.tsx';
+
+/** 클립보드에 글 넣기(클립보드 API 가 막힌 환경은 예전 방식으로) */
+async function copyText(text: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* 아래로 */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch { return false; }
+}
 import { broadcast, FilePanel, fanOut, KeysPanel, loadKeys, panes, paneText, saveText, SearchBar, SnippetsPanel, sshKeys } from './termTools.tsx';
 
 const LAST = 'hl.term.last';
@@ -306,10 +319,18 @@ function TermPane({ id }: { id: string }) {
       return true;
     });
     setXterm(term);
+    // 드래그(또는 두 번 눌러 단어)로 고르면 바로 복사 + 「내용이 복사되었습니다」
+    const onMouseUp = () => {
+      if (!term.hasSelection()) return;
+      const text = term.getSelection();
+      if (!text.trim()) return;
+      void copyText(text).then((ok) => toast(ok ? t('내용이 복사되었습니다') : t('복사하지 못했습니다'), ok ? 'good' : 'crit'));
+    };
+    el.addEventListener('mouseup', onMouseUp);
     const ro = new ResizeObserver(() => sendSize());
     ro.observe(el);
     try { localStorage.setItem(LAST, id); } catch { /* 저장 안 됨 */ }
-    return () => { ro.disconnect(); dataSub.dispose(); ws.close(); if (panes.get(id)?.term === term) panes.delete(id); setXterm(null); term.dispose(); };
+    return () => { el.removeEventListener('mouseup', onMouseUp); ro.disconnect(); dataSub.dispose(); ws.close(); if (panes.get(id)?.term === term) panes.delete(id); setXterm(null); term.dispose(); };
   }, [id, retry]);
 
   return (

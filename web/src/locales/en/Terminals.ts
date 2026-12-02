@@ -177,4 +177,6 @@ export default {
   "다른 사람이 읽을 수 있으면 ssh 가 이 키를 거절합니다": "ssh refuses a key that other users can read",
   "있음": "Loaded",
   "넣기": "Add",
+  "내용이 복사되었습니다": "Copied to clipboard",
+  "복사하지 못했습니다": "Could not copy",
 } as Record<string, string>;
