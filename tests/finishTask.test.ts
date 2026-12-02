@@ -100,3 +100,20 @@ describe('총괄 PR 권한', () => {
     expect(DEFAULT_BLOCKED.some((p) => new RegExp(p).test(`${ghPr('merge')} 1`))).toBe(true);
   });
 });
+
+describe('종료 확인 대기 중 총괄 지시', () => {
+  it('완료 보고 뒤(작업종료 대기) 총괄이 send_to_team 하면 그 지시로 바로 이어서 일한다', async () => {
+    const prompts: string[] = [];
+    const env = setup(async (spec) => { prompts.push(spec.prompt); (spec.toolsImpl as TeamTools).report('done', prompts.length === 1 ? '1차 끝' : '추가 지시도 끝'); });
+    const team = env.orch.createFromProposal(env.propose().id);
+    await env.orch.start(team.id); await env.orch.idle();
+    expect(env.store.getTeam(team.id)!.state).toBe('waiting_human');
+    expect(env.po.tools().sendToTeam(team.id, '테스트 하나 더 추가해')).toBe('전달했다.');
+    await env.orch.idle();
+    expect(prompts.length).toBe(2);
+    expect(prompts[1]).toContain('총괄 직접 지시: 테스트 하나 더 추가해');
+    const t = env.store.getTeam(team.id)!;
+    expect(t.state).toBe('waiting_human'); // 다시 완료 보고 → 다시 종료 확인 대기
+    expect(JSON.parse(t.question!).kind).toBe('close');
+  });
+});

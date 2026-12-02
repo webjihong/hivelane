@@ -775,6 +775,16 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     text = forAgent(this.deps.cfg, text);
     if (l.loop) { l.pending.push(`${who} 직접 지시: ${text}`); return 'delivered'; }
     if (team.lifetime === 'standing') { this.wake(teamId, `${who} 지시: ${text}`); return team.state === 'paused' ? 'queued' : 'delivered'; }
+    // 완료 보고 뒤 「업무팀 작업종료」를 기다리던 업무 팀에 총괄이 지시하면 그 지시로 바로 이어서 일한다
+    // (예전엔 대기열에만 넣고 아무도 깨우지 않아 지시가 멈춰 있었다). 사람에게 온 질문(예산·승인·권한·ask_human)은 총괄이 대신 답하지 않는다
+    const closeWait = team.state === 'waiting_human' && parseJson<{ kind?: string } | null>(team.question, null)?.kind === 'close';
+    if (closeWait) {
+      store.addChecklistItem(teamId, actor === 'user' ? st('(사용자 지시) {text}', { text: truncate(text, 200) }) : st('(총괄 지시) {text}', { text: truncate(text, 200) }));
+      store.updateTeam(teamId, { question: null, state: 'running', nudges: 0, paused_reason: null, pause_kind: null });
+      store.addDecision(teamId, actor === 'user' ? 'user' : 'agent', 'resume', st('{who} 지시로 이어서 진행', { who: st(who) }));
+      this.kick(teamId, `${who} 직접 지시: ${text}`);
+      return 'delivered';
+    }
     l.pending.push(`${who} 직접 지시: ${text}`);
     store.addChecklistItem(teamId, actor === 'user' ? st('(사용자 지시) {text}', { text: truncate(text, 200) }) : st('(총괄 지시) {text}', { text: truncate(text, 200) }));
     return 'queued';

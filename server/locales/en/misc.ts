@@ -121,4 +121,5 @@ export default {
   ' · 보관한 변경은 자동으로 못 되살림(끝난 팀 › 정리 기록에서 변경 보기)': ' · could not restore the kept changes automatically (see Finished teams › cleanup log)',
   '업무팀으로 복귀({by}){note}': 'Back to task teams ({by}){note}',
   '업무팀으로 복귀({by})': 'Back to task teams ({by})',
+  '{who} 지시로 이어서 진행': 'Continuing on an instruction from {who}',
 } as Record<string, string>;
