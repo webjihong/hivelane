@@ -21,4 +21,7 @@ export default {
   '아직 배운 것이 없습니다.': 'Nothing learned yet.',
   '스킬 {n}': 'Skills {n}',
   '메모 {n}': 'Notes {n}',
+  '모든 조직 총괄이 읽음, 총괄은 고치지 못함': 'Read by every organization’s Lead; Leads cannot change it',
+  '앞 탭': 'Previous tabs',
+  '다음 탭': 'More tabs',
 } as Record<string, string>;
