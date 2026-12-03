@@ -1,20 +1,9 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { act, api, toast } from './store.ts';
 import { t } from './i18n.ts';
+import { addAttTo, loadDraft, saveDraft, switchDraft, type Att, type DraftState } from './drafts.ts';
 
-interface Att { id: string; url: string; name: string }
 const MAX = 10 * 1024 * 1024;
-
-/** 쓰다 만 글·첨부를 채널별로 남긴다(다른 채널·설정에 갔다 와도, 새로고침해도 그대로) */
-const DRAFT = (k: string) => `hl-draft:${k}`;
-function loadDraft(k?: string): { text: string; atts: Att[] } {
-  if (!k) return { text: '', atts: [] };
-  try { const d = JSON.parse(localStorage.getItem(DRAFT(k)) ?? 'null') as { text?: string; atts?: Att[] } | null; return { text: d?.text ?? '', atts: d?.atts ?? [] }; } catch { return { text: '', atts: [] }; }
-}
-function saveDraft(k: string | undefined, text: string, atts: Att[]): void {
-  if (!k) return;
-  try { if (!text && !atts.length) localStorage.removeItem(DRAFT(k)); else localStorage.setItem(DRAFT(k), JSON.stringify({ text, atts })); } catch { /* 저장 공간 없음 */ }
-}
 
 function toBase64(f: Blob): Promise<string> {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] ?? ''); r.onerror = () => rej(r.error); r.readAsDataURL(f); });
@@ -28,8 +17,15 @@ export function ChatInput({ placeholder, label, button = t('보내기'), working
   placeholder: string; label: string; button?: string; working?: boolean; /** 이 값별로 쓰다 만 글을 남긴다(예: 'po', 'team:<id>') */ draftKey?: string;
   onSend: (text: string) => Promise<boolean>; onCancel?: () => Promise<unknown>; cancelLabel?: string;
 }) {
-  const [text, setText] = useState(() => loadDraft(draftKey).text);
-  const [atts, setAtts] = useState<Att[]>(() => loadDraft(draftKey).atts);
+  // 초안은 입력창(draftKey)마다 따로: 키가 바뀌면(조직 전환·다른 팀) 지금 글을 원래 키에 두고 새 키의 초안을 읽는다
+  const [d, setD] = useState<DraftState>(() => ({ key: draftKey, ...loadDraft(draftKey) }));
+  const cur = d.key === draftKey ? d : switchDraft(d, draftKey);
+  if (cur !== d) setD(cur);
+  const { text, atts } = cur;
+  const keyRef = useRef(draftKey);
+  keyRef.current = draftKey;
+  const setText = (v: string) => setD((x) => ({ ...x, text: v }));
+  const setAtts = (f: (a: Att[]) => Att[]) => setD((x) => ({ ...x, atts: f(x.atts) }));
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(0);
   const [drag, setDrag] = useState(false);
@@ -37,17 +33,23 @@ export function ChatInput({ placeholder, label, button = t('보내기'), working
   const file = useRef<HTMLInputElement>(null);
 
   const grow = () => { const el = ta.current; if (!el) return; el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 220)}px`; };
-  useEffect(() => { saveDraft(draftKey, text, atts); }, [draftKey, text, atts]);
+  useEffect(() => { if (d.key === draftKey) saveDraft(d.key, d); }, [d, draftKey]);
+  useEffect(() => { requestAnimationFrame(grow); }, [draftKey]);
   useEffect(() => { requestAnimationFrame(grow); }, []);
   const upload = async (files: File[]) => {
     const imgs = files.filter((f) => f.type.startsWith('image/'));
     if (!imgs.length) return;
     for (const f of imgs) {
       if (f.size > MAX) { toast(t('{name}: 10MB 를 넘습니다', { name: f.name || t('이미지') }), 'crit'); continue; }
+      const k = keyRef.current;
       setUploading((n) => n + 1);
       const r = await act(async () => api<{ id: string; url: string }>('/api/uploads', 'POST', { type: f.type, data: await toBase64(f) }));
       setUploading((n) => n - 1);
-      if (r) setAtts((a) => [...a, { id: r.id, url: r.url, name: f.name && f.name !== 'image.png' ? f.name : t('이미지{n}', { n: a.length + 1 }) }]);
+      if (!r) continue;
+      const name = f.name && f.name !== 'image.png' ? f.name : t('이미지');
+      // 올리는 사이 다른 입력창으로 갔으면 원래 입력창의 초안에 붙인다
+      if (k !== keyRef.current) addAttTo(k, { id: r.id, url: r.url, name });
+      else setAtts((a) => [...a, { id: r.id, url: r.url, name: name === t('이미지') ? t('이미지{n}', { n: a.length + 1 }) : name }]);
     }
   };
   const send = async () => {
@@ -56,10 +58,12 @@ export function ChatInput({ placeholder, label, button = t('보내기'), working
     const body = [v, ...atts.map((a) => `![${a.name}](${a.url})`)].filter(Boolean).join('\n\n');
     // 서버 한도(MSG_MAX)를 넘으면 보내기 전에 알려 준다(입력한 글은 그대로 남김)
     if (body.length > 100_000) { toast(t('글이 너무 깁니다({n}자). 한 번에 10만 자까지 보낼 수 있습니다. 나눠 보내거나 파일로 첨부하세요.', { n: body.length.toLocaleString() }), 'crit'); return; }
+    const k = keyRef.current;
     setSending(true);
     const ok = await onSend(body);
     setSending(false);
-    if (ok) { setText(''); setAtts([]); requestAnimationFrame(grow); }
+    // 보낸 입력창의 초안만 지운다(보내는 사이 다른 입력창으로 갔으면 그쪽 글은 그대로)
+    if (ok) { if (k === keyRef.current) { setD((x) => ({ ...x, text: '', atts: [] })); requestAnimationFrame(grow); } else saveDraft(k, { text: '', atts: [] }); }
   };
   const cancel = async () => { if (onCancel && working) await onCancel(); };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -67,7 +71,7 @@ export function ChatInput({ placeholder, label, button = t('보내기'), working
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); return; }
     if (e.key === 'Escape') {
       if (working && onCancel) { e.preventDefault(); void cancel(); }
-      else if (atts.length) { e.preventDefault(); setAtts([]); }
+      else if (atts.length) { e.preventDefault(); setAtts(() => []); }
     }
   };
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
