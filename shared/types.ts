@@ -450,6 +450,8 @@ export interface OrgView {
   po_brief: string;
   po_model: Model | null;
   po_account: string | null;
+  /** 「내 환경 그대로」 팀이 사용자 Claude Code 의 MCP 서버를 쓸지(기본 끔 · claude.ai 계정 연결은 늘 차단) */
+  user_mcp?: boolean;
   auto_approve: boolean | null;
   default_budget_usd: number | null;
   sort: number;

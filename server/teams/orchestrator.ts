@@ -221,7 +221,7 @@ export class Orchestrator {
   }
 
   /** 팀 작업 환경: 격리(기본) / 내 Claude Code 와 동일 */
-  private envFor(team: TeamRow, project: Project | null): { envMine: boolean; blocked: string[]; approval?: TurnSpec['approval']; extraWritable: string[]; note: string } {
+  private envFor(team: TeamRow, project: Project | null): { envMine: boolean; userMcp?: boolean; blocked: string[]; approval?: TurnSpec['approval']; extraWritable: string[]; note: string } {
     const base = [...effectiveBlocked(project), ...(project?.deps_strategy === 'symlink' ? DEPS_MUTATE : [])];
     const l = this.L(team.id);
     if (team.env_mode !== 'mine') {
@@ -236,10 +236,12 @@ export class Orchestrator {
     }
     const { hard, approval } = splitApproval(base);
     const memories = project ? project.memory_paths : this.deps.store.listProjects().flatMap((p) => p.memory_paths);
+    // 사용자 Claude Code 의 MCP·플러그인 서버는 조직 옵션을 켰을 때만(claude.ai 계정 연결은 늘 차단)
+    const userMcp = !!this.deps.store.getOrg(team.org_id ?? 'o-default')?.user_mcp;
     return {
-      envMine: true, blocked: hard, extraWritable: memories,
+      envMine: true, userMcp, blocked: hard, extraWritable: memories,
       approval: { patterns: approval, take: (cmd) => l.approved.delete(cmd) },
-      note: `\n\n## 작업 환경: 사용자의 Claude Code 와 동일\n- 사용자 전역 설정·플러그인·스킬·MCP 도구를 쓸 수 있다. 프로젝트 메모리 폴더(${memories.join(', ') || '없음'})에 기억을 쓸 수 있다.\n- 운영 DB·배포·인프라 명령(${approval.join(' · ') || '없음'})은 mcp__hivelane__request_approval 로 사람 승인을 받은 뒤에만 실행된다. 승인 없이 실행하면 거부된다.\n- 외부 서비스(슬랙·노션·GitHub 등)에 글을 쓰거나 보내는 일은 사용자가 시켰을 때만 한다.`,
+      note: `\n\n## 작업 환경: 사용자의 Claude Code 와 동일\n- 사용자 전역 설정·플러그인·스킬${userMcp ? '·MCP 도구' : ''}를 쓸 수 있다${userMcp ? '' : '(사용자 MCP 서버는 조직 설정에서 허용하지 않아 꺼져 있다)'}. 프로젝트 메모리 폴더(${memories.join(', ') || '없음'})에 기억을 쓸 수 있다.\n- 운영 DB·배포·인프라 명령(${approval.join(' · ') || '없음'})은 mcp__hivelane__request_approval 로 사람 승인을 받은 뒤에만 실행된다. 승인 없이 실행하면 거부된다.\n- 외부 서비스(슬랙·노션·GitHub 등)에 글을 쓰거나 보내는 일은 사용자가 시켰을 때만 한다.`,
     };
   }
 
@@ -492,6 +494,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       heavyPatterns: project?.heavy_patterns ?? [],
       blockedPatterns: env.blocked,
       envMine: env.envMine,
+      userMcp: env.userMcp,
       approval: env.approval,
       mcpServers: { hivelane: teamMcpServer(impl, { sessionRoles: sessionRoles.map((r) => ({ key: r.key, name: r.name })), readableTeams: readable, approval: !!env.approval, image }) },
       toolsImpl: impl,
@@ -578,7 +581,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
         agent, team, prompt: instruction, cwd: wt, systemAppend: agent.system_prompt + env.note + (imgOn ? IMAGE_NOTE : ''), allowedTools: [...new Set([...presetTools(role.tools), ...this.grants(teamId), ...(imgOn ? [IMAGE_TOOL_NAME] : [])])],
         ...(imgOn ? { mcpServers: { hivelane: imageMcpServer((req) => this.toolsFor(teamId).imageGenerate!(req, role.name)) } } : {}),
         additionalDirectories: [...(project?.memory_paths ?? []), this.deps.cfg.uploadsDir], writableRoots: [wt, ...env.extraWritable], heavyPatterns: project?.heavy_patterns ?? [], blockedPatterns: env.blocked,
-        envMine: env.envMine, approval: env.approval,
+        envMine: env.envMine, userMcp: env.userMcp, approval: env.approval,
         resume, env: bound?.env, priority: team.priority, standing: team.lifetime === 'standing', label: role.name,
         maxBudgetUsd: team.budget_usd ? Math.max(0.5, team.budget_usd - (store.getTeam(teamId)?.cost_usd ?? 0)) : null,
         provider, toolPreset: role.tools,

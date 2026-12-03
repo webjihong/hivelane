@@ -37,9 +37,9 @@ interface ProposalRow { org_id: string | null; id: string; project_id: string | 
 export const DEFAULT_ORG = 'o-default';
 /** team_id 로 조직이 따라가는 기록 표 */
 export const TEAM_ORG_TABLES = ['agents', 'messages', 'work_summaries', 'file_changes', 'fts_map', 'po_events', 'po_decisions', 'po_chat', 'cleanup_log', 'image_gen_log'] as const;
-interface OrgRow { id: string; name: string; color: string; icon: string | null; weight: number; urgent_first: number; guarantee: number; po_brief: string; po_model: string | null; po_account: string | null; auto_approve: number | null; default_budget_usd: number | null; sort: number; archived: number }
+interface OrgRow { id: string; name: string; color: string; icon: string | null; weight: number; urgent_first: number; guarantee: number; po_brief: string; po_model: string | null; po_account: string | null; user_mcp?: number; auto_approve: number | null; default_budget_usd: number | null; sort: number; archived: number }
 function toOrg(r: OrgRow): OrgView {
-  return { id: r.id, name: r.name, color: r.color, icon: r.icon, weight: r.weight, urgent_first: !!r.urgent_first, guarantee: !!r.guarantee, po_brief: r.po_brief, po_model: (r.po_model as Model | null) ?? null, po_account: r.po_account, auto_approve: r.auto_approve === null ? null : !!r.auto_approve, default_budget_usd: r.default_budget_usd, sort: r.sort, archived: !!r.archived };
+  return { id: r.id, name: r.name, color: r.color, icon: r.icon, weight: r.weight, urgent_first: !!r.urgent_first, guarantee: !!r.guarantee, po_brief: r.po_brief, po_model: (r.po_model as Model | null) ?? null, po_account: r.po_account, user_mcp: !!r.user_mcp, auto_approve: r.auto_approve === null ? null : !!r.auto_approve, default_budget_usd: r.default_budget_usd, sort: r.sort, archived: !!r.archived };
 }
 
 export const DEFAULT_HEAVY = [

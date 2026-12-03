@@ -67,4 +67,6 @@ export default {
   '조직 만들기는 맥에서만 할 수 있습니다.': 'Creating organizations is only possible on the Mac.',
   '진행 중 {n}@org': '{n} active',
   'API 환산 누적 ${c}': 'API-equiv. total ${c}',
+  '「내 환경」 팀에 사용자 MCP 허용': 'Allow my MCP servers for "My environment" teams',
+  '켜면 「내 환경 그대로」 팀이 내 Claude Code 의 MCP 서버(설정·플러그인)를 씁니다 · claude.ai 계정 연결은 늘 막힘': 'When on, "My environment" teams use the MCP servers from my Claude Code (settings and plugins) · claude.ai account connectors are always blocked',
 } as Record<string, string>;

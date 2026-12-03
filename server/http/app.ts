@@ -505,7 +505,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   /* ---------- 조직(워크스페이스) ---------- */
   const orgZ = z.object({
     name: z.string().min(1).max(40), color: z.string().regex(/^#[0-9a-fA-F]{6}$/), icon: z.string().max(4).nullable(), weight: z.number().int().min(10).max(500),
-    urgent_first: z.boolean(), guarantee: z.boolean(), po_brief: z.string().max(20000), po_model: z.enum(['opus', 'sonnet', 'haiku']).nullable(), po_account: z.string().max(60).nullable(),
+    urgent_first: z.boolean(), guarantee: z.boolean(), po_brief: z.string().max(20000), po_model: z.enum(['opus', 'sonnet', 'haiku']).nullable(), po_account: z.string().max(60).nullable(), user_mcp: z.boolean(),
     auto_approve: z.boolean().nullable(), default_budget_usd: z.number().min(0).max(10000).nullable(), sort: z.number().int(),
   }).partial();
   app.get('/api/orgs', (c) => c.json(store.listOrgs(!!c.req.query('all'))));

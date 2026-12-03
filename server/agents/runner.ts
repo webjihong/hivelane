@@ -14,6 +14,15 @@ import { runCodexTurn } from './codex.ts';
 
 const log = logger('runner');
 
+/**
+ * 0단계 MCP 격리: Hivelane 이 넘긴 MCP 서버만 쓴다.
+ * claude.ai 계정 연결(Drive·Gmail 등)은 조직과 무관하게 붙으므로 늘 차단하고, 사용자 Claude Code 의 MCP(설정·플러그인)는
+ * 조직이 허용한 「내 환경 그대로」 팀만 쓴다.
+ */
+export function mcpIsolation(spec: { envMine?: boolean; userMcp?: boolean }): { options: { strictMcpConfig: boolean }; env: Record<string, string> } {
+  return { options: { strictMcpConfig: !(spec.envMine && spec.userMcp) }, env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } };
+}
+
 export interface TurnSpec {
   agent: AgentRow;
   team: TeamRow | null;
@@ -30,6 +39,8 @@ export interface TurnSpec {
   settingSources?: Options['settingSources'];
   /** 내 Claude Code 와 같은 환경: 사용자 설정·플러그인·MCP 를 불러오고 역할별 도구 제한 없이 */
   envMine?: boolean;
+  /** envMine 팀이 사용자 Claude Code 의 MCP 서버(설정·플러그인)를 쓸지 — 조직 옵션. 끄면 Hivelane 이 넘긴 서버만 */
+  userMcp?: boolean;
   /** 사람 승인 뒤에만 실행하는 명령 패턴과 승인된 명령 확인(한 번 쓰면 소진) */
   approval?: { patterns: string[]; take(command: string): boolean };
   resume?: string | null;
@@ -226,12 +237,14 @@ export class AgentRunner {
       tools: spec.envMine ? undefined : [...union].filter((t) => !t.startsWith('mcp__')),
       additionalDirectories: spec.additionalDirectories,
       mcpServers: spec.mcpServers,
+      // 0단계: Hivelane 이 넘긴 MCP 서버만 쓴다(claude.ai 계정 연결·사용자 MCP 차단). 사용자 MCP 는 조직이 허용한 「내 환경」 팀만
+      ...mcpIsolation(spec).options,
       agents: Object.keys(agents).length ? agents : undefined,
       resume: spec.resume ?? undefined,
       maxBudgetUsd: spec.maxBudgetUsd ?? undefined,
       hooks,
       abortController: handle.abort,
-      env: { ...process.env, ...spec.env, MCP_TOOL_TIMEOUT: String(24 * 3600 * 1000), CLAUDE_AGENT_SDK_CLIENT_APP: 'hivelane/0.1' },
+      env: { ...process.env, ...spec.env, MCP_TOOL_TIMEOUT: String(24 * 3600 * 1000), CLAUDE_AGENT_SDK_CLIENT_APP: 'hivelane/0.1', ...mcpIsolation(spec).env },
       stderr: (d: string) => { if (d.trim()) log.debug(`claude stderr (${spec.agent.role_key})`, truncate(d.trim(), 400)); },
       spawnClaudeCodeProcess: (o: SpawnOptions): SpawnedProcess => {
         const child = spawn(o.command, o.args, { cwd: o.cwd, env: o.env as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'] });

@@ -505,4 +505,9 @@ CREATE TABLE work_runs (
 CREATE INDEX work_runs_org ON work_runs(org_id, id);
 `,
   },
+  {
+    id: 11,
+    name: 'org_user_mcp',
+    sql: `ALTER TABLE orgs ADD COLUMN user_mcp INTEGER NOT NULL DEFAULT 0;`,
+  },
 ];
