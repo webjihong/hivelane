@@ -106,10 +106,12 @@ describe('외부 연결(MCP) 기반', () => {
     const s = await e.reg.forSession(w, () => 'write');
     expect(s.gate('mcp__slack__search_messages', {})).toEqual({ allow: true });
     const p = e.approvals.wait(w, (s.gate('mcp__slack__send_message', { text: 'hi' }) as { ask: never }).ask);
-    e.approvals.answer(p.id, 'auto', '사용자');
+    e.approvals.answer(p.id, 'once', '사용자');
     expect(await p.done).toBe('allow');
-    expect('ask' in s.gate('mcp__slack__send_message', { text: 'again' })).toBe(true);
+    // 총괄의 「이번만」은 기록하지 않는다(다음 작업에선 다시 묻는다)
     expect(e.reg.grants(e.a)).toHaveLength(0);
+    const s2 = await e.reg.forSession(w, () => 'write');
+    expect('ask' in s2.gate('mcp__slack__send_message', { text: 'again' })).toBe(true);
     e.reg.setOrg(e.a, c.id, { po_enabled: false });
     expect(Object.keys((await e.reg.forSession(w, () => 'write')).servers)).toHaveLength(0);
   });
@@ -274,5 +276,140 @@ describe('로그인 우선 연결', () => {
     const e = env();
     const c = e.reg.create({ service: 'github' });
     await expect(e.reg.login(c.id)).rejects.toThrow();
+  });
+});
+
+
+describe('허락 카드 선택지', () => {
+  async function setup() {
+    const e = env();
+    const c = e.reg.create({ service: 'make' });
+    await e.reg.setSecret(c.id, 'tok');
+    e.reg.setOrg(e.a, c.id, {});
+    e.reg.setOrg(e.b, c.id, {});
+    return { e, c };
+  }
+  const ask = (g: unknown) => (g as { ask: never }).ask;
+
+  it('같은 작업(턴) 안에서 허락한 도구는 다시 묻지 않고, 「이 작업 동안」은 그 연결의 쓰기 전부(위험 제외) · 다음 작업은 다시 묻는다', async () => {
+    const { e } = await setup();
+    const w = { orgId: e.a, teamId: null, who: 'po' as const };
+    const s = await e.reg.forSession(w, () => 'write');
+    const p = e.approvals.wait(w, ask(s.gate('mcp__make__scenarios_update', { id: 1 })));
+    expect(e.approvals.get(p.id)!.options).toEqual(['once', 'session', 'tool', 'conn', 'deny', 'deny_tool']);
+    e.approvals.answer(p.id, 'once', '사용자');
+    expect(s.gate('mcp__make__scenarios_update', { id: 2 })).toEqual({ allow: true });
+    expect('ask' in s.gate('mcp__make__hooks_create', {})).toBe(true);
+    const p2 = e.approvals.wait(w, ask(s.gate('mcp__make__hooks_create', {})));
+    e.approvals.answer(p2.id, 'session', '사용자');
+    expect(s.gate('mcp__make__folders_create', {})).toEqual({ allow: true });
+    expect('ask' in s.gate('mcp__make__scenarios_run', {})).toBe(true); // 위험은 그대로
+    const next = await e.reg.forSession(w, () => 'write');
+    expect('ask' in next.gate('mcp__make__scenarios_update', {})).toBe(true);
+  });
+
+  it('「이 도구 항상」·「이 연결 전체 항상」(위험 제외)·「이 도구 항상 거절」은 조직별로 저장되고 되돌릴 수 있다', async () => {
+    const { e, c } = await setup();
+    const wa = { orgId: e.a, teamId: null, who: 'po' as const };
+    const sa = await e.reg.forSession(wa, () => 'write');
+    let p = e.approvals.wait(wa, ask(sa.gate('mcp__make__scenarios_update', {})));
+    e.approvals.answer(p.id, 'tool', '사용자');
+    p = e.approvals.wait(wa, ask(sa.gate('mcp__make__hooks_create', {})));
+    e.approvals.answer(p.id, 'conn', '사용자');
+    p = e.approvals.wait(wa, ask(sa.gate('mcp__make__keys_delete', {})));
+    expect(e.approvals.get(p.id)!.options).toEqual(['once', 'tool', 'deny', 'deny_tool']); // 위험 카드
+    e.approvals.answer(p.id, 'deny_tool', '사용자');
+    expect(await p.done).toBe('deny');
+    const fresh = await e.reg.forSession(wa, () => 'write');
+    expect(fresh.gate('mcp__make__scenarios_update', {})).toEqual({ allow: true });
+    expect(fresh.gate('mcp__make__data-stores_create', {})).toEqual({ allow: true }); // 연결 전체(위험 아님)
+    expect('ask' in fresh.gate('mcp__make__scenarios_run', {})).toBe(true); // 연결 전체여도 위험은 묻는다
+    expect(fresh.gate('mcp__make__keys_delete', {})).toMatchObject({ allow: false });
+    // 다른 조직엔 적용 안 됨
+    const sb = await e.reg.forSession({ orgId: e.b, teamId: null, who: 'po' }, () => 'write');
+    expect('ask' in sb.gate('mcp__make__scenarios_update', {})).toBe(true);
+    // 되돌리기
+    e.reg.revoke(e.a, `${c.id}:*`);
+    expect('ask' in (await e.reg.forSession(wa, () => 'write')).gate('mcp__make__data-stores_create', {})).toBe(true);
+    expect(e.reg.grants(e.a).map((g) => g.level).sort()).toEqual(['auto', 'deny']);
+  });
+
+  it('위험 항목은 「이 도구 항상 허락」만 따로 가능', async () => {
+    const { e } = await setup();
+    const w = { orgId: e.a, teamId: 't', who: 'team' as const };
+    const s = await e.reg.forSession(w, () => 'write');
+    const p = e.approvals.wait(w, ask(s.gate('mcp__make__scenarios_run', {})));
+    e.approvals.answer(p.id, 'conn', '사용자'); // 위험엔 연결 전체가 없다 → 이번만
+    expect(e.reg.grants(e.a)).toHaveLength(0);
+    const p2 = e.approvals.wait(w, ask(s.gate('mcp__make__scenarios_run', {})));
+    e.approvals.answer(p2.id, 'tool', '사용자');
+    expect(s.gate('mcp__make__scenarios_run', {})).toEqual({ allow: true });
+  });
+});
+
+describe('토큰: 로컬 프록시가 요청마다 최신 토큰 · 401 이면 갱신 재시도 · 실패면 만료', () => {
+  it('세션에는 토큰 대신 프록시 주소 · 토큰이 바뀌면 떠 있는 세션도 새 토큰 · 갱신 못 하면 만료 + 알림 + 안내', async () => {
+    const e = env();
+    const expired: string[] = [];
+    e.reg.proxy = { base: 'http://127.0.0.1:4310', secret: 'sec' };
+    e.reg.onExpired = (c) => expired.push(c.label);
+    const c = e.reg.create({ service: 'make', label: 'Make' });
+    await e.reg.setSecret(c.id, 'old');
+    e.reg.setOrg(e.a, c.id, {});
+    const s = await e.reg.forSession({ orgId: e.a, teamId: null, who: 'po' }, () => 'write');
+    const cfg = s.servers.make as { url: string; headers: Record<string, string> };
+    expect(cfg.url).toBe(`http://127.0.0.1:4310/mcp-proxy/${c.id}`);
+    expect(JSON.stringify(cfg)).not.toContain('old');
+    expect(e.reg.proxyOk('sec')).toBe(true);
+    expect(e.reg.proxyOk('x')).toBe(false);
+    expect((await e.reg.upstream(c.id))!.auth).toBe('Bearer old');
+    await e.reg.setSecret(c.id, 'new'); // 재로그인
+    expect((await e.reg.upstream(c.id))!.auth).toBe('Bearer new');
+    // 갱신 토큰 없이 401 → 만료
+    expect(await e.reg.retryAuth(c.id)).toBe(false);
+    expect(e.reg.get(c.id)!.status).toBe('expired');
+    expect(expired).toEqual(['Make']);
+    const note = await s.after!('mcp__make__scenarios_update', 'MCP server "make" rejected the Authorization header');
+    expect(note).toContain('설정 › 연결');
+    // 만료 연결은 다음 세션에 넣지 않고 안내만
+    const s2 = await e.reg.forSession({ orgId: e.a, teamId: null, who: 'po' }, () => 'write');
+    expect(s2.servers.make).toBeUndefined();
+    expect(s2.note).toContain('만료된 연결: Make');
+  });
+
+  it('프록시 경로: 비밀 헤더 없으면 403 · 원격 포트 403 · 401 이면 갱신 실패로 만료 응답', async () => {
+    const { createServer } = await import('node:http');
+    const hits: string[] = [];
+    const up = createServer((req, res) => { hits.push(req.headers.authorization ?? ''); if (req.headers.authorization === 'Bearer good') { res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 's1' }); res.end('{"jsonrpc":"2.0","id":1,"result":{}}'); } else { res.writeHead(401); res.end(); } });
+    await new Promise<void>((ok) => up.listen(0, '127.0.0.1', () => ok()));
+    const port = (up.address() as { port: number }).port;
+    const { createApp } = await import('../server/http/app.ts');
+    const { Engine } = await import('../server/po/engine.ts');
+    const { PoHub } = await import('../server/po/hub.ts');
+    const { Search } = await import('../server/search/index.ts');
+    const e = env();
+    e.reg.proxy = { base: 'http://127.0.0.1:4310', secret: 'sec' };
+    const c = e.reg.create({ service: 'custom', url: `http://127.0.0.1:${port}/mcp` });
+    e.store.db.prepare("UPDATE mcp_connections SET auth = 'token' WHERE id = ?").run(c.id);
+    await e.reg.setSecret(c.id, 'good');
+    const runner: TurnRunner = { runTurn: async () => ({ ok: true, subtype: 'success', text: '-', costUsd: 0, sessionId: 's', interrupted: false, error: null, contextTokens: 0 }) };
+    const notifier = new NullNotifier();
+    const orch = new Orchestrator({ cfg: e.cfg, store: e.store, runner, slots: new HeavySlots(1), notifier });
+    const engine = new Engine({ store: e.store, orch, slots: new HeavySlots(1), sampler: { cpu: () => 10, mem: async () => 30, procs: async () => [] } });
+    const po = new PoHub({ cfg: e.cfg, store: e.store, runner, orch, search: new Search(e.store), notifier });
+    const app = createApp({ cfg: e.cfg, store: e.store, orch, engine, po, search: new Search(e.store), notifier, mcp: { reg: e.reg, approvals: e.approvals } });
+    const call = (secret: string | null, localPort = e.cfg.port) => app.request(`/mcp-proxy/${c.id}`, { method: 'POST', headers: { host: `127.0.0.1:${e.cfg.port}`, 'content-type': 'application/json', accept: 'application/json', ...(secret ? { 'x-hivelane-proxy': secret } : {}) }, body: '{"jsonrpc":"2.0","id":1,"method":"initialize"}' }, { incoming: { socket: { localPort, remoteAddress: '127.0.0.1' } } });
+    expect((await call(null)).status).toBe(403);
+    expect((await call('sec', e.cfg.remotePort)).status).toBe(403);
+    const ok = await call('sec');
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('mcp-session-id')).toBe('s1');
+    expect(hits.at(-1)).toBe('Bearer good');
+    await e.reg.setSecret(c.id, 'bad'); // 토큰이 바뀜(떠 있는 세션도 다음 요청부터 새 값)
+    const r = await call('sec');
+    expect(r.status).toBe(401);
+    expect(hits.at(-1)).toBe('Bearer bad');
+    expect(e.reg.get(c.id)!.status).toBe('expired');
+    up.close();
   });
 });

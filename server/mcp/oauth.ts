@@ -103,3 +103,10 @@ export async function detectAuth(serverUrl: string): Promise<'oauth' | 'token' |
     return info.authorizationServerMetadata?.registration_endpoint ? 'oauth' : 'token';
   } catch { return 'unknown'; }
 }
+
+/** 도구 호출이 인증 실패로 돌아왔을 때: 갱신 토큰이 있으면 만료 시각과 상관없이 바로 갱신 */
+export async function refreshNow(secrets: SecretStore, p: { connId: string; serverUrl: string; redirect: string; appClient: boolean }): Promise<boolean> {
+  const t = parseJson<StoredTokens | null>(await secrets.get(`${p.connId}:oauth`), null);
+  if (!t?.refresh_token) return false;
+  try { return (await auth(new Provider(secrets, p.connId, p.redirect, null, p.appClient), { serverUrl: p.serverUrl })) === 'AUTHORIZED'; } catch { return false; }
+}

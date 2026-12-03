@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { poDraftKey } from './drafts.ts';
-import { McpActionButton } from './Connections.tsx';
+import { ApprovalBatch, McpActionButton } from './Connections.tsx';
 import { ProgressStrip } from './Progress.tsx';
 import { FinishTeamButton } from './Reopen.tsx';
 import type { ChatView, Model, Priority, ProposalView, RunMode, StateSnapshot, TemplateRole } from '../../shared/types.ts';
@@ -166,6 +166,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
         <button className="btn kn-btn" type="button" onClick={() => setKn(true)}>{t('배운 것 {n}', { n: snap.knowledgeCount })}</button>
       </div>
       <ProgressStrip teams={snap.teams} />
+      <ApprovalBatch list={(snap.mcpApprovals ?? []).filter((a) => a.who === 'po' && a.org_id === org)} />
       {kn && <KnowledgeDrawer onClose={() => setKn(false)} />}
       <div className="tc-scroll">
       <div className="chat-body" ref={bodyRef} onScroll={sb.onScroll}>

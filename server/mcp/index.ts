@@ -14,7 +14,10 @@ import type { Store } from '../store.ts';
 import { newId, nowIso, parseJson, truncate } from '../util.ts';
 import type { McpAccess, McpApprovalView, McpCatalogView, McpConnectionView, McpGrantView, McpToolClass, TemplateRole } from '../../shared/types.ts';
 import { CATALOG, catalogOf, classifyTool } from './catalog.ts';
-import { detectAuth, ensureFresh, finishLogin, startLogin } from './oauth.ts';
+import { detectAuth, ensureFresh, finishLogin, refreshNow, startLogin } from './oauth.ts';
+
+/** 도구 결과의 인증 실패 표시 */
+const AUTH_FAIL = /(rejected the authorization header|\b401\b|unauthori[sz]ed|invalid[_ ]token|token (has )?expired|expired token|authentication required)/i;
 import { ghToken } from './gh.ts';
 import { classifyBrowser, hostOf, type BrowserHub } from './browser.ts';
 
@@ -33,11 +36,15 @@ export function redact(s: string): string {
 }
 
 export interface Who { orgId: string; teamId: string | null; who: 'po' | 'team' }
-export type GateResult = { allow: true } | { allow: false; reason: string } | { ask: { service: string; label: string; connId: string; tool: string; cls: McpToolClass; grantKey: string; preview: string; /** 브라우저: 승인 카드에 붙일 지금 화면 스크린샷(주소) */ shot?: () => Promise<string | null> } };
+/** 이 세션(턴)에서 이미 허락한 것: 같은 도구·「이 작업 동안」 연결 */
+export interface SessionAllow { items: Set<string>; conns: Set<string> }
+export type GateResult = { allow: true } | { allow: false; reason: string } | { ask: { service: string; label: string; connId: string; tool: string; cls: McpToolClass; grantKey: string; preview: string; /** 브라우저: 승인 카드에 붙일 지금 화면 스크린샷(주소) */ shot?: () => Promise<string | null>; session?: SessionAllow } };
 export interface SessionMcp {
   servers: Record<string, McpServerConfig>; allowed: string[]; note: string; gate: (tool: string, input: unknown) => GateResult;
   /** 도구 호출 전 비동기 확인(브라우저 차례 잡기) — 거절 이유 또는 null */
   before?: (tool: string, signal: AbortSignal) => Promise<string | null>;
+  /** 도구 결과 확인: 인증 실패면 바로 갱신을 시도하고, 못 하면 「만료」로 표시해 모델에게 알릴 글 */
+  after?: (tool: string, response: unknown) => Promise<string | null>;
 }
 
 /** 역할의 서비스 권한(비우면 기본: PM 은 1인 팀이면 write 아니면 read, 다른 역할 none) */
@@ -52,6 +59,14 @@ export class McpRegistry {
   /** redirect: 로그인 콜백 주소(맥 로컬) */
   /** 조직 브라우저(1-c) — 서버가 붙여 준다 */
   browser: BrowserHub | null = null;
+  /**
+   * 로컬 프록시(서버가 붙여 준다): 세션은 Hivelane 을 거쳐 MCP 서버에 붙고, 요청마다 지금 토큰을 넣는다.
+   * 세션 시작 때 헤더를 고정하면 토큰이 바뀌거나(재로그인·갱신) 짧게 만료되면(Make 299초) 그 세션이 계속 실패한다.
+   */
+  proxy: { base: string; secret: string } | null = null;
+  /** 갱신 실패로 만료됐을 때(알림) */
+  onExpired: ((c: { id: string; label: string }) => void) | null = null;
+  private tokens = new Map<string, { token: string | null; expiresAt: number | null }>();
   constructor(private store: Store, private secrets: SecretStore, private redirect = 'http://127.0.0.1:4310/api/mcp/oauth/callback') {}
   get callbackUrl(): string { return this.redirect; }
 
@@ -101,6 +116,7 @@ export class McpRegistry {
     return this.get(id);
   }
   private markLoggedIn(id: string): void {
+    this.tokens.delete(id);
     this.store.db.prepare("UPDATE mcp_connections SET secret_set = 1, status = 'new', status_note = NULL, updated_at = ? WHERE id = ?").run(nowIso(), id);
     bus.changed('mcp');
   }
@@ -158,6 +174,7 @@ export class McpRegistry {
   /** 토큰 저장(키체인). DB 에는 「있음」만 */
   async setSecret(id: string, secret: string | null): Promise<void> {
     if (!this.row(id)) throw new Error(st('연결이 없습니다'));
+    this.tokens.delete(id);
     if (secret) await this.secrets.set(id, secret.trim()); else await this.secrets.del(id);
     this.store.db.prepare('UPDATE mcp_connections SET secret_set = ?, status = ?, status_note = NULL, updated_at = ? WHERE id = ?').run(secret ? 1 : 0, secret ? 'new' : 'needs-login', nowIso(), id);
     bus.changed('mcp');
@@ -168,6 +185,67 @@ export class McpRegistry {
     if (account !== undefined && account) this.store.db.prepare('UPDATE mcp_connections SET account_name = ? WHERE id = ?').run(account, id);
     bus.changed('mcp');
   }
+  proxyOk(secret: string | undefined): boolean { return !!this.proxy && !!secret && secret === this.proxy.secret; }
+  /** 세션에 넣을 연결 정의: http 이고 인증이 있으면 로컬 프록시(토큰 없음), 아니면 그대로 */
+  async sessionConfig(r: ConnRow): Promise<McpServerConfig | null> {
+    if (this.proxy && r.transport === 'http' && r.auth !== 'none') {
+      if (!(await this.upstream(r.id))) return null;
+      return { type: 'http', url: `${this.proxy.base}/mcp-proxy/${encodeURIComponent(r.id)}`, headers: { 'x-hivelane-proxy': this.proxy.secret } };
+    }
+    return this.config(r.id);
+  }
+  /** 프록시가 요청마다 부른다: 지금 쓸 주소·인증 헤더(만료 1분 전이면 갱신 · 메모리에 잠깐 둠) */
+  async upstream(id: string): Promise<{ url: string; auth: string | null } | null> {
+    const r = this.row(id);
+    if (!r?.url) return null;
+    if (r.auth === 'none') return { url: r.url, auth: null };
+    const c = this.tokens.get(id);
+    if (c?.token && (!c.expiresAt || c.expiresAt - Date.now() > 60_000)) return { url: r.url, auth: `Bearer ${c.token}` };
+    if ((r.auth === 'oauth' || r.auth === 'oauth-app') && r.secret_set) {
+      const fresh = await ensureFresh(this.secrets, { connId: id, serverUrl: r.url, redirect: this.redirect, appClient: this.appClient(r) });
+      if (!fresh) { this.markExpired(id); return null; }
+    }
+    const token = await this.secrets.get(id);
+    if (!token) return null;
+    const meta = parseJson<{ expires_at?: number; refresh_token?: string } | null>(await this.secrets.get(`${id}:oauth`), null);
+    this.tokens.set(id, { token, expiresAt: meta?.expires_at ?? null });
+    this.syncMeta(id, meta);
+    return { url: r.url, auth: `Bearer ${token}` };
+  }
+  /** 프록시가 401 을 받음: 갱신 토큰으로 바로 갱신해 다시 시도할 수 있으면 true, 아니면 「만료」 */
+  async retryAuth(id: string): Promise<boolean> {
+    const r = this.row(id);
+    this.tokens.delete(id);
+    if (r?.url && (r.auth === 'oauth' || r.auth === 'oauth-app')) {
+      const ok = await refreshNow(this.secrets, { connId: id, serverUrl: r.url, redirect: this.redirect, appClient: this.appClient(r) }).catch(() => false);
+      if (ok) { log.info(`토큰 갱신 후 다시 시도 ${id}`); return true; }
+    }
+    // gh 에서 가져온 GitHub 토큰: gh 쪽 토큰이 바뀌었으면(gh auth refresh·재로그인) 다시 가져온다
+    const meta = r ? parseJson<{ source?: string; login?: string }>(r.oauth_meta, {}) : {};
+    if (r && meta.source === 'gh' && meta.login) {
+      const tok = await ghToken(meta.login).catch(() => null);
+      if (tok && tok !== (await this.secrets.get(id))) { await this.secrets.set(id, tok); log.info(`gh 토큰 다시 가져옴 ${id}`); return true; }
+    }
+    this.markExpired(id);
+    return false;
+  }
+  markExpired(id: string): void {
+    const r = this.row(id);
+    this.tokens.delete(id);
+    if (!r || r.status === 'expired') return;
+    this.setStatus(id, 'expired', st('로그인이 만료됐습니다. 설정 › 연결에서 다시 로그인하세요.'));
+    this.onExpired?.({ id, label: r.label });
+  }
+  /** 만료 시각·갱신 가능 여부(비밀값 아님)를 DB 에도 남긴다 — 화면·점검용 */
+  private syncMeta(id: string, meta: { expires_at?: number; refresh_token?: string } | null): void {
+    if (!meta) return;
+    const r = this.row(id);
+    if (!r) return;
+    const cur = parseJson<Record<string, unknown>>(r.oauth_meta, {});
+    const next = { ...cur, expires_at: meta.expires_at ?? null, refreshable: !!meta.refresh_token };
+    if (cur.expires_at !== next.expires_at || cur.refreshable !== next.refreshable) this.store.db.prepare('UPDATE mcp_connections SET oauth_meta = ? WHERE id = ?').run(JSON.stringify(next), id);
+  }
+
   /** 연결 정의(비밀값 포함, 세션 주입·연결 시험용 · 밖으로 내보내지 않는다) */
   async config(id: string): Promise<McpServerConfig | null> {
     const r = this.row(id);
@@ -209,7 +287,7 @@ export class McpRegistry {
   grants(orgId?: string): McpGrantView[] {
     return (orgId ? this.store.db.prepare('SELECT * FROM mcp_grants WHERE org_id = ? ORDER BY granted_at DESC').all(orgId) : this.store.db.prepare('SELECT * FROM mcp_grants ORDER BY granted_at DESC').all()) as McpGrantView[];
   }
-  grant(orgId: string, key: string, level: 'first_ok' | 'auto', by: string): void {
+  grant(orgId: string, key: string, level: McpGrantView['level'], by: string): void {
     this.store.db.prepare('INSERT INTO mcp_grants (org_id, grant_key, level, granted_at, granted_by) VALUES (?, ?, ?, ?, ?) ON CONFLICT(org_id, grant_key) DO UPDATE SET level = excluded.level, granted_at = excluded.granted_at, granted_by = excluded.granted_by').run(orgId, key, level, nowIso(), by);
     bus.changed('mcp');
   }
@@ -218,8 +296,24 @@ export class McpRegistry {
     bus.changed('mcp');
     return r.changes > 0;
   }
-  private grantOf(orgId: string, key: string): 'first_ok' | 'auto' | null {
-    return (this.store.db.prepare('SELECT level FROM mcp_grants WHERE org_id = ? AND grant_key = ?').get(orgId, key) as { level: 'first_ok' | 'auto' } | undefined)?.level ?? null;
+  private grantOf(orgId: string, key: string): McpGrantView['level'] | null {
+    return (this.store.db.prepare('SELECT level FROM mcp_grants WHERE org_id = ? AND grant_key = ?').get(orgId, key) as { level: McpGrantView['level'] } | undefined)?.level ?? null;
+  }
+  /**
+   * 쓰기 판정(연결·브라우저 공통): 항상 거절 → 거절 · 읽기 → 허락 · 이 도구 항상 허락 → 허락(위험 포함) ·
+   * 위험이 아니면 — 이번 작업 안에서 허락함 / 이 연결 전체 항상 허락 / (팀) 처음 1회 허락 → 허락 · 그 밖엔 카드
+   */
+  private decide(w: Who, connId: string, item: string, cls: McpToolClass, session: SessionAllow): { r: 'allow' | 'deny' | 'ask'; why: string } {
+    const g = this.grantOf(w.orgId, item);
+    if (g === 'deny') return { r: 'deny', why: 'denied-item' };
+    if (cls === 'read') return { r: 'allow', why: 'auto' };
+    if (g === 'auto') return { r: 'allow', why: 'auto-item' };
+    if (cls !== 'danger') {
+      if (session.items.has(item) || session.conns.has(connId)) return { r: 'allow', why: 'auto-session' };
+      if (this.grantOf(w.orgId, `${connId}:*`) === 'conn') return { r: 'allow', why: 'auto-conn' };
+      if (w.who === 'team' && g === 'first_ok') return { r: 'allow', why: 'auto-first' };
+    }
+    return { r: 'ask', why: '' };
   }
   record(w: Who, connId: string | null, tool: string, cls: McpToolClass, decision: string, input: unknown): void {
     this.store.db.prepare('INSERT INTO mcp_calls (org_id, team_id, who, connection_id, tool, cls, decision, args_preview, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -238,7 +332,8 @@ export class McpRegistry {
       const a: McpAccess = w.who === 'po' ? (c.po_enabled ? 'write' : 'none') : access(c.service);
       if (a === 'none') continue;
       if (c.auth !== 'none' && !c.secret_set) continue;
-      const cfg = await this.config(c.id).catch((e) => { log.warn(`연결 설정 읽기 실패 ${c.id}`, e); return null; });
+      if (c.status === 'expired') continue;
+      const cfg = await this.sessionConfig(c).catch((e) => { log.warn(`연결 설정 읽기 실패 ${c.id}`, e); return null; });
       if (!cfg) continue;
       const key = serverKey(c);
       servers[key] = cfg;
@@ -246,6 +341,9 @@ export class McpRegistry {
       byKey.set(key, { row: c, access: a });
     }
     const names = [...byKey.values()].map((v) => `${v.row.label}(${v.row.service}${v.access === 'read' ? ', 읽기만' : ''})`);
+    // 만료·로그인 필요인 연결은 넣지 않고, 사용자에게 다시 로그인을 부탁하라고 알린다
+    const expired = this.orgConnections(w.orgId).filter((c) => (c.status === 'expired' || c.status === 'needs-login') && !byKey.has(serverKey(c)));
+    const expiredNote = expired.length ? `\n- 만료된 연결: ${expired.map((c) => c.label).join(', ')} — 쓰지 못한다. 그 연결이 필요하면 사용자에게 「설정 › 연결에서 다시 로그인」을 부탁한다.` : '';
     // 브라우저(조직이 켰고, 팀이면 역할 권한 · 총괄이면 「총괄도」)
     const bcfg = this.browser?.config(w.orgId);
     let browserAccess: McpAccess = 'none';
@@ -261,16 +359,35 @@ export class McpRegistry {
       : '';
     const lastUrl = { v: '' };
     const holder = w.teamId ?? 'po';
-    const gate = (tool: string, input: unknown): GateResult => (tool.startsWith('mcp__browser__') ? this.gateBrowser(w, browserAccess, tool.slice('mcp__browser__'.length), input, lastUrl) : this.gate(w, byKey, tool, input));
+    const session: SessionAllow = { items: new Set(), conns: new Set() };
+    const gate = (tool: string, input: unknown): GateResult => (tool.startsWith('mcp__browser__') ? this.gateBrowser(w, browserAccess, tool.slice('mcp__browser__'.length), input, lastUrl, session) : this.gate(w, byKey, tool, input, session));
+    const after = async (tool: string, response: unknown): Promise<string | null> => {
+      const m = tool.match(/^mcp__(.+?)__/);
+      const hit = m ? byKey.get(m[1]!) : undefined;
+      if (!hit) return null;
+      const text = typeof response === 'string' ? response : JSON.stringify(response ?? '');
+      if (!AUTH_FAIL.test(text)) return null;
+      return this.authFailed(hit.row);
+    };
     const before = async (tool: string, signal: AbortSignal): Promise<string | null> => {
       if (!tool.startsWith('mcp__browser__') || !this.browser) return null;
       const r = await this.browser.acquire(w.orgId, holder, signal);
       return r.ok ? null : r.reason;
     };
-    return { servers, allowed, note, gate, before };
+    return { servers, allowed, note: note + expiredNote, gate, before, after };
   }
 
-  private gateBrowser(w: Who, access: McpAccess, name: string, input: unknown, lastUrl: { v: string }): GateResult {
+  /** 도구 호출이 인증 실패로 돌아옴: 갱신 토큰이 있으면 바로 갱신, 아니면 「만료」로 표시 */
+  private async authFailed(r: ConnRow): Promise<string> {
+    if ((r.auth === 'oauth' || r.auth === 'oauth-app') && r.url) {
+      const ok = await refreshNow(this.secrets, { connId: r.id, serverUrl: r.url, redirect: this.redirect, appClient: this.appClient(r) }).catch(() => false);
+      if (ok) return st('「{label}」 로그인 토큰을 갱신했다. 다음 턴부터 새 토큰이 쓰인다. 이번 턴에서는 이 연결을 다시 부르지 말고, 필요하면 사용자에게 「한 번 더 시도」를 부탁한다.', { label: r.label });
+    }
+    this.setStatus(r.id, 'expired', st('로그인이 만료됐습니다. 설정 › 연결에서 다시 로그인하세요.'));
+    return st('「{label}」 연결이 만료됐다(인증 거절). 이 연결은 더 쓰지 말고, 사용자에게 「설정 › 연결에서 다시 로그인」을 분명히 부탁한다.', { label: r.label });
+  }
+
+  private gateBrowser(w: Who, access: McpAccess, name: string, input: unknown, lastUrl: { v: string }, session: SessionAllow): GateResult {
     if (access === 'none' || !this.browser) return { allow: false, reason: st('이 세션에 없는 연결입니다: {key}', { key: 'browser' }) };
     const a = classifyBrowser(name, input as Record<string, unknown>, this.browser.config(w.orgId));
     if (a.deny) { this.record(w, 'browser', name, a.cls, 'denied', input); return { allow: false, reason: a.deny }; }
@@ -279,17 +396,14 @@ export class McpRegistry {
     if (access === 'read') { this.record(w, 'browser', name, a.cls, 'denied-role', input); return { allow: false, reason: st('이 역할은 「{label}」 연결을 읽기만 할 수 있습니다. 쓰기는 쓰기 권한이 있는 역할에 맡기거나 사람에게 부탁하세요.', { label: st('브라우저') }) }; }
     const host = hostOf(lastUrl.v) ?? '-';
     const grantKey = `browser:${host}:${a.kind}`;
-    if (w.who === 'team') {
-      const g = this.grantOf(w.orgId, grantKey);
-      if (a.cls === 'write' && g) { this.record(w, 'browser', name, a.cls, 'auto-first', input); return { allow: true }; }
-      if (a.cls === 'danger' && g === 'auto') { this.record(w, 'browser', name, a.cls, 'auto-item', input); return { allow: true }; }
-    }
+    const d = this.decide(w, 'browser', grantKey, a.cls, session);
+    if (d.r !== 'ask') { this.record(w, 'browser', name, a.cls, d.why, input); return d.r === 'allow' ? { allow: true } : { allow: false, reason: st('사람이 이 항목을 「항상 거절」로 정했습니다: {item}', { item: `${host} · ${a.kind}` }) }; }
     const hub = this.browser;
     const preview = truncate(redact(`${host} · ${a.kind}\n${JSON.stringify(input ?? {})}`), 600);
-    return { ask: { service: 'browser', label: `${st('브라우저')} · ${host}`, connId: 'browser', tool: name, cls: a.cls, grantKey, preview, shot: () => hub.screenshot(w.orgId) } };
+    return { ask: { service: 'browser', label: `${st('브라우저')} · ${host}`, connId: 'browser', tool: name, cls: a.cls, grantKey, preview, shot: () => hub.screenshot(w.orgId), session } };
   }
 
-  private gate(w: Who, byKey: Map<string, { row: ConnRow; access: McpAccess }>, tool: string, input: unknown): GateResult {
+  private gate(w: Who, byKey: Map<string, { row: ConnRow; access: McpAccess }>, tool: string, input: unknown, session: SessionAllow = { items: new Set(), conns: new Set() }): GateResult {
     const m = tool.match(/^mcp__(.+?)__(.+)$/);
     if (!m) return { allow: true };
     const key = m[1]!;
@@ -297,53 +411,67 @@ export class McpRegistry {
     const hit = byKey.get(key);
     if (!hit) return { allow: false, reason: st('이 세션에 없는 연결입니다: {key}', { key }) };
     const name = m[2]!;
-    const known = parseJson<{ name: string; cls: McpToolClass }[]>(hit.row.tools, []).find((t) => t.name === name)?.cls;
+    // 카탈로그 서비스는 늘 지금 규칙으로(예전 연결 시험 때 저장한 분류가 낡았을 수 있음) · 직접 추가만 저장한 분류(도구 annotations) 사용
+    const known = hit.row.service === 'custom' ? parseJson<{ name: string; cls: McpToolClass }[]>(hit.row.tools, []).find((t) => t.name === name)?.cls : undefined;
     const cls = known ?? classifyTool(hit.row.service, name);
     const grantKey = `${hit.row.id}:${name}`;
     const preview = truncate(redact(JSON.stringify(input ?? {})), 600);
     if (cls === 'read') { this.record(w, hit.row.id, name, cls, 'auto', input); return { allow: true }; }
     if (hit.access === 'read') { this.record(w, hit.row.id, name, cls, 'denied-role', input); return { allow: false, reason: st('이 역할은 「{label}」 연결을 읽기만 할 수 있습니다. 쓰기는 쓰기 권한이 있는 역할에 맡기거나 사람에게 부탁하세요.', { label: hit.row.label }) }; }
-    if (w.who === 'team') {
-      const g = this.grantOf(w.orgId, grantKey);
-      if (cls === 'write' && g) { this.record(w, hit.row.id, name, cls, 'auto-first', input); return { allow: true }; }
-      if (cls === 'danger' && g === 'auto') { this.record(w, hit.row.id, name, cls, 'auto-item', input); return { allow: true }; }
-    }
-    return { ask: { service: hit.row.service, label: hit.row.label, connId: hit.row.id, tool: name, cls, grantKey, preview } };
+    const d = this.decide(w, hit.row.id, grantKey, cls, session);
+    if (d.r !== 'ask') { this.record(w, hit.row.id, name, cls, d.why, input); return d.r === 'allow' ? { allow: true } : { allow: false, reason: st('사람이 이 항목을 「항상 거절」로 정했습니다: {item}', { item: `${hit.row.label} · ${name}` }) }; }
+    return { ask: { service: hit.row.service, label: hit.row.label, connId: hit.row.id, tool: name, cls, grantKey, preview, session } };
   }
 }
 
 /* ---------- 기다리는 승인(팀 카드·총괄 대화 카드) ---------- */
-export type ApprovalChoice = 'allow' | 'deny' | 'auto';
-interface Pending { view: McpApprovalView; grantKey: string; resolve: (c: ApprovalChoice) => void }
+/**
+ * 카드 선택지 — once 이번만 · session 이 작업(턴) 동안 이 연결의 쓰기 · tool 이 도구 항상(위험 포함) ·
+ * conn 이 연결 전체 항상(위험 제외) · deny 거절 · deny_tool 이 도구 항상 거절. (allow·auto 는 예전 이름)
+ */
+export type ApprovalChoice = 'once' | 'session' | 'tool' | 'conn' | 'deny' | 'deny_tool' | 'allow' | 'auto';
+export const CHOICE_LABEL: Record<Exclude<ApprovalChoice, 'allow' | 'auto'>, string> = {
+  once: '이번만 허락', session: '이 작업 동안 허락', tool: '이 도구 항상 허락', conn: '이 연결 전체 항상 허락', deny: '거절', deny_tool: '이 도구 항상 거절',
+};
+/** 그 카드에 보일 선택지(위험 항목엔 「이 작업 동안」·「연결 전체」 없음) */
+export const choicesFor = (cls: McpToolClass): Exclude<ApprovalChoice, 'allow' | 'auto'>[] => (cls === 'danger' ? ['once', 'tool', 'deny', 'deny_tool'] : ['once', 'session', 'tool', 'conn', 'deny', 'deny_tool']);
+const norm = (c: ApprovalChoice): Exclude<ApprovalChoice, 'allow' | 'auto'> => (c === 'allow' ? 'once' : c === 'auto' ? 'tool' : c);
+interface Pending { view: McpApprovalView; grantKey: string; connId: string; session?: SessionAllow; resolve: (c: 'allow' | 'deny') => void }
 
 export class McpApprovals {
   private pending = new Map<string, Pending>();
   constructor(private reg: McpRegistry) {}
   list(orgId?: string): McpApprovalView[] { return [...this.pending.values()].map((p) => p.view).filter((v) => !orgId || v.org_id === orgId); }
   get(id: string): McpApprovalView | null { return this.pending.get(id)?.view ?? null; }
-  /** 승인을 기다린다. 결과에 따라 허락 기록(팀 write = 처음 1회 허락, danger + auto = 그 항목만 자동) */
-  wait(w: Who, ask: Extract<GateResult, { ask: unknown }>['ask'], signal?: AbortSignal): { id: string; done: Promise<ApprovalChoice> } {
+  /** 승인을 기다린다 → 허락이면 'allow' */
+  wait(w: Who, ask: Extract<GateResult, { ask: unknown }>['ask'], signal?: AbortSignal): { id: string; done: Promise<'allow' | 'deny'> } {
     const id = newId('ma');
-    const view: McpApprovalView = { id, org_id: w.orgId, team_id: w.teamId, who: w.who, service: ask.service, label: ask.label, tool: ask.tool, cls: ask.cls, preview: ask.preview, created_at: nowIso() };
-    const done = new Promise<ApprovalChoice>((resolve) => {
-      this.pending.set(id, { view, grantKey: ask.grantKey, resolve });
+    const view: McpApprovalView = { id, org_id: w.orgId, team_id: w.teamId, who: w.who, service: ask.service, label: ask.label, tool: ask.tool, cls: ask.cls, preview: ask.preview, created_at: nowIso(), options: choicesFor(ask.cls) };
+    const done = new Promise<'allow' | 'deny'>((resolve) => {
+      this.pending.set(id, { view, grantKey: ask.grantKey, connId: ask.connId, session: ask.session, resolve });
       signal?.addEventListener('abort', () => { if (this.pending.has(id)) { this.pending.delete(id); bus.changed('mcp'); resolve('deny'); } }, { once: true });
     });
     bus.changed('mcp');
     return { id, done };
   }
-  answer(id: string, choice: ApprovalChoice, by: string): McpApprovalView | null {
+  /** 사람의 선택을 적용(허락 범위 저장은 조직별) */
+  answer(id: string, choice0: ApprovalChoice, by: string): McpApprovalView | null {
     const p = this.pending.get(id);
     if (!p) return null;
-    this.pending.delete(id);
+    let choice = norm(choice0);
     const v = p.view;
-    // 총괄은 매번 — 기록하지 않는다
-    if (v.who === 'team' && choice !== 'deny') {
-      if (v.cls === 'write') this.reg.grant(v.org_id, p.grantKey, 'first_ok', by);
-      else if (v.cls === 'danger' && choice === 'auto') this.reg.grant(v.org_id, p.grantKey, 'auto', by);
-    }
-    this.reg.record({ orgId: v.org_id, teamId: v.team_id, who: v.who }, p.grantKey.split(':')[0] ?? null, v.tool, v.cls, choice === 'deny' ? 'denied' : choice === 'auto' ? 'approved-auto' : 'approved', { preview: v.preview });
-    p.resolve(choice === 'auto' && (v.who === 'po' || v.cls !== 'danger') ? 'allow' : choice);
+    // 위험 항목에는 「이 작업 동안」「연결 전체」가 없다 → 이번만
+    if (v.cls === 'danger' && (choice === 'session' || choice === 'conn')) choice = 'once';
+    this.pending.delete(id);
+    const allow = choice !== 'deny' && choice !== 'deny_tool';
+    if (choice === 'tool') this.reg.grant(v.org_id, p.grantKey, 'auto', by);
+    else if (choice === 'conn') this.reg.grant(v.org_id, `${p.connId}:*`, 'conn', by);
+    else if (choice === 'deny_tool') this.reg.grant(v.org_id, p.grantKey, 'deny', by);
+    else if (choice === 'once' && v.who === 'team' && v.cls === 'write') this.reg.grant(v.org_id, p.grantKey, 'first_ok', by);
+    // 같은 작업(턴) 안에서 같은 도구는 다시 묻지 않는다(위험 제외) · 「이 작업 동안」은 그 연결의 쓰기 전부
+    if (allow && v.cls !== 'danger' && p.session) { p.session.items.add(p.grantKey); if (choice === 'session') p.session.conns.add(p.connId); }
+    this.reg.record({ orgId: v.org_id, teamId: v.team_id, who: v.who }, p.connId, v.tool, v.cls, allow ? `approved-${choice}` : `denied${choice === 'deny_tool' ? '-always' : ''}`, { preview: v.preview });
+    p.resolve(allow ? 'allow' : 'deny');
     bus.changed('mcp');
     return v;
   }

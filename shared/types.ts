@@ -46,9 +46,10 @@ export interface McpConnectionView {
 }
 /** 조직 브라우저(1-c): dedicated 전용 브라우저(조직별 프로필) · chrome 지금 쓰는 Chrome(확장) */
 export interface BrowserConfig { enabled: boolean; mode: 'dedicated' | 'chrome'; headless: boolean; chromeProfile: string | null; allowed: string[]; blocked: string[]; po: boolean }
-export interface McpGrantView { org_id: string; grant_key: string; level: 'first_ok' | 'auto'; granted_at: string; granted_by: string }
+/** first_ok 처음 1회 허락(팀) · auto 이 도구 항상 허락 · conn 이 연결 전체 항상 허락(위험 제외, 키는 <연결>:*) · deny 이 도구 항상 거절 */
+export interface McpGrantView { org_id: string; grant_key: string; level: 'first_ok' | 'auto' | 'conn' | 'deny'; granted_at: string; granted_by: string }
 /** 기다리는 승인(팀 카드·총괄 대화 카드) */
-export interface McpApprovalView { id: string; org_id: string; team_id: string | null; who: 'po' | 'team'; service: string; label: string; tool: string; cls: McpToolClass; preview: string; created_at: string }
+export interface McpApprovalView { id: string; org_id: string; team_id: string | null; who: 'po' | 'team'; service: string; label: string; tool: string; cls: McpToolClass; preview: string; created_at: string; /** 카드 선택지 */ options?: ('once' | 'session' | 'tool' | 'conn' | 'deny' | 'deny_tool')[] }
 
 export interface TeamTemplate {
   id: string;
@@ -536,6 +537,8 @@ export interface StateSnapshot {
   repos: RepoView[];
   scripts: ScriptView[];
   prErrors: Record<string, string>;
+  /** 기다리는 외부 연결 허락 카드(묶어서 답하기용) */
+  mcpApprovals?: McpApprovalView[];
   vapidPublicKey: string | null;
 }
 

@@ -291,18 +291,18 @@ function GhImport({ x }: { x: McpConnectionView }) {
 
 function Grants({ grants, conns, orgs, ro }: { grants: McpGrantView[]; conns: McpConnectionView[]; orgs: NonNullable<StateSnapshot['orgs']>; ro: boolean }) {
   if (!grants.length) return null;
-  const name = (key: string) => { const [id, ...rest] = key.split(':'); const c = conns.find((x) => x.id === id); return `${id === 'browser' ? t('브라우저') : c?.label ?? id} · ${rest.join(' · ')}`; };
+  const name = (key: string) => { const [id, ...rest] = key.split(':'); const c = conns.find((x) => x.id === id); const r = rest.join(' · '); return `${id === 'browser' ? t('브라우저') : c?.label ?? id} · ${r === '*' ? t('전체') : r}`; };
   const revoke = (g: McpGrantView) => act(async () => { await api('/api/mcp/grants', 'DELETE', { org_id: g.org_id, grant_key: g.grant_key }); await loadMcp(); }, t('되돌렸습니다 · 다음부터 다시 묻습니다'));
   return (
     <div className="panel mc-grants">
       <b>{t('허락·자동 승인한 항목')}</b>
-      <div className="small muted">{t('일반 쓰기는 처음 한 번 허락하면 자동 · 위험 항목은 「이 항목 자동 승인」을 고른 것만 자동 · 되돌리면 다음부터 다시 묻습니다')}</div>
+      <div className="small muted">{t('조직마다 따로 · 「연결 전체 항상 허락」도 위험 항목(결제·배포·SQL·삭제·임의 실행)은 매번 묻습니다 · 되돌리면 다음부터 다시 묻습니다')}</div>
       {grants.map((g) => (
         <div key={`${g.org_id}:${g.grant_key}`} className="mc-grant">
           <span className="org-dot sm" style={{ background: orgs.find((o) => o.id === g.org_id)?.color }} aria-hidden="true" />
           <span className="small">{orgs.find((o) => o.id === g.org_id)?.name}</span>
           <span className="mono small">{name(g.grant_key)}</span>
-          <span className="chip">{g.level === 'auto' ? t('자동 승인(위험 항목)') : t('처음 1회 허락')}</span>
+          <span className={`chip${g.level === 'deny' ? ' crit-t' : ''}`}>{t({ auto: '이 도구 항상 허락', conn: '이 연결 전체 항상 허락(위험 제외)', deny: '이 도구 항상 거절', first_ok: '처음 1회 허락' }[g.level])}</span>
           {!ro && <button className="btn" type="button" onClick={() => void revoke(g)}>{t('되돌리기')}</button>}
         </div>
       ))}
@@ -310,22 +310,39 @@ function Grants({ grants, conns, orgs, ro }: { grants: McpGrantView[]; conns: Mc
   );
 }
 
+/** 카드 선택지 이름 */
+export const CHOICE_LABEL: Record<NonNullable<McpApprovalView['options']>[number], string> = {
+  once: '이번만 허락', session: '이 작업 동안 허락', tool: '이 도구 항상 허락', conn: '이 연결 전체 항상 허락', deny: '거절', deny_tool: '이 도구 항상 거절',
+};
+const optionsOf = (a: McpApprovalView) => a.options ?? (a.cls === 'danger' ? ['once', 'tool', 'deny', 'deny_tool'] as const : ['once', 'session', 'tool', 'conn', 'deny', 'deny_tool'] as const);
+const answerOne = (id: string, choice: string) => act(async () => { await api(`/api/mcp/approvals/${id}`, 'POST', { choice }); await loadMcp(); });
+
 function Approvals({ list, snap }: { list: McpApprovalView[]; snap: StateSnapshot }) {
-  const answer = (id: string, choice: 'allow' | 'deny' | 'auto') => act(async () => { await api(`/api/mcp/approvals/${id}`, 'POST', { choice }); await loadMcp(); });
   return (
     <div className="panel mc-pending">
       <b>{t('기다리는 승인 {n}', { n: list.length })}</b>
+      {list.length > 1 && <ApprovalBatch list={list} />}
       {list.map((a) => (
         <div key={a.id} className="mc-ap">
           <div className="small">{a.who === 'po' ? t('총괄') : snap.teams.find((tm) => tm.id === a.team_id)?.name ?? a.team_id} · <b>{a.label}</b> · <span className="mono">{a.tool}</span> · <span className={`mc-tool ${a.cls}`}>{t(CLS_LABEL[a.cls])}</span></div>
           <pre className="mc-prev">{a.preview}</pre>
-          <div className="row">
-            <button className="btn primary" type="button" onClick={() => void answer(a.id, 'allow')}>{t('승인')}</button>
-            <button className="btn" type="button" onClick={() => void answer(a.id, 'deny')}>{t('거절')}</button>
-            {a.who === 'team' && a.cls === 'danger' && <button className="btn" type="button" onClick={() => void answer(a.id, 'auto')}>{t('이 항목 자동 승인')}</button>}
-          </div>
+          <div className="row">{optionsOf(a).map((o) => <button key={o} className={`btn${o === 'once' ? ' primary' : ''}`} type="button" onClick={() => void answerOne(a.id, o)}>{t(CHOICE_LABEL[o])}</button>)}</div>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** 허락 대기 카드가 여러 장이면 한 번에(위험 항목은 「이번만」으로 처리됨) */
+export function ApprovalBatch({ list }: { list: McpApprovalView[] }) {
+  if (list.length < 2) return null;
+  const all = (choice: 'once' | 'session' | 'deny') => act(async () => { await api('/api/mcp/approvals', 'POST', { ids: list.map((a) => a.id), choice }); await loadMcp(); }, choice === 'deny' ? t('모두 거절했습니다') : t('모두 허락했습니다'));
+  return (
+    <div className="mc-batch">
+      <span>{t('허락 대기 {n}건', { n: list.length })} · {[...new Set(list.map((a) => `${a.label} · ${a.tool}`))].slice(0, 3).join(', ')}{list.length > 3 ? ' …' : ''}</span>
+      <button className="btn primary" type="button" onClick={() => void all('once')}>{t('{n}건 모두 허락', { n: list.length })}</button>
+      {list.some((a) => a.cls !== 'danger') && <button className="btn" type="button" onClick={() => void all('session')} title={t('위험 항목은 이번만 허락')}>{t('이 작업 동안 모두 허락')}</button>}
+      <button className="btn" type="button" onClick={() => void all('deny')}>{t('모두 거절')}</button>
     </div>
   );
 }
@@ -334,5 +351,5 @@ function Approvals({ list, snap }: { list: McpApprovalView[]; snap: StateSnapsho
 export function McpActionButton({ href, label }: { href: string; label: string }) {
   const [, id, choice] = href.slice('action:'.length).split(':');
   const [done, setDone] = useState(false);
-  return <button type="button" className={`btn${choice === 'allow' ? ' primary' : ''}`} disabled={done} onClick={() => void act(async () => { await api(`/api/mcp/approvals/${id}`, 'POST', { choice }); setDone(true); }).catch(() => toast(t('이미 답했거나 없는 승인입니다'), 'info'))}>{label}</button>;
+  return <button type="button" className={`btn${choice === 'once' || choice === 'allow' ? ' primary' : ''}`} disabled={done} onClick={() => void act(async () => { await api(`/api/mcp/approvals/${id}`, 'POST', { choice }); setDone(true); }).catch(() => toast(t('이미 답했거나 없는 승인입니다'), 'info'))}>{label}</button>;
 }

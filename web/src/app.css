@@ -1427,3 +1427,5 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .mc-adv summary { cursor: pointer; }
 .mc-adv[open] { padding-bottom: 4px; }
 pre.mc-scopes { white-space: pre-wrap; max-height: 160px; overflow: auto; }
+.mc-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 14px; background: color-mix(in srgb, var(--warn) 10%, var(--surface)); border-bottom: 1px solid var(--line); font-size: 13px; }
+.mc-batch > span { flex: 1 1 200px; min-width: 0; }

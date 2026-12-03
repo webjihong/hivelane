@@ -1,4 +1,6 @@
 import { initServerI18n } from './i18n.ts';
+import { randomBytes } from 'node:crypto';
+import { st } from './i18n.ts';
 import { diskVersion, VERSION } from './version.ts';
 import { SERVER_EN } from './locales/en/index.ts';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
@@ -67,6 +69,8 @@ const runningSha = installKind() === 'source' ? headOf(selfRoot) : null;
 const mcpReg = new McpRegistry(store, process.env.HIVELANE_SECRETS === 'memory' ? memorySecrets() : mcpKeychain, `http://127.0.0.1:${cfg.port}/api/mcp/oauth/callback`);
 const browserHub = new BrowserHub(store, cfg.home);
 mcpReg.browser = browserHub;
+mcpReg.proxy = { base: `http://127.0.0.1:${cfg.port}`, secret: randomBytes(24).toString('hex') };
+mcpReg.onExpired = (c) => void notifier.send({ title: st('외부 연결 만료'), body: st('「{label}」 — 설정 › 연결에서 다시 로그인하세요', { label: c.label }), level: 'warn', url: '/#settings/connections', tag: `mcp-expired-${c.id}` });
 const mcp = { reg: mcpReg, approvals: new McpApprovals(mcpReg), browser: browserHub };
 const orch = new Orchestrator({ cfg, store, runner, slots, notifier, accounts, imageGen, selfRepo: runningSha ? { root: selfRoot, runningSha } : null, mcp });
 const search = new Search(store);

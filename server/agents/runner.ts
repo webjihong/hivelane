@@ -41,6 +41,8 @@ export interface TurnSpec {
   envMine?: boolean;
   /** 외부 MCP 도구(mcp__<연결>__…) 호출 전 확인 — 승인 카드를 기다릴 수 있다(hivelane 자체 도구는 제외) */
   mcpGate?: (tool: string, input: unknown, signal: AbortSignal) => Promise<{ allow: true } | { allow: false; reason: string }>;
+  /** 외부 MCP 도구 결과 확인(인증 실패면 갱신·만료 표시) → 모델에게 덧붙일 글 */
+  mcpAfter?: (tool: string, response: unknown) => Promise<string | null>;
   /** envMine 팀이 사용자 Claude Code 의 MCP 서버(설정·플러그인)를 쓸지 — 조직 옵션. 끄면 Hivelane 이 넘긴 서버만 */
   userMcp?: boolean;
   /** 사람 승인 뒤에만 실행하는 명령 패턴과 승인된 명령 확인(한 번 쓰면 소진) */
@@ -216,6 +218,12 @@ export class AgentRunner {
       const rel = handle.releases.get(id);
       if (rel) { rel(); handle.releases.delete(id); }
       store.endRun(id, input.hook_event_name === 'PostToolUseFailure' ? 'error' : 'ok');
+      const tool = (input as { tool_name?: string }).tool_name ?? '';
+      if (spec.mcpAfter && tool.startsWith('mcp__') && !tool.startsWith('mcp__hivelane__')) {
+        const resp = (input as { tool_response?: unknown; error?: unknown }).tool_response ?? (input as { error?: unknown }).error;
+        const note = await spec.mcpAfter(tool, resp).catch(() => null);
+        if (note) return { hookSpecificOutput: { hookEventName: input.hook_event_name as 'PostToolUse', additionalContext: note } };
+      }
       return {};
     };
     const hookTimeout = 24 * 3600;

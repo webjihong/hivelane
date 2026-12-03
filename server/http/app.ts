@@ -1,5 +1,5 @@
 import { VERSION } from '../version.ts';
-import type { McpApprovals, McpRegistry } from '../mcp/index.ts';
+import { CHOICE_LABEL, type McpApprovals, type McpRegistry } from '../mcp/index.ts';
 import { probe } from '../mcp/probe.ts';
 import { ghAccounts } from '../mcp/gh.ts';
 import type { BrowserHub } from '../mcp/browser.ts';
@@ -153,7 +153,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.get('/api/state', (c) => {
     const snap: StateSnapshot = {
       version: VERSION, update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings: store.getSettings(), resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(),
-      teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id) })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, vapidPublicKey: notifier.vapidPublicKey(),
+      teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id) })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, mcpApprovals: d.mcp?.approvals.list() ?? [], vapidPublicKey: notifier.vapidPublicKey(),
     };
     return c.json(snap);
   });
@@ -593,15 +593,28 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.put('/api/mcp/orgs/:org/:conn', async (c) => { localOnly(c); const b = await body(c, z.object({ enabled: z.boolean().optional(), po_enabled: z.boolean().optional() })); if (!store.getOrg(c.req.param('org'))) throw new HttpError(404, st('조직이 없습니다')); mcp().reg.setOrg(c.req.param('org'), c.req.param('conn'), b); return c.json({ ok: true }); });
   app.delete('/api/mcp/grants', async (c) => { localOnly(c); const b = await body(c, z.object({ org_id: z.string(), grant_key: z.string() })); return c.json({ ok: mcp().reg.revoke(b.org_id, b.grant_key) }); });
   // 승인 답은 휴대폰에서도(사람의 결정)
-  app.post('/api/mcp/approvals/:id', async (c) => {
-    const b = await body(c, z.object({ choice: z.enum(['allow', 'deny', 'auto']) }));
+  const choiceZ = z.object({ choice: z.enum(['once', 'session', 'tool', 'conn', 'deny', 'deny_tool', 'allow', 'auto']) });
+  /** 팀 카드는 팀 질문으로 답한다(기록·상태 정리) · 총괄 카드는 바로 */
+  const answerApproval = (id: string, choice: z.infer<typeof choiceZ>['choice']): boolean => {
     const m = mcp();
-    const v = m.approvals.get(c.req.param('id'));
-    if (!v) throw new HttpError(404, st('이미 답했거나 없는 승인입니다'));
-    // 팀 카드는 팀 질문으로 답한다(기록·상태를 같이 정리)
-    if (v.team_id) orch.answer(v.team_id, b.choice === 'auto' ? st('이 항목 자동 승인') : b.choice === 'allow' ? st('승인') : st('거절'));
-    else m.approvals.answer(v.id, b.choice, '사용자');
+    const v = m.approvals.get(id);
+    if (!v) return false;
+    const norm = choice === 'allow' ? 'once' : choice === 'auto' ? 'tool' : choice;
+    if (v.team_id) orch.answer(v.team_id, st(CHOICE_LABEL[norm]));
+    else m.approvals.answer(v.id, norm, '사용자');
+    return true;
+  };
+  app.post('/api/mcp/approvals/:id', async (c) => {
+    const b = await body(c, choiceZ);
+    if (!answerApproval(c.req.param('id'), b.choice)) throw new HttpError(404, st('이미 답했거나 없는 승인입니다'));
     return c.json({ ok: true });
+  });
+  // 쌓인 허락 카드 묶어서 답하기(「N건 모두 허락」)
+  app.post('/api/mcp/approvals', async (c) => {
+    const b = await body(c, z.object({ ids: z.array(z.string().max(40)).min(1).max(100), choice: z.enum(['once', 'session', 'deny']) }));
+    let n = 0;
+    for (const id of b.ids) if (answerApproval(id, b.choice)) n++;
+    return c.json({ ok: true, answered: n });
   });
 
   /* ---------- 조직(워크스페이스) ---------- */
@@ -803,6 +816,36 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.post('/api/terminals', async (c) => { const b = await body(c, z.object({ groupId: z.string().max(40), presetId: z.string().max(50).optional(), name: z.string().max(60).optional(), cols: z.number().int().optional(), rows: z.number().int().optional() })); return c.json(await term().create(b)); });
   app.put('/api/terminals/:id', async (c) => { const b = await body(c, z.object({ name: z.string().min(1).max(60) })); return c.json(term().rename(c.req.param('id'), b.name)); });
   app.delete('/api/terminals/:id', (c) => { term().close(c.req.param('id')); return c.json({ ok: true }); });
+
+  /* ---------- 외부 MCP 로컬 프록시 ---------- */
+  // 세션 → Hivelane → MCP 서버. 요청마다 지금 토큰을 넣고(재로그인·갱신이 떠 있는 세션에도 바로 반영), 401 이면 한 번 갱신해 다시 보낸다.
+  // 맥 로컬 포트에서만, 서버가 세션에 준 비밀 헤더가 있어야 쓴다(토큰은 세션에 넘기지 않는다).
+  app.all('/mcp-proxy/:id', async (c) => {
+    if (c.env?.incoming?.socket?.localPort === cfg.remotePort) return c.text('forbidden', 403);
+    const m = d.mcp;
+    if (!m || !m.reg.proxyOk(c.req.header('x-hivelane-proxy'))) return c.text('forbidden', 403);
+    const id = c.req.param('id');
+    const method = c.req.method;
+    const reqBody = method === 'GET' || method === 'HEAD' || method === 'DELETE' ? undefined : await c.req.arrayBuffer();
+    const send = async () => {
+      const up = await m.reg.upstream(id);
+      if (!up) return null;
+      const h = new Headers();
+      for (const k of ['content-type', 'accept', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id']) { const v = c.req.header(k); if (v) h.set(k, v); }
+      if (up.auth) h.set('authorization', up.auth);
+      return fetch(up.url, { method, headers: h, body: reqBody, signal: c.req.raw.signal });
+    };
+    let res = await send().catch(() => null);
+    if (res && res.status === 401) {
+      await res.body?.cancel().catch(() => {});
+      res = (await m.reg.retryAuth(id)) ? await send().catch(() => null) : null;
+    }
+    if (!res) return c.json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: st('연결이 만료됐습니다. 설정 › 연결에서 다시 로그인하세요.') } }, 401);
+    if (res.status === 401) m.reg.markExpired(id);
+    const out = new Headers();
+    for (const k of ['content-type', 'mcp-session-id', 'cache-control', 'www-authenticate']) { const v = res.headers.get(k); if (v) out.set(k, v); }
+    return new Response(res.body, { status: res.status, headers: out });
+  });
 
   /* ---------- 화면 ---------- */
   if (existsSync(cfg.webDist)) {

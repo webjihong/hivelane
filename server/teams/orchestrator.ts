@@ -8,7 +8,7 @@ import { bus } from '../bus.ts';
 import { logger } from '../log.ts';
 import type { Notice, Notifier } from '../notify/index.ts';
 import { leadNotify, leadOwned, queueFallback } from '../notify/route.ts';
-import { roleAccess, type GateResult, type McpApprovals, type McpRegistry, type SessionMcp, type Who } from '../mcp/index.ts';
+import { CHOICE_LABEL, choicesFor, roleAccess, type ApprovalChoice, type GateResult, type McpApprovals, type McpRegistry, type SessionMcp, type Who } from '../mcp/index.ts';
 import { beginJob, endJob, estimateNudge, markCurrent, planEstimates, planJob, reportProgress } from '../progress.ts';
 import { addWorktree, collectChanges, isGoneWorktreeError, prepareDeps, pruneWorktrees, removeWorktree, slug } from '../projects/git.ts';
 import { saveWorktreePatch } from '../projects/archive.ts';
@@ -267,6 +267,7 @@ export class Orchestrator {
       mcpServers: { ...(spec.mcpServers ?? {}), ...ext.servers },
       allowedTools: [...spec.allowedTools, ...ext.allowed],
       systemAppend: spec.systemAppend + ext.note,
+      ...(ext.after ? { mcpAfter: ext.after } : {}),
       mcpGate: async (tool, input, signal) => {
         const wait = await ext.before?.(tool, signal);
         if (wait) return { allow: false, reason: wait };
@@ -286,7 +287,7 @@ export class Orchestrator {
     const pend = this.deps.mcp!.approvals.wait(w, { ...ask, preview: shot ? `${ask.preview}\n[shot] ${shot}` : ask.preview }, signal);
     const danger = ask.cls === 'danger';
     const text = st('외부 연결 「{label}」에서 `{tool}` 을(를) 실행해도 될까요?{danger}\n\n{preview}', { label: ask.label, tool: ask.tool, danger: danger ? st(' (위험 항목 · 매번 승인)') : st(' (처음 한 번 허락하면 다음부터 자동)'), preview: '```\n' + ask.preview + '\n```' }) + (shot ? `\n\n[${st('지금 화면 보기')}](/api/mcp/browser/${encodeURIComponent(w.orgId)}/shots/${shot})` : '');
-    const options = danger ? [st('승인'), st('거절'), st('이 항목 자동 승인')] : [st('승인'), st('거절')];
+    const options = choicesFor(ask.cls).map((c) => st(CHOICE_LABEL[c]));
     const prev = store.getTeam(teamId);
     store.updateTeam(teamId, { state: 'waiting_human', question: JSON.stringify({ text, options, asked_at: nowIso(), kind: 'mcp', approval_id: pend.id }) });
     store.addMessage({ team_id: teamId, from_label: 'PM', to_label: '사용자', kind: 'question', body: text });
@@ -846,7 +847,9 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const q = parseJson<{ kind?: string; command?: string; tools?: string[]; approval_id?: string } | null>(team.question, null);
     // 외부 연결 승인 카드: 도구 호출이 기다리고 있다(턴은 도는 중) → 답만 넘긴다
     if (q?.kind === 'mcp' && q.approval_id && this.deps.mcp) {
-      const choice = isOpt(text, '이 항목 자동 승인') || text.includes('자동') ? 'auto' : isOpt(text, '승인') || /^(승인|허락|ok|yes|approve)/i.test(text.trim()) ? 'allow' : 'deny';
+      // 카드 선택지(이번만·이 작업 동안·이 도구 항상·이 연결 전체 항상·거절·이 도구 항상 거절) — 예전 「승인·이 항목 자동 승인」도 받는다
+      const picked = (Object.keys(CHOICE_LABEL) as (keyof typeof CHOICE_LABEL)[]).find((k) => isOpt(text, CHOICE_LABEL[k]));
+      const choice: ApprovalChoice = picked ?? (isOpt(text, '이 항목 자동 승인') ? 'tool' : isOpt(text, '승인') || /^(승인|허락|ok|yes|approve)/i.test(text.trim()) ? 'once' : 'deny');
       // 승인 답은 「지시」가 아니다(알림 라우팅의 마지막 지시한 쪽을 바꾸지 않게 kind=approval)
       store.addMessage({ team_id: teamId, from_label: by === '총괄' ? 'PO' : '사용자', to_label: 'PM', kind: 'approval', body: text });
       store.addDecision(teamId, by === '총괄' ? 'agent' : 'user', 'answer', truncate(text, 200));

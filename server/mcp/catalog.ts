@@ -42,7 +42,7 @@ export const CATALOG: CatalogEntry[] = [
   {
     service: 'make', name: 'Make', category: 'workflow', transport: 'http', url: 'https://mcp.make.com', auth: 'oauth', tokenOk: true, tokenHint: 'Make MCP 토큰(Profile › API/MCP)', docs: 'https://developers.make.com/mcp-server/connect-using-oauth',
     // 시나리오 실행은 무엇이든 할 수 있으니 위험
-    danger: /run|execute|trigger|scenario|delete/i, phase: 1,
+    danger: /(_run$|run_|execute|replay|delete|trigger)/i, phase: 1,
   },
   { service: 'gdrive', name: 'Google Drive', category: 'comm', transport: 'http', url: 'https://drivemcp.googleapis.com/mcp/v1', auth: 'oauth-app', docs: 'https://developers.google.com/workspace/guides/configure-mcp-servers', phase: 2 },
   { service: 'gmail', name: 'Gmail', category: 'comm', transport: 'http', url: 'https://gmailmcp.googleapis.com/mcp/v1', auth: 'oauth-app', docs: 'https://developers.google.com/workspace/gmail/api/reference/mcp', danger: /send|delete/i, phase: 2 },

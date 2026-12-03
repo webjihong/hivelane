@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { TeamProgress } from './Progress.tsx';
+import { ApprovalBatch } from './Connections.tsx';
 import { NewBelow, useStickToBottom } from './stick.tsx';
 import type { StateSnapshot, TeamDetail, TeamView } from '../../shared/types.ts';
 import { ChatInput } from './ChatInput.tsx';
@@ -122,6 +123,7 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
       <section className="tc-main">
         <Head tm={tm} snap={snap} detail={detail} />
         <TeamProgress tm={tm} />
+        <ApprovalBatch list={(snap.mcpApprovals ?? []).filter((a) => a.team_id === tm.id)} />
         <div className="tc-scroll">
         <div className="tc-body" ref={bodyRef} onScroll={sb.onScroll}>
           {tm.lifetime === 'standing' && msgs.length === 0 && <div className="tc-sys">{t('상시 지시서에 따라 대기 중입니다. 아래에 바로 지시하세요.')}</div>}

@@ -23,7 +23,7 @@ import { readPatch } from '../projects/archive.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG } from '../store.ts';
 import { linkProposal, linkTeam, type XorgLink } from '../xorg.ts';
 import { clearFallback, leadNotify } from '../notify/route.ts';
-import type { McpApprovals, McpRegistry, SessionMcp } from '../mcp/index.ts';
+import { CHOICE_LABEL, choicesFor, type McpApprovals, type McpRegistry, type SessionMcp } from '../mcp/index.ts';
 import { progressView } from '../progress.ts';
 import { join } from 'node:path';
 import type { AccountManager } from '../accounts.ts';
@@ -201,7 +201,7 @@ export class PoAgent {
       const extNote = ext && Object.keys(ext.servers).length ? `${ext.note}\n- 총괄은 기본으로 읽기만 한다. 쓰기(보내기·만들기·고치기)는 할 때마다 사용자 허락 카드가 뜬다. 쓰기가 많은 일은 팀에 맡긴다.` : '';
       const res = await this.deps.runner.runTurn({
         agent: store.poAgent(this.orgId)!, team: null, prompt: resume ? prompt : this.bootstrap() + prompt, cwd: this.workDir(), systemAppend: prompted + extNote,
-        ...(ext && Object.keys(ext.servers).length ? { mcpGate: (tool: string, input: unknown, signal: AbortSignal) => this.gateExternal(ext, tool, input, signal) } : {}),
+        ...(ext && Object.keys(ext.servers).length ? { mcpGate: (tool: string, input: unknown, signal: AbortSignal) => this.gateExternal(ext, tool, input, signal), ...(ext.after ? { mcpAfter: ext.after } : {}) } : {}),
         allowedTools: ['Read', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', ...PO_TOOL_NAMES, ...(ext?.allowed ?? [])], additionalDirectories: [...projects.map((p) => p.path), cfg.uploadsDir], writableRoots: [this.workDir()],
         blockedPatterns: [...PO_GIT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY,
         mcpServers: { hivelane: poMcpServer(impl), ...(ext?.servers ?? {}) }, toolsImpl: impl, settingSources: [], resume, env: bound?.env, label: 'PO', priority: 'urgent', standing: true,
@@ -273,7 +273,7 @@ export class PoAgent {
     this.chat({
       role: 'event', tone: 'warn',
       body: st('총괄이 외부 연결 「{label}」에서 `{tool}` 을(를) 실행하려 합니다{danger}. 허락할까요?\n\n{preview}', { label: g.ask.label, tool: g.ask.tool, danger: g.ask.cls === 'danger' ? st(' (위험 항목)') : '', preview: '```\n' + g.ask.preview + '\n```' }),
-      links: [{ label: st('허락'), href: `action:mcp:${pend.id}:allow` }, { label: st('거절'), href: `action:mcp:${pend.id}:deny` }, ...(shot ? [{ label: st('지금 화면 보기'), href: `/api/mcp/browser/${encodeURIComponent(this.orgId)}/shots/${shot}` }] : [])],
+      links: [...choicesFor(g.ask.cls).map((c) => ({ label: st(CHOICE_LABEL[c]), href: `action:mcp:${pend.id}:${c}` })), ...(shot ? [{ label: st('지금 화면 보기'), href: `/api/mcp/browser/${encodeURIComponent(this.orgId)}/shots/${shot}` }] : [])],
     });
     leadNotify(this.deps.store, this.deps.notifier, this.orgId, { title: st('외부 연결 승인 필요'), body: `${g.ask.label} · ${g.ask.tool}`, level: 'crit', url: `/?org=${this.orgId}#po`, tag: `mcp-${this.orgId}` });
     const choice = await pend.done;
