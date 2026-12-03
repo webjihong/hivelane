@@ -40,7 +40,7 @@ describe('오케스트레이터', () => {
   it('제안 승인 → worktree·의존성 링크 → 계획·구현·보고 → 완료, 변경 수집', async () => {
     const env = setup(async (spec) => {
       const t = tools(spec);
-      t.setPlan(['add 를 더하기로', '테스트']);
+      t.setPlan(['add 를 더하기로', '테스트'], [5, 3]);
       t.setStage(1);
       writeFileSync(join(spec.cwd, 'app', 'index.js'), 'export const add = (a, b) => a + b;\n');
       writeFileSync(join(spec.cwd, 'app', 'add.test.js'), 'test\n');

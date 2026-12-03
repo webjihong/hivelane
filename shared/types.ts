@@ -158,6 +158,8 @@ export interface TeamProgressView {
   wait_min: number;
   /** AI 예상 10분 이상 또는 실제 10분 넘게 일함 */
   worthy: boolean;
+  /** 예상이 빠진 단계를 과거 실측(없으면 5분)으로 채운 임시 예상 */
+  provisional?: boolean;
 }
 
 export interface TeamView {

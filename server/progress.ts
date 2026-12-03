@@ -5,7 +5,7 @@
  */
 import { bus } from './bus.ts';
 import type { Store, TeamRow } from './store.ts';
-import { computeProgress, parseEstMin, progressWorthy, type ProgPhase, type ProgStep } from '../shared/progress.ts';
+import { computeProgress, NOMINAL_STEP_MIN, parseEstMin, progressWorthy, type ProgPhase, type ProgStep } from '../shared/progress.ts';
 import type { TeamProgressView } from '../shared/types.ts';
 import { nowIso, truncate } from './util.ts';
 
@@ -22,19 +22,53 @@ export function beginJob(store: Store, team: TeamRow, title: string, now = Date.
   const ts = nowIso();
   store.db.prepare(`INSERT INTO team_progress (team_id, title, started_at, planned_at, done_at, status, active_ms, run_since, shown, reported, note, reported_at, cost_start, updated_at)
     VALUES (@id, @title, @ts, NULL, NULL, NULL, 0, @rs, 0, NULL, NULL, NULL, @cost, @ts)
-    ON CONFLICT(team_id) DO UPDATE SET title = @title, started_at = @ts, planned_at = NULL, done_at = NULL, status = NULL, active_ms = 0, run_since = @rs, shown = 0, reported = NULL, note = NULL, reported_at = NULL, cost_start = @cost, updated_at = @ts`)
+    ON CONFLICT(team_id) DO UPDATE SET title = @title, started_at = @ts, planned_at = NULL, done_at = NULL, status = 'fresh', active_ms = 0, run_since = @rs, shown = 0, reported = NULL, note = NULL, reported_at = NULL, cost_start = @cost, updated_at = @ts`)
     .run({ id: team.id, title: truncate(title.trim(), 200), ts, rs: team.state === 'running' ? now : null, cost: team.cost_usd });
   bus.changed('team');
   return estimateBasis(store, team.org_id ?? null, title);
 }
 
+/**
+ * 이 일의 할 일 목록으로 볼 수 있나: 이번 일에서 set_plan 했거나, 이 기능 전부터 이어 하는 일(지난 일 기록 없음 · status 가 'fresh' 가 아님)에 남은 할 일이 있을 때.
+ * 지난 일이 끝난 뒤 새로 시작한 일(status 'fresh')은 새 계획 전까지 지난 목록을 쓰지 않는다.
+ */
+function listInUse(r: Row, list: { done: boolean }[]): boolean {
+  return !!r.planned_at || (!r.done_at && r.status !== 'fresh' && list.some((s) => !s.done));
+}
+
+/** set_plan 의 단계별 AI 예상 분: est_min 또는 할 일 글의 「~N분」. 하나라도 없으면 그 번호들을 돌려준다(도구가 거절) */
+export function planEstimates(items: string[], est?: (number | null)[]): { ests: (number | null)[]; missing: number[] } {
+  const ests = items.map((t, i) => (est?.[i] != null && est[i]! > 0 ? est[i]! : parseEstMin(t)));
+  return { ests, missing: ests.flatMap((e, i) => (e == null || !(e > 0) ? [i] : [])) };
+}
+
 /** set_plan: 단계와 단계별 AI 예상 분. 다시 계획해도 표시 값은 줄지 않는다 */
 export function planJob(store: Store, team: TeamRow, items: string[], est?: (number | null)[], now = Date.now()): void {
-  if (!row(store, team.id) || row(store, team.id)!.done_at) beginJob(store, team, items[0] ?? team.name, now);
-  const ests = items.map((t, i) => (est?.[i] != null && est[i]! > 0 ? est[i]! : parseEstMin(t)));
+  const fresh = !row(store, team.id) || !!row(store, team.id)!.done_at;
+  // 같은 일 안에서 다시 계획하면(예상 채우기·단계 추가) 이미 끝낸 같은 할 일은 끝낸 채로 둔다
+  const key = (t: string) => t.replace(/\(?\s*(?:AI\s*)?[~약≈]?\s*\d+(?:\.\d+)?\s*(?:분|min)\s*\)?/gi, '').replace(/\s+/g, ' ').trim();
+  const doneBefore = fresh ? new Set<string>() : new Set(store.checklist(team.id).filter((s) => s.done).map((s) => key(s.text)));
+  if (fresh) beginJob(store, team, items[0] ?? team.name, now);
+  const { ests } = planEstimates(items, est);
   store.setChecklist(team.id, items, ests);
+  items.forEach((t, i) => { if (doneBefore.has(key(t))) store.checkItem(team.id, i, true); });
   store.db.prepare('UPDATE team_progress SET planned_at = ?, updated_at = ? WHERE team_id = ?').run(nowIso(), nowIso(), team.id);
   markCurrent(store, team.id, now);
+}
+
+/**
+ * 예상 없는 계획(예전 계획·재시작 전부터 이어 하는 일)으로 일하는 중이면, 이 일에서 한 번만 PM 에게 채우라고 알릴 글.
+ * (작업 방해 최소: 다음 턴 프롬프트에 한 줄 붙이고, 같은 일에선 다시 알리지 않는다)
+ */
+export function estimateNudge(store: Store, teamId: string): string | null {
+  const r = row(store, teamId);
+  if (!r || r.done_at) return null;
+  const list = store.checklist(teamId);
+  if (!listInUse(r, list) || !list.some((s) => !s.done && !(s.est_min! > 0))) return null;
+  const flag = `est-nudge:${teamId}:${r.started_at}`;
+  if (store.getKv<boolean>(flag, false)) return null;
+  store.setKv(flag, true);
+  return '[플랫폼] 지금 계획에 단계별 AI 예상 분이 빠져 있다. 하던 일을 계속하되, 다음 단계로 넘어가기 전에 같은 할 일 목록으로 set_plan 을 다시 호출해 단계마다 AI 예상 분(est_min)을 채워라(이미 끝낸 같은 할 일은 끝낸 채로 남는다). 사람 작업일이 아니라 AI 가 실제로 일하는 분이다.';
 }
 
 /** 할 일 체크 뒤: 새 「지금 단계」에 시작 시각(일한 시간 기준)을 찍는다 */
@@ -90,6 +124,13 @@ function phaseOf(team: TeamRow, r: Row): ProgPhase {
   return 'wait';
 }
 
+/** 단계당 AI 분(과거 실측): 이 팀 → 이 조직 → 없으면 NOMINAL_STEP_MIN */
+export function perStepMin(store: Store, team: TeamRow): number {
+  const q = (where: string, arg: string | null) => store.db.prepare(`SELECT sum(ai_min) m, sum(steps) n FROM (SELECT ai_min, steps FROM work_runs WHERE ${where} AND steps > 0 ORDER BY id DESC LIMIT 30)`).get(arg) as { m: number | null; n: number | null };
+  for (const r of [q('team_id = ?', team.id), q("coalesce(org_id, '') = coalesce(?, '')", team.org_id ?? null)]) if (r.m && r.n) return Math.max(1, Math.round((r.m / r.n) * 10) / 10);
+  return NOMINAL_STEP_MIN;
+}
+
 /** 분당 비용(최근 실측) */
 function costPerMin(store: Store, orgId: string | null): number | null {
   const r = store.db.prepare('SELECT sum(cost_usd) c, sum(ai_min) m FROM (SELECT cost_usd, ai_min FROM work_runs WHERE coalesce(org_id, \'\') = coalesce(?, \'\') AND ai_min >= 1 ORDER BY id DESC LIMIT 50)').get(orgId) as { c: number | null; m: number | null };
@@ -101,7 +142,12 @@ export function progressView(store: Store, team: TeamRow, now = Date.now()): Tea
   const r = row(store, team.id);
   if (!r) return null;
   const active = activeOf(r, now);
-  const steps: ProgStep[] = r.planned_at ? store.checklist(team.id).map((s) => ({ text: s.text, done: s.done, est_min: s.est_min, act_start: s.act_start })) : [];
+  // 계획이 없더라도(재시작 전부터 이어 하는 일 등) 남은 할 일이 있으면 그 목록으로 보여 준다
+  const list = store.checklist(team.id);
+  const useList = listInUse(r, list);
+  // 예상이 빠진 단계는 임시 예상(이 팀 → 이 조직 과거 실측의 단계당 평균, 없으면 5분)
+  const guess = useList && list.some((s) => !(s.est_min! > 0)) ? perStepMin(store, team) : null;
+  const steps: ProgStep[] = useList ? list.map((s) => ({ text: s.text, done: s.done, est_min: s.est_min! > 0 ? s.est_min : guess, act_start: s.act_start })) : [];
   const phase = phaseOf(team, r);
   const out = computeProgress({ steps, activeMs: active, shown: r.shown, reported: r.reported, phase });
   if (!r.done_at && out.pct > r.shown) store.db.prepare('UPDATE team_progress SET shown = ? WHERE team_id = ?').run(out.pct, team.id);
@@ -113,6 +159,7 @@ export function progressView(store: Store, team: TeamRow, now = Date.now()): Tea
     est_total_min: out.estTotalMin, est_cost: cpm != null && out.estTotalMin ? Math.round(cpm * out.estTotalMin * 100) / 100 : null,
     wait_min: Math.round(Math.max(0, end - Date.parse(r.started_at) - active) / 60_000),
     worthy: progressWorthy(out.estTotalMin, active),
+    provisional: guess != null,
   };
 }
 

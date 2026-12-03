@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeProgress, parseEstMin, progressWorthy, type ProgStep } from '../shared/progress.ts';
-import { beginJob, endJob, estimateBasis, markCurrent, planJob, progressView, reportProgress, restartClocks } from '../server/progress.ts';
+import { beginJob, endJob, estimateBasis, estimateNudge, markCurrent, planEstimates, planJob, progressView, reportProgress, restartClocks } from '../server/progress.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY } from '../server/store.ts';
 import { makeRepo, testEnv } from './helpers.ts';
 
@@ -103,5 +103,58 @@ describe('진행률 기록(DB) · 사람 기다림에서 시간 보간 정지 ·
     // 새 지시 → 새 일(표시 값 0 부터)
     beginJob(store, store.getTeam(team.id)!, '다음 일', t0 + 20 * MIN);
     expect(progressView(store, store.getTeam(team.id)!, t0 + 20 * MIN)!.pct).toBe(0);
+  });
+});
+
+describe('계획에는 항상 단계별 AI 예상 분(플랫폼 강제)', () => {
+  it('est 누락은 거절, 「~N분」 표기는 인정', () => {
+    expect(planEstimates(['조사', '구현'], [3]).missing).toEqual([1]);
+    expect(planEstimates(['조사 (AI ~3분)', '구현 ~12분']).missing).toEqual([]);
+    expect(planEstimates(['조사', '구현'], [3, 0]).missing).toEqual([1]);
+  });
+
+  it('예상 없는 계획은 임시 예상(과거 실측 단계당 평균, 없으면 5분)으로 바로 보여 주고 「임시 예상」 표시', () => {
+    const { store, team } = env();
+    store.updateTeam(team.id, { state: 'running' });
+    beginJob(store, store.getTeam(team.id)!, '예전 계획', Date.now());
+    // 예전 방식(예상 없이) 목록
+    store.setChecklist(team.id, ['a', 'b', 'c']);
+    store.db.prepare('UPDATE team_progress SET planned_at = ? WHERE team_id = ?').run(new Date().toISOString(), team.id);
+    const v = progressView(store, store.getTeam(team.id)!)!;
+    expect(v.provisional).toBe(true);
+    expect(v.est_total_min).toBe(15); // 실측 없음 → 단계당 5분
+    expect(v.worthy).toBe(true);
+    // 실측이 있으면 그 단계당 평균
+    store.db.prepare("INSERT INTO work_runs (team_id, org_id, project_id, title, est_min, ai_min, wait_min, cost_usd, steps, status, started_at, finished_at) VALUES (?, ?, NULL, 'x', 10, 16, 0, 1, 4, 'done', '', '')").run(team.id, team.org_id);
+    expect(progressView(store, store.getTeam(team.id)!)!.est_total_min).toBe(12); // 4분 × 3
+  });
+
+  it('재시작 전부터 이어 하는 일(계획 기록 없음)도 남은 할 일이 있으면 체크리스트 + 보정값 하한으로 표시 · PM 에게 한 번만 채우라고 알림', () => {
+    const { store, team } = env();
+    store.setChecklist(team.id, ['a', 'b', 'c', 'd']); // 기능 전 계획
+    store.checkItem(team.id, 0, true); store.checkItem(team.id, 1, true);
+    store.updateTeam(team.id, { state: 'running' });
+    beginJob(store, store.getTeam(team.id)!, '이어 하는 일', Date.now());
+    reportProgress(store, team.id, 80, '거의 끝');
+    const v = progressView(store, store.getTeam(team.id)!)!;
+    expect(v.steps).toHaveLength(4);
+    expect(v.pct).toBe(80);
+    expect(v.provisional).toBe(true);
+    expect(estimateNudge(store, team.id)).toContain('set_plan');
+    expect(estimateNudge(store, team.id)).toBeNull(); // 같은 일에선 한 번만
+    // 예상을 채워 다시 계획하면 이미 끝낸 같은 할 일은 끝낸 채로
+    planJob(store, store.getTeam(team.id)!, ['a', 'b', 'c', 'd', 'e'], [2, 2, 2, 2, 2]);
+    expect(store.checklist(team.id).map((s) => s.done)).toEqual([true, true, false, false, false]);
+    expect(progressView(store, store.getTeam(team.id)!)!.provisional).toBe(false);
+  });
+
+  it('지난 일이 끝난 뒤 새 일은 새 계획 전까지 지난 목록을 쓰지 않는다', () => {
+    const { store, team } = env();
+    beginJob(store, team, '첫 일');
+    planJob(store, store.getTeam(team.id)!, ['a', 'b'], [5, 5]);
+    endJob(store, store.getTeam(team.id)!, 'done');
+    beginJob(store, store.getTeam(team.id)!, '둘째 일');
+    expect(progressView(store, store.getTeam(team.id)!)!.steps).toHaveLength(0);
+    expect(estimateNudge(store, team.id)).toBeNull();
   });
 });

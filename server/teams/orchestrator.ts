@@ -8,7 +8,7 @@ import { bus } from '../bus.ts';
 import { logger } from '../log.ts';
 import type { Notice, Notifier } from '../notify/index.ts';
 import { leadNotify, leadOwned, queueFallback } from '../notify/route.ts';
-import { beginJob, endJob, markCurrent, planJob, reportProgress } from '../progress.ts';
+import { beginJob, endJob, estimateNudge, markCurrent, planEstimates, planJob, reportProgress } from '../progress.ts';
 import { addWorktree, collectChanges, isGoneWorktreeError, prepareDeps, pruneWorktrees, removeWorktree, slug } from '../projects/git.ts';
 import { saveWorktreePatch } from '../projects/archive.ts';
 import { effectiveBlocked, GH_RELEASE_APPROVAL, splitApproval, type AgentRow, type Store, type TeamRow } from '../store.ts';
@@ -331,6 +331,7 @@ export class Orchestrator {
         const task = this.deps.store.getTask(team.task_id);
         const basis = beginJob(this.deps.store, team, (asked || task?.title || prompt).slice(0, 300));
         if (basis) prompt = `${prompt}\n\n${basis}`;
+        else { const nudge = estimateNudge(this.deps.store, teamId); if (nudge) prompt = `${prompt}\n\n${nudge}`; }
       }
     } catch (e) { log.warn('진행률 시작 실패', e); }
     l.loop = this.loop(teamId, prompt).catch((e) => {
@@ -516,7 +517,11 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const { store } = this.deps;
     const l = this.L(teamId);
     return {
-      setPlan: (items, est) => { planJob(store, store.getTeam(teamId)!, items, est); store.addSummary({ team_id: teamId, stage: '기획', body: items.map((x, i) => `${i}. ${x}`).join('\n') }); return `할 일 ${items.length}개를 정했다.`; },
+      setPlan: (items, est) => {
+        const { missing } = planEstimates(items, est);
+        // 계획에는 항상 단계별 AI 예상 분(플랫폼 강제) — 빠지면 거절하고 되돌려 보낸다
+        if (missing.length) return `거절: ${missing.map((i) => `${i}번`).join(', ')} 단계에 AI 예상 분이 없다. 단계마다 AI 예상 분을 넣어 다시 set_plan 해라(est_min 배열 또는 할 일 글에 「~N분」). 사람 작업일이 아니라 AI 가 실제로 일하는 분이다. 과거 실측 근거가 있으면 참고한다.`;
+        planJob(store, store.getTeam(teamId)!, items, est); store.addSummary({ team_id: teamId, stage: '기획', body: items.map((x, i) => `${i}. ${x}`).join('\n') }); return `할 일 ${items.length}개를 정했다.`; },
       reportProgress: (pct, doing) => reportProgress(store, teamId, pct, doing),
       checkItem: (index, done) => (store.checkItem(teamId, index, done) && (markCurrent(store, teamId), true) ? `${index}번을 ${done ? '완료' : '미완료'}로 표시했다.` : `${index}번 할 일이 없다.`),
       setStage: (stage) => { store.updateTeam(teamId, { stage }); return `단계를 ${['기획', '구현', '검사', '보고'][stage]}(으)로 바꿨다.`; },

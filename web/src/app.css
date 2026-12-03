@@ -1381,3 +1381,4 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .pg-team { padding: 6px 10px; }
   .pg-sub, .pg-steps { padding-left: 0; }
 }
+.pg-guess { display: inline-block; font-size: 11px; padding: 0 5px; margin-right: 6px; border: 1px dashed var(--muted); border-radius: 4px; color: var(--muted); }

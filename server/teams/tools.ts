@@ -61,7 +61,7 @@ export function imageMcpServer(gen: (req: ImageRequest) => Promise<string>) {
 export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: string; name: string }[]; readableTeams: boolean; approval?: boolean; image?: boolean }) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- SDK 가 도구 배열을 any 스키마로 받는다
   const tools: SdkMcpToolDefinition<any>[] = [
-    T('set_plan', '할 일 목록(완료 기준 포함)과 단계별 AI 예상 분을 정한다. 기존 목록을 바꾼다. 예상은 사람 작업일이 아니라 AI 가 실제로 일하는 분으로 쓴다.', {
+    T('set_plan', '할 일 목록(완료 기준 포함)과 단계별 AI 예상 분을 정한다. 기존 목록을 바꾼다. 모든 단계에 AI 예상 분이 있어야 한다(est_min 또는 할 일 글의 「~N분」, 없으면 거절). 예상은 사람 작업일이 아니라 AI 가 실제로 일하는 분이다.', {
       items: z.array(z.string()).min(1).describe('할 일. 완료 기준이 보이게 쓴다'),
       est_min: z.array(z.number().min(0).max(1440)).optional().describe('items 와 같은 순서의 단계별 AI 예상 분(예: [3, 12, 5])'),
     }, async (a) => text(impl.setPlan(a.items, a.est_min))),
