@@ -31,6 +31,7 @@ import { flushPendingDeploys, headOf } from './xorg.ts';
 import { restartClocks } from './progress.ts';
 import { McpApprovals, McpRegistry } from './mcp/index.ts';
 import { mcpKeychain, memorySecrets } from './mcp/secrets.ts';
+import { BrowserHub } from './mcp/browser.ts';
 import { ImageGen } from './imagegen.ts';
 import { findTmux, realTmux, TerminalManager } from './terminals.ts';
 import { attachTerminalWs } from './http/termws.ts';
@@ -64,7 +65,9 @@ const imageGen = new ImageGen({ store, onChange: () => bus.emitEvent({ type: 'st
 const selfRoot = join(import.meta.dirname, '..');
 const runningSha = installKind() === 'source' ? headOf(selfRoot) : null;
 const mcpReg = new McpRegistry(store, process.env.HIVELANE_SECRETS === 'memory' ? memorySecrets() : mcpKeychain, `http://127.0.0.1:${cfg.port}/api/mcp/oauth/callback`);
-const mcp = { reg: mcpReg, approvals: new McpApprovals(mcpReg) };
+const browserHub = new BrowserHub(store, cfg.home);
+mcpReg.browser = browserHub;
+const mcp = { reg: mcpReg, approvals: new McpApprovals(mcpReg), browser: browserHub };
 const orch = new Orchestrator({ cfg, store, runner, slots, notifier, accounts, imageGen, selfRepo: runningSha ? { root: selfRoot, runningSha } : null, mcp });
 const search = new Search(store);
 const engine = new Engine({ store, orch, slots, sampler: realSampler(), notifier });
@@ -154,6 +157,7 @@ if (underLaunchd) {
 }
 
 async function shutdown(sig: string) {
+  void browserHub.stopAll().catch(() => {});
   if (closing) return;
   closing = true;
   log.info(`${sig} 받음 · 종료`);

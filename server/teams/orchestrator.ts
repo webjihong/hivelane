@@ -268,6 +268,8 @@ export class Orchestrator {
       allowedTools: [...spec.allowedTools, ...ext.allowed],
       systemAppend: spec.systemAppend + ext.note,
       mcpGate: async (tool, input, signal) => {
+        const wait = await ext.before?.(tool, signal);
+        if (wait) return { allow: false, reason: wait };
         const g = ext.gate(tool, input);
         if (!('ask' in g)) return g.allow ? { allow: true } : { allow: false, reason: g.reason };
         return this.askExternal(w, g.ask, signal);
@@ -279,9 +281,11 @@ export class Orchestrator {
   private async askExternal(w: Who, ask: Extract<GateResult, { ask: unknown }>['ask'], signal: AbortSignal): Promise<{ allow: true } | { allow: false; reason: string }> {
     const { store, notifier } = this.deps;
     const teamId = w.teamId!;
-    const pend = this.deps.mcp!.approvals.wait(w, ask, signal);
+    // 브라우저: 지금 화면 스크린샷을 카드에 붙인다(실패하면 없이)
+    const shot = ask.shot ? await ask.shot().catch(() => null) : null;
+    const pend = this.deps.mcp!.approvals.wait(w, { ...ask, preview: shot ? `${ask.preview}\n[shot] ${shot}` : ask.preview }, signal);
     const danger = ask.cls === 'danger';
-    const text = st('외부 연결 「{label}」에서 `{tool}` 을(를) 실행해도 될까요?{danger}\n\n{preview}', { label: ask.label, tool: ask.tool, danger: danger ? st(' (위험 항목 · 매번 승인)') : st(' (처음 한 번 허락하면 다음부터 자동)'), preview: '```\n' + ask.preview + '\n```' });
+    const text = st('외부 연결 「{label}」에서 `{tool}` 을(를) 실행해도 될까요?{danger}\n\n{preview}', { label: ask.label, tool: ask.tool, danger: danger ? st(' (위험 항목 · 매번 승인)') : st(' (처음 한 번 허락하면 다음부터 자동)'), preview: '```\n' + ask.preview + '\n```' }) + (shot ? `\n\n[${st('지금 화면 보기')}](/api/mcp/browser/${encodeURIComponent(w.orgId)}/shots/${shot})` : '');
     const options = danger ? [st('승인'), st('거절'), st('이 항목 자동 승인')] : [st('승인'), st('거절')];
     const prev = store.getTeam(teamId);
     store.updateTeam(teamId, { state: 'waiting_human', question: JSON.stringify({ text, options, asked_at: nowIso(), kind: 'mcp', approval_id: pend.id }) });

@@ -58,6 +58,7 @@ export const CATALOG: CatalogEntry[] = [
   { service: 'hubspot', name: 'HubSpot', category: 'pay', transport: 'http', url: 'https://mcp.hubspot.com', auth: 'oauth-app', docs: 'https://developers.hubspot.com/docs/apps/developer-platform/build-apps/integrate-with-the-remote-hubspot-mcp-server', phase: 3 },
   { service: 'datadog', name: 'Datadog', category: 'ops', transport: 'http', url: 'https://mcp.datadoghq.com/v1/mcp', auth: 'oauth', docs: 'https://docs.datadoghq.com/mcp_server/setup.md', phase: 3 },
   { service: 'figma', name: 'Figma', category: 'design', transport: 'http', url: 'https://mcp.figma.com/mcp', auth: 'oauth', docs: 'https://developers.figma.com/docs/figma-mcp-server/remote-server-installation', phase: 3 },
+  { service: 'browser', name: '브라우저', category: 'browser', transport: 'stdio', auth: 'none', docs: 'https://github.com/microsoft/playwright-mcp', danger: /evaluate|run_code|upload/i, phase: 1 },
   { service: 'custom', name: '직접 추가', category: 'custom', transport: 'http', auth: 'token', docs: '', phase: 1 },
 ];
 

@@ -264,13 +264,16 @@ export class PoAgent {
 
   /** 총괄의 외부 연결 쓰기: 매번 사용자 허락(총괄 대화의 카드) */
   private async gateExternal(ext: SessionMcp, tool: string, input: unknown, signal: AbortSignal): Promise<{ allow: true } | { allow: false; reason: string }> {
+    const wait = await ext.before?.(tool, signal);
+    if (wait) return { allow: false, reason: wait };
     const g = ext.gate(tool, input);
     if (!('ask' in g)) return g.allow ? { allow: true } : { allow: false, reason: g.reason };
-    const pend = this.deps.mcp!.approvals.wait({ orgId: this.orgId, teamId: null, who: 'po' }, g.ask, signal);
+    const shot = g.ask.shot ? await g.ask.shot().catch(() => null) : null;
+    const pend = this.deps.mcp!.approvals.wait({ orgId: this.orgId, teamId: null, who: 'po' }, { ...g.ask, preview: shot ? `${g.ask.preview}\n[shot] ${shot}` : g.ask.preview }, signal);
     this.chat({
       role: 'event', tone: 'warn',
       body: st('총괄이 외부 연결 「{label}」에서 `{tool}` 을(를) 실행하려 합니다{danger}. 허락할까요?\n\n{preview}', { label: g.ask.label, tool: g.ask.tool, danger: g.ask.cls === 'danger' ? st(' (위험 항목)') : '', preview: '```\n' + g.ask.preview + '\n```' }),
-      links: [{ label: st('허락'), href: `action:mcp:${pend.id}:allow` }, { label: st('거절'), href: `action:mcp:${pend.id}:deny` }],
+      links: [{ label: st('허락'), href: `action:mcp:${pend.id}:allow` }, { label: st('거절'), href: `action:mcp:${pend.id}:deny` }, ...(shot ? [{ label: st('지금 화면 보기'), href: `/api/mcp/browser/${encodeURIComponent(this.orgId)}/shots/${shot}` }] : [])],
     });
     leadNotify(this.deps.store, this.deps.notifier, this.orgId, { title: st('외부 연결 승인 필요'), body: `${g.ask.label} · ${g.ask.tool}`, level: 'crit', url: `/?org=${this.orgId}#po`, tag: `mcp-${this.orgId}` });
     const choice = await pend.done;

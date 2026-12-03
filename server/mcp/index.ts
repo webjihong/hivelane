@@ -15,6 +15,7 @@ import { newId, nowIso, parseJson, truncate } from '../util.ts';
 import type { McpAccess, McpApprovalView, McpCatalogView, McpConnectionView, McpGrantView, McpToolClass, TemplateRole } from '../../shared/types.ts';
 import { CATALOG, catalogOf, classifyTool } from './catalog.ts';
 import { ensureFresh, finishLogin, startLogin } from './oauth.ts';
+import { classifyBrowser, hostOf, type BrowserHub } from './browser.ts';
 
 const log = logger('mcp');
 
@@ -31,8 +32,12 @@ export function redact(s: string): string {
 }
 
 export interface Who { orgId: string; teamId: string | null; who: 'po' | 'team' }
-export type GateResult = { allow: true } | { allow: false; reason: string } | { ask: { service: string; label: string; connId: string; tool: string; cls: McpToolClass; grantKey: string; preview: string } };
-export interface SessionMcp { servers: Record<string, McpServerConfig>; allowed: string[]; note: string; gate: (tool: string, input: unknown) => GateResult }
+export type GateResult = { allow: true } | { allow: false; reason: string } | { ask: { service: string; label: string; connId: string; tool: string; cls: McpToolClass; grantKey: string; preview: string; /** 브라우저: 승인 카드에 붙일 지금 화면 스크린샷(주소) */ shot?: () => Promise<string | null> } };
+export interface SessionMcp {
+  servers: Record<string, McpServerConfig>; allowed: string[]; note: string; gate: (tool: string, input: unknown) => GateResult;
+  /** 도구 호출 전 비동기 확인(브라우저 차례 잡기) — 거절 이유 또는 null */
+  before?: (tool: string, signal: AbortSignal) => Promise<string | null>;
+}
 
 /** 역할의 서비스 권한(비우면 기본: PM 은 1인 팀이면 write 아니면 read, 다른 역할 none) */
 export function roleAccess(role: Pick<TemplateRole, 'key' | 'connections'> | null, service: string, solo: boolean): McpAccess {
@@ -44,6 +49,8 @@ export function roleAccess(role: Pick<TemplateRole, 'key' | 'connections'> | nul
 
 export class McpRegistry {
   /** redirect: 로그인 콜백 주소(맥 로컬) */
+  /** 조직 브라우저(1-c) — 서버가 붙여 준다 */
+  browser: BrowserHub | null = null;
   constructor(private store: Store, private secrets: SecretStore, private redirect = 'http://127.0.0.1:4310/api/mcp/oauth/callback') {}
   get callbackUrl(): string { return this.redirect; }
 
@@ -97,6 +104,7 @@ export class McpRegistry {
     const c = catalogOf(p.service);
     if (!c) throw new Error(st('알 수 없는 서비스입니다'));
     if (c.phase !== 1) throw new Error(st('아직 준비 중인 서비스입니다'));
+    if (c.service === 'browser') throw new Error(st('브라우저는 조직마다 켭니다(연결 › 브라우저)'));
     const url = p.service === 'custom' ? (p.url?.trim() || null) : c.url ?? null;
     const command = p.service === 'custom' ? (p.command?.trim() || null) : null;
     if (p.service === 'custom' && !url && !command) throw new Error(st('주소(URL) 또는 실행 명령이 필요합니다'));
@@ -216,11 +224,47 @@ export class McpRegistry {
       byKey.set(key, { row: c, access: a });
     }
     const names = [...byKey.values()].map((v) => `${v.row.label}(${v.row.service}${v.access === 'read' ? ', 읽기만' : ''})`);
+    // 브라우저(조직이 켰고, 팀이면 역할 권한 · 총괄이면 「총괄도」)
+    const bcfg = this.browser?.config(w.orgId);
+    let browserAccess: McpAccess = 'none';
+    if (this.browser && bcfg?.enabled) {
+      browserAccess = w.who === 'po' ? (bcfg.po ? 'write' : 'none') : access('browser');
+      if (browserAccess !== 'none') {
+        const url = await this.browser.ensure(w.orgId).catch((e) => { log.warn('브라우저 서버 실패', e instanceof Error ? e.message : String(e)); return null; });
+        if (url) { servers.browser = { type: 'http', url }; allowed.push('mcp__browser'); names.push(`${st('브라우저')}(${bcfg.mode === 'chrome' ? st('지금 쓰는 Chrome') : st('전용 브라우저')}${browserAccess === 'read' ? ', 읽기만' : ''})`); } else browserAccess = 'none';
+      }
+    }
     const note = names.length
-      ? `\n\n## 외부 연결(이 조직)\n- 쓸 수 있는 연결: ${names.join(', ')}. 도구 이름은 mcp__<연결>__<도구>.\n- 읽기는 바로 된다. 보내기·만들기·고치기 같은 쓰기는 사람 승인 카드를 거칠 수 있다(승인될 때까지 기다린다). 거절되면 다른 방법을 찾거나 사람에게 묻는다.\n- 이 연결은 이 조직 계정이다. 다른 조직의 일에 쓰지 않는다. 토큰·비밀번호를 대화나 보고에 쓰지 않는다.`
+      ? `\n\n## 외부 연결(이 조직)\n- 쓸 수 있는 연결: ${names.join(', ')}. 도구 이름은 mcp__<연결>__<도구>.\n- 읽기는 바로 된다. 보내기·만들기·고치기 같은 쓰기는 사람 승인 카드를 거칠 수 있다(승인될 때까지 기다린다). 거절되면 다른 방법을 찾거나 사람에게 묻는다.\n- 이 연결은 이 조직 계정이다. 다른 조직의 일에 쓰지 않는다. 토큰·비밀번호를 대화나 보고에 쓰지 않는다.${browserAccess !== 'none' ? `\n- 브라우저(mcp__browser__*)는 맥에서 돈다. API·연결이 있으면 그것을 먼저 쓰고, 없을 때 브라우저를 쓴다. 비밀번호·인증번호는 입력하지 않는다. 로그인·2단계 인증·캡차가 나오면 ask_human 으로 「맥에서 로그인해 주세요(사이트·이유)」라고 부탁하고 기다린다. 캡차를 풀거나 우회하지 않는다. 보내기·저장·제출·결제·삭제는 승인 카드를 거친다. 여러 팀이 같은 브라우저를 쓰므로 일이 끝나면 쓰던 탭을 닫는다.` : ''}`
       : '';
-    const gate = (tool: string, input: unknown): GateResult => this.gate(w, byKey, tool, input);
-    return { servers, allowed, note, gate };
+    const lastUrl = { v: '' };
+    const holder = w.teamId ?? 'po';
+    const gate = (tool: string, input: unknown): GateResult => (tool.startsWith('mcp__browser__') ? this.gateBrowser(w, browserAccess, tool.slice('mcp__browser__'.length), input, lastUrl) : this.gate(w, byKey, tool, input));
+    const before = async (tool: string, signal: AbortSignal): Promise<string | null> => {
+      if (!tool.startsWith('mcp__browser__') || !this.browser) return null;
+      const r = await this.browser.acquire(w.orgId, holder, signal);
+      return r.ok ? null : r.reason;
+    };
+    return { servers, allowed, note, gate, before };
+  }
+
+  private gateBrowser(w: Who, access: McpAccess, name: string, input: unknown, lastUrl: { v: string }): GateResult {
+    if (access === 'none' || !this.browser) return { allow: false, reason: st('이 세션에 없는 연결입니다: {key}', { key: 'browser' }) };
+    const a = classifyBrowser(name, input as Record<string, unknown>, this.browser.config(w.orgId));
+    if (a.deny) { this.record(w, 'browser', name, a.cls, 'denied', input); return { allow: false, reason: a.deny }; }
+    if (a.url) lastUrl.v = a.url;
+    if (a.cls === 'read') { this.record(w, 'browser', name, a.cls, 'auto', input); return { allow: true }; }
+    if (access === 'read') { this.record(w, 'browser', name, a.cls, 'denied-role', input); return { allow: false, reason: st('이 역할은 「{label}」 연결을 읽기만 할 수 있습니다. 쓰기는 쓰기 권한이 있는 역할에 맡기거나 사람에게 부탁하세요.', { label: st('브라우저') }) }; }
+    const host = hostOf(lastUrl.v) ?? '-';
+    const grantKey = `browser:${host}:${a.kind}`;
+    if (w.who === 'team') {
+      const g = this.grantOf(w.orgId, grantKey);
+      if (a.cls === 'write' && g) { this.record(w, 'browser', name, a.cls, 'auto-first', input); return { allow: true }; }
+      if (a.cls === 'danger' && g === 'auto') { this.record(w, 'browser', name, a.cls, 'auto-item', input); return { allow: true }; }
+    }
+    const hub = this.browser;
+    const preview = truncate(redact(`${host} · ${a.kind}\n${JSON.stringify(input ?? {})}`), 600);
+    return { ask: { service: 'browser', label: `${st('브라우저')} · ${host}`, connId: 'browser', tool: name, cls: a.cls, grantKey, preview, shot: () => hub.screenshot(w.orgId) } };
   }
 
   private gate(w: Who, byKey: Map<string, { row: ConnRow; access: McpAccess }>, tool: string, input: unknown): GateResult {

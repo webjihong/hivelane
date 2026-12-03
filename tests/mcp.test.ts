@@ -178,3 +178,71 @@ describe('로그인(OAuth) 토큰 신선도', () => {
     expect(await ensureFresh(s, p)).toBe(false);
   });
 });
+
+describe('브라우저(1-c)', () => {
+  it('바꾸는 행동 판정: 조회 자동 · 보내기·저장은 쓰기 · 결제·삭제·업로드·스크립트는 위험 · 애매한 버튼은 승인 · 비밀번호 칸·막은 사이트는 거절', async () => {
+    const { classifyBrowser, matchDomain } = await import('../server/mcp/browser.ts');
+    const cfg = { allowed: [], blocked: ['bank.example.com'] };
+    expect(classifyBrowser('browser_navigate', { url: 'https://admin.shop.com/orders' }, cfg).cls).toBe('read');
+    expect(classifyBrowser('browser_navigate', { url: 'https://bank.example.com/' }, cfg).deny).toBeTruthy();
+    expect(classifyBrowser('browser_navigate', { url: 'https://x.com' }, { allowed: ['shop.com'], blocked: [] }).deny).toBeTruthy();
+    expect(classifyBrowser('browser_snapshot', {}, cfg).cls).toBe('read');
+    expect(classifyBrowser('browser_click', { element: '주문 검색 링크' }, cfg).cls).toBe('read');
+    expect(classifyBrowser('browser_click', { element: '메일 보내기 버튼' }, cfg).cls).toBe('write');
+    expect(classifyBrowser('browser_click', { element: '결제하기 button' }, cfg).cls).toBe('danger');
+    expect(classifyBrowser('browser_click', { element: 'Delete account' }, cfg).cls).toBe('danger');
+    expect(classifyBrowser('browser_click', { element: 'OK button' }, cfg).cls).toBe('write');
+    expect(classifyBrowser('browser_type', { element: '비밀번호 입력', text: 'x' }, cfg).deny).toBeTruthy();
+    expect(classifyBrowser('browser_fill_form', { fields: [{ name: 'Password', value: 'x' }] }, cfg).deny).toBeTruthy();
+    expect(classifyBrowser('browser_type', { element: '검색어', text: 'a', submit: true }, cfg).cls).toBe('write');
+    expect(classifyBrowser('browser_file_upload', {}, cfg).cls).toBe('danger');
+    expect(classifyBrowser('browser_evaluate', {}, cfg).cls).toBe('danger');
+    expect(matchDomain('admin.shop.com', 'shop.com')).toBe(true);
+    expect(matchDomain('evilshop.com', 'shop.com')).toBe(false);
+  });
+
+  it('조직 브라우저를 켠 조직만 세션에 넣고, 쓰기는 「도메인·행동」 단위로 처음 1회 허락 · 위험은 매번 + 스크린샷', async () => {
+    const e = env();
+    let shots = 0;
+    const cfgs: Record<string, object> = { [e.a]: { enabled: true, mode: 'dedicated', headless: true, chromeProfile: null, allowed: [], blocked: [], po: true } };
+    e.reg.browser = {
+      config: (org: string) => ({ enabled: false, mode: 'dedicated', headless: false, chromeProfile: null, allowed: [], blocked: [], po: true, ...(cfgs[org] ?? {}) }),
+      ensure: async () => 'http://127.0.0.1:1/mcp',
+      acquire: async () => ({ ok: true }),
+      screenshot: async () => { shots++; return 'approve-1.png'; },
+    } as never;
+    const w = { orgId: e.a, teamId: 't1', who: 'team' as const };
+    const s = await e.reg.forSession(w, () => 'write');
+    expect(s.servers.browser).toMatchObject({ type: 'http' });
+    expect(s.note).toContain('맥에서 로그인해 주세요');
+    expect(Object.keys((await e.reg.forSession({ orgId: e.b, teamId: 't2', who: 'team' }, () => 'write')).servers)).not.toContain('browser');
+    expect(s.gate('mcp__browser__browser_navigate', { url: 'https://admin.shop.com/' })).toEqual({ allow: true });
+    const g = s.gate('mcp__browser__browser_click', { element: '보내기 버튼' });
+    expect('ask' in g && g.ask.grantKey).toBe('browser:admin.shop.com:click:보내기');
+    expect(await (g as { ask: { shot: () => Promise<string> } }).ask.shot()).toBe('approve-1.png');
+    const p = e.approvals.wait(w, (g as { ask: never }).ask);
+    e.approvals.answer(p.id, 'allow', '사용자');
+    expect(s.gate('mcp__browser__browser_click', { element: '보내기 버튼' })).toEqual({ allow: true });
+    // 다른 사이트에선 다시 묻는다
+    s.gate('mcp__browser__browser_navigate', { url: 'https://mail.example.org/' });
+    expect('ask' in s.gate('mcp__browser__browser_click', { element: '보내기 버튼' })).toBe(true);
+    expect('ask' in s.gate('mcp__browser__browser_click', { element: '결제하기' })).toBe(true);
+    expect(shots).toBe(1);
+    // 읽기만 역할은 바꾸는 행동 거절
+    const ro = await e.reg.forSession(w, () => 'read');
+    expect(ro.gate('mcp__browser__browser_click', { element: '저장' })).toMatchObject({ allow: false });
+  });
+
+  it('조직 브라우저 차례: 다른 팀이 쓰는 중이면 기다리고, 오래 쓰지 않으면 넘겨받는다', async () => {
+    const { BrowserHub } = await import('../server/mcp/browser.ts');
+    const e = env();
+    const hub = new BrowserHub(e.store, '/tmp/hl-browser-test');
+    expect(await hub.acquire(e.a, 't1')).toEqual({ ok: true });
+    expect(await hub.acquire(e.a, 't1')).toEqual({ ok: true });
+    const ac = new AbortController();
+    const waiting = hub.acquire(e.a, 't2', ac.signal);
+    setTimeout(() => hub.release(e.a, 't1'), 100);
+    expect(await waiting).toEqual({ ok: true });
+    expect(hub.lockOf(e.a)?.holder).toBe('t2');
+  });
+});

@@ -1,6 +1,7 @@
 import { VERSION } from '../version.ts';
 import type { McpApprovals, McpRegistry } from '../mcp/index.ts';
 import { probe } from '../mcp/probe.ts';
+import type { BrowserHub } from '../mcp/browser.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { readUpload, saveUpload } from '../uploads.ts';
 import type { PrWatcher } from '../projects/prs.ts';
@@ -44,7 +45,7 @@ import type { Priority, StateSnapshot, TemplateRole } from '../../shared/types.t
 
 const log = logger('http');
 
-export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; auth?: AuthLogin; gitClean?: GitCleanWatcher; ollama?: OllamaManager; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; imageGen?: ImageGen; mcp?: { reg: McpRegistry; approvals: McpApprovals } }
+export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; auth?: AuthLogin; gitClean?: GitCleanWatcher; ollama?: OllamaManager; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; imageGen?: ImageGen; mcp?: { reg: McpRegistry; approvals: McpApprovals; browser?: BrowserHub } }
 type Env = { Bindings: HttpBindings; Variables: { access: 'local' | 'remote'; login: string | null } };
 
 /** 지시·답·총괄 대화 한 번에 보낼 수 있는 글자 수(긴 로그·명세 붙여넣기도 되게) · 상시 지시서 */
@@ -508,7 +509,8 @@ export function createApp(d: AppDeps): Hono<Env> {
   const mcp = () => { if (!d.mcp) throw new HttpError(409, st('외부 연결을 쓸 수 없습니다')); return d.mcp; };
   app.get('/api/mcp', (c) => {
     const m = mcp();
-    return c.json({ catalog: m.reg.catalog(), connections: m.reg.list(), grants: m.reg.grants(), approvals: m.approvals.list(), callback: m.reg.callbackUrl });
+    const browser = m.browser ? Object.fromEntries(store.listOrgs().map((o) => [o.id, { config: m.browser!.config(o.id), ...m.browser!.status(o.id), lock: m.browser!.lockOf(o.id) }])) : {};
+    return c.json({ catalog: m.reg.catalog(), connections: m.reg.list(), grants: m.reg.grants(), approvals: m.approvals.list(), callback: m.reg.callbackUrl, browser });
   });
   const connZ = z.object({ service: z.string().min(1).max(40), label: z.string().max(60).optional(), url: z.string().max(500).nullable().optional(), command: z.string().max(500).nullable().optional(), args: z.array(z.string().max(500)).max(30).optional() });
   app.post('/api/mcp/connections', async (c) => { localOnly(c); const b = await body(c, connZ); try { return c.json(mcp().reg.create(b)); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); } });
@@ -544,6 +546,26 @@ export function createApp(d: AppDeps): Hono<Env> {
       const v = await mcp().reg.loginCallback(state, code);
       return page(true, st('「{label}」 로그인됐습니다', { label: v?.label ?? '' }));
     } catch (e) { return page(false, e instanceof Error ? e.message : String(e)); }
+  });
+  /* 브라우저(1-c) */
+  const hub = () => { const b = mcp().browser; if (!b) throw new HttpError(409, st('외부 연결을 쓸 수 없습니다')); return b; };
+  const orgParam = (c: Context<Env>) => { const id = c.req.param('org') ?? ''; if (!store.getOrg(id)) throw new HttpError(404, st('조직이 없습니다')); return id; };
+  const browserZ = z.object({ enabled: z.boolean(), mode: z.enum(['dedicated', 'chrome']), headless: z.boolean(), chromeProfile: z.string().max(80).nullable(), allowed: z.array(z.string().max(200)).max(100), blocked: z.array(z.string().max(200)).max(100), po: z.boolean() }).partial();
+  app.put('/api/mcp/browser/:org', async (c) => { localOnly(c); const b = await body(c, browserZ); return c.json(hub().setConfig(orgParam(c), b)); });
+  // 「맥에서 로그인」: 조직 브라우저를 그 주소로 연다(사람이 직접 로그인 · 쿠키는 그 조직 프로필에만)
+  app.post('/api/mcp/browser/:org/open', async (c) => {
+    localOnly(c);
+    const b = await body(c, z.object({ url: z.string().url().max(2000) }));
+    try { await hub().call(orgParam(c), 'browser_navigate', { url: b.url }); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); }
+    return c.json({ ok: true });
+  });
+  app.post('/api/mcp/browser/:org/stop', async (c) => { localOnly(c); await hub().stop(orgParam(c)); return c.json({ ok: true }); });
+  app.post('/api/mcp/browser/:org/reset', async (c) => { localOnly(c); await hub().resetProfile(orgParam(c)); return c.json({ ok: true }); });
+  // 승인 카드 스크린샷(휴대폰에서도 봄)
+  app.get('/api/mcp/browser/:org/shots/:file', (c) => {
+    const p = hub().shotPath(orgParam(c), c.req.param('file'));
+    if (!p) throw new HttpError(404, st('없습니다'));
+    return c.body(new Uint8Array(readFileSync(p)), 200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=3600' });
   });
   app.put('/api/mcp/orgs/:org/:conn', async (c) => { localOnly(c); const b = await body(c, z.object({ enabled: z.boolean().optional(), po_enabled: z.boolean().optional() })); if (!store.getOrg(c.req.param('org'))) throw new HttpError(404, st('조직이 없습니다')); mcp().reg.setOrg(c.req.param('org'), c.req.param('conn'), b); return c.json({ ok: true }); });
   app.delete('/api/mcp/grants', async (c) => { localOnly(c); const b = await body(c, z.object({ org_id: z.string(), grant_key: z.string() })); return c.json({ ok: mcp().reg.revoke(b.org_id, b.grant_key) }); });

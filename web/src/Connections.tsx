@@ -3,12 +3,13 @@
  * 토큰은 맥에서만 입력하고 화면·응답에 다시 보이지 않는다(「있음」만).
  */
 import { useEffect, useMemo, useState } from 'react';
-import type { McpAccess, McpApprovalView, McpCatalogView, McpCategory, McpConnectionView, McpGrantView, StateSnapshot } from '../../shared/types.ts';
+import type { BrowserConfig, McpAccess, McpApprovalView, McpCatalogView, McpCategory, McpConnectionView, McpGrantView, StateSnapshot } from '../../shared/types.ts';
 import { t } from './i18n.ts';
 import { act, api, snapshot, toast, useBox } from './store.ts';
 import { Section } from './ui.tsx';
 
-interface McpState { catalog: McpCatalogView[]; connections: McpConnectionView[]; grants: McpGrantView[]; approvals: McpApprovalView[]; callback?: string }
+interface BrowserState { config: BrowserConfig; running: boolean; url: string | null; lock: { holder: string; at: number } | null }
+interface McpState { catalog: McpCatalogView[]; connections: McpConnectionView[]; grants: McpGrantView[]; approvals: McpApprovalView[]; callback?: string; browser?: Record<string, BrowserState> }
 
 export const ACCESS_LABEL: Record<McpAccess, string> = { none: '없음', read: '읽기만', write: '쓰기 허용' };
 const CAT_LABEL: Record<McpCategory, string> = {
@@ -34,6 +35,7 @@ export function useConnectedServices(): { service: string; name: string }[] {
   return useMemo(() => {
     if (!s) return [];
     const seen = new Set(s.connections.map((c) => c.service));
+    if (Object.values(s.browser ?? {}).some((b) => b.config.enabled)) seen.add('browser');
     return s.catalog.filter((c) => seen.has(c.service)).map((c) => ({ service: c.service, name: c.name }));
   }, [s]);
 }
@@ -55,7 +57,7 @@ export function ConnectionsSection({ snap: scoped, ro }: { snap: StateSnapshot; 
         {cats.map((c) => <button key={c} type="button" role="tab" aria-selected={cat === c} className={`mc-cat${cat === c ? ' on' : ''}`} onClick={() => setCat(c)}>{t(CAT_LABEL[c])}</button>)}
       </div>
       <div className="mc-grid">
-        {shown.map((c) => <ServiceCard key={c.service} c={c} conns={s.connections.filter((x) => x.service === c.service)} orgs={orgs} ro={ro} />)}
+        {shown.map((c) => (c.service === 'browser' ? <BrowserCard key={c.service} c={c} s={s} orgs={orgs} ro={ro} /> : <ServiceCard key={c.service} c={c} conns={s.connections.filter((x) => x.service === c.service)} orgs={orgs} ro={ro} />))}
       </div>
       <Grants grants={s.grants} conns={s.connections} orgs={orgs} ro={ro} />
     </Section>
@@ -185,9 +187,75 @@ function AppRegistration({ c, x }: { c: McpCatalogView; x: McpConnectionView }) 
   );
 }
 
+/** 브라우저(1-c): 조직마다 켜기·방식(전용 / 지금 쓰는 Chrome)·도메인 목록·「맥에서 로그인」 */
+function BrowserCard({ c, s, orgs, ro }: { c: McpCatalogView; s: McpState; orgs: NonNullable<StateSnapshot['orgs']>; ro: boolean }) {
+  return (
+    <div className="panel mc-card mc-browser">
+      <div className="mc-h">
+        <b>{t('브라우저')}</b><span className="chip">{t('조직마다')}</span><span className="chip">{t('맥에서 실행')}</span>
+        <a className="small" href={c.docs} target="_blank" rel="noreferrer">{t('문서')}</a>
+      </div>
+      <div className="small muted">{t('총괄·팀이 맥의 브라우저에서 직접 보고 누릅니다 · 조회는 바로, 보내기·저장·제출·결제·삭제는 승인 카드(지금 화면 스크린샷) · 비밀번호는 AI 가 입력하지 않음 · API·연결이 있으면 그것을 먼저 씀')}</div>
+      {orgs.map((o) => <BrowserOrg key={o.id} org={o} b={s.browser?.[o.id]} ro={ro} />)}
+    </div>
+  );
+}
+
+function BrowserOrg({ org, b, ro }: { org: NonNullable<StateSnapshot['orgs']>[number]; b: BrowserState | undefined; ro: boolean }) {
+  const cfg = b?.config;
+  const [allowed, setAllowed] = useState((cfg?.allowed ?? []).join('\n'));
+  const [blocked, setBlocked] = useState((cfg?.blocked ?? []).join('\n'));
+  const [profile, setProfile] = useState(cfg?.chromeProfile ?? '');
+  const [url, setUrl] = useState('https://');
+  useEffect(() => { setAllowed((cfg?.allowed ?? []).join('\n')); setBlocked((cfg?.blocked ?? []).join('\n')); setProfile(cfg?.chromeProfile ?? ''); }, [cfg?.allowed.join(','), cfg?.blocked.join(','), cfg?.chromeProfile]);
+  if (!cfg) return null;
+  const save = (patch: Partial<BrowserConfig>, msg?: string) => act(async () => { await api(`/api/mcp/browser/${org.id}`, 'PUT', patch); await loadMcp(); }, msg ?? t('저장했습니다'));
+  const lines = (v: string) => v.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
+  const open = () => act(async () => { await api(`/api/mcp/browser/${org.id}/open`, 'POST', { url: url.trim() }); await loadMcp(); }, t('맥에서 브라우저를 열었습니다 · 직접 로그인하면 이 조직 브라우저에 남습니다'));
+  return (
+    <div className="mc-conn">
+      <div className="mc-conn-h">
+        <span className="org-dot sm" style={{ background: org.color }} aria-hidden="true" />
+        <label className="chk"><input type="checkbox" disabled={ro} checked={cfg.enabled} onChange={(e) => void save({ enabled: e.target.checked })} /><b>{org.name}</b></label>
+        {cfg.enabled && <span className={`mc-st ${b?.running ? 'ok' : 'new'}`}>● {b?.running ? t('실행 중') : t('쓸 때 켜짐')}</span>}
+        {b?.lock && Date.now() - b.lock.at < 90_000 && <span className="small muted">{t('사용 중: {who}', { who: b.lock.holder })}</span>}
+      </div>
+      {cfg.enabled && (
+        <>
+          <div className="mc-conn-a">
+            <label className="chk small"><input type="radio" name={`bm-${org.id}`} disabled={ro} checked={cfg.mode === 'dedicated'} onChange={() => void save({ mode: 'dedicated' })} />{t('전용 브라우저(추천)')}</label>
+            <label className="chk small"><input type="radio" name={`bm-${org.id}`} disabled={ro} checked={cfg.mode === 'chrome'} onChange={() => void save({ mode: 'chrome' })} />{t('지금 쓰는 Chrome')}</label>
+            {cfg.mode === 'dedicated' && <label className="chk small"><input type="checkbox" disabled={ro} checked={cfg.headless} onChange={(e) => void save({ headless: e.target.checked })} />{t('창 숨기기')}</label>}
+            <label className="chk small" title={t('총괄도 이 브라우저를 씀(읽기 · 바꾸는 행동은 매번 허락)')}><input type="checkbox" disabled={ro} checked={cfg.po} onChange={(e) => void save({ po: e.target.checked })} />{t('총괄도')}</label>
+          </div>
+          {cfg.mode === 'chrome' ? (
+            <div className="small mc-warn">
+              {t('이 조직의 AI가 이 Chrome 프로필의 로그인 상태를 씁니다. 다른 조직의 업무 사이트를 같은 프로필에 로그인해 두지 마세요.')}{' '}
+              <a href="https://github.com/microsoft/playwright/tree/main/packages/extension" target="_blank" rel="noreferrer">{t('Chrome 확장 설치 안내')}</a>
+              <div className="mc-conn-a"><input className="txt short" disabled={ro} value={profile} placeholder={t('Chrome 프로필 폴더(예: Profile 1, 비우면 기본)')} onChange={(e) => setProfile(e.target.value)} onBlur={() => { if (profile.trim() !== (cfg.chromeProfile ?? '')) void save({ chromeProfile: profile.trim() || null }); }} aria-label={t('Chrome 프로필 폴더')} /></div>
+            </div>
+          ) : <div className="small muted">{t('조직마다 따로인 프로필(로그인 한 번 하면 유지 · 다른 조직과 쿠키가 섞이지 않음)')}</div>}
+          <div className="mc-doms">
+            <label className="small">{t('허용 사이트(비우면 전부 · 한 줄에 하나)')}<textarea className="txt" rows={2} disabled={ro} value={allowed} placeholder="admin.example.com" onChange={(e) => setAllowed(e.target.value)} onBlur={() => void save({ allowed: lines(allowed) })} /></label>
+            <label className="small">{t('막을 사이트(한 줄에 하나)')}<textarea className="txt" rows={2} disabled={ro} value={blocked} placeholder="bank.example.com" onChange={(e) => setBlocked(e.target.value)} onBlur={() => void save({ blocked: lines(blocked) })} /></label>
+          </div>
+          {!ro && (
+            <div className="mc-conn-a">
+              <input className="txt grow" value={url} onChange={(e) => setUrl(e.target.value)} aria-label={t('열 주소')} />
+              <button className="btn primary" type="button" disabled={!/^https?:\/\/.+/.test(url.trim())} onClick={() => void open()} title={t('사이트 첫 로그인·2단계 인증·캡차는 여기서 직접')}>{t('맥에서 열어 로그인')}</button>
+              {b?.running && <button className="btn" type="button" onClick={() => void act(async () => { await api(`/api/mcp/browser/${org.id}/stop`, 'POST', {}); await loadMcp(); })}>{t('멈추기')}</button>}
+              {cfg.mode === 'dedicated' && <button className="btn" type="button" onClick={() => { if (confirm(t('「{org}」 전용 브라우저의 로그인·쿠키를 모두 지울까요?', { org: org.name }))) void act(async () => { await api(`/api/mcp/browser/${org.id}/reset`, 'POST', {}); await loadMcp(); }, t('로그아웃했습니다')); }}>{t('로그아웃(프로필 지우기)')}</button>}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function Grants({ grants, conns, orgs, ro }: { grants: McpGrantView[]; conns: McpConnectionView[]; orgs: NonNullable<StateSnapshot['orgs']>; ro: boolean }) {
   if (!grants.length) return null;
-  const name = (key: string) => { const [id, tool] = key.split(':'); const c = conns.find((x) => x.id === id); return `${c?.label ?? id} · ${tool}`; };
+  const name = (key: string) => { const [id, ...rest] = key.split(':'); const c = conns.find((x) => x.id === id); return `${id === 'browser' ? t('브라우저') : c?.label ?? id} · ${rest.join(' · ')}`; };
   const revoke = (g: McpGrantView) => act(async () => { await api('/api/mcp/grants', 'DELETE', { org_id: g.org_id, grant_key: g.grant_key }); await loadMcp(); }, t('되돌렸습니다 · 다음부터 다시 묻습니다'));
   return (
     <div className="panel mc-grants">
