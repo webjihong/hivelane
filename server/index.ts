@@ -29,6 +29,8 @@ import { applyPendingRestore, BackupManager } from './backup/index.ts';
 import { installKind, UpdateChecker } from './updates.ts';
 import { flushPendingDeploys, headOf } from './xorg.ts';
 import { restartClocks } from './progress.ts';
+import { McpApprovals, McpRegistry } from './mcp/index.ts';
+import { mcpKeychain, memorySecrets } from './mcp/secrets.ts';
 import { ImageGen } from './imagegen.ts';
 import { findTmux, realTmux, TerminalManager } from './terminals.ts';
 import { attachTerminalWs } from './http/termws.ts';
@@ -61,7 +63,9 @@ const imageGen = new ImageGen({ store, onChange: () => bus.emitEvent({ type: 'st
 // 저장소에서 직접 도는 서버면 지금 커밋(조직 간 회신의 「반영됨」 판단용)
 const selfRoot = join(import.meta.dirname, '..');
 const runningSha = installKind() === 'source' ? headOf(selfRoot) : null;
-const orch = new Orchestrator({ cfg, store, runner, slots, notifier, accounts, imageGen, selfRepo: runningSha ? { root: selfRoot, runningSha } : null });
+const mcpReg = new McpRegistry(store, process.env.HIVELANE_SECRETS === 'memory' ? memorySecrets() : mcpKeychain);
+const mcp = { reg: mcpReg, approvals: new McpApprovals(mcpReg) };
+const orch = new Orchestrator({ cfg, store, runner, slots, notifier, accounts, imageGen, selfRepo: runningSha ? { root: selfRoot, runningSha } : null, mcp });
 const search = new Search(store);
 const engine = new Engine({ store, orch, slots, sampler: realSampler(), notifier });
 const gitClean = new GitCleanWatcher({ cfg, store, orch, onChange: () => bus.emitEvent({ type: 'state', reason: 'git-clean' }) });
@@ -69,7 +73,7 @@ const gitClean = new GitCleanWatcher({ cfg, store, orch, onChange: () => bus.emi
 try { flushPendingDeploys(store, runningSha); } catch (e) { log.warn('반영됨 회신 실패', e); }
 // 서버가 꺼져 있던 시간은 「일한 시간」이 아니다
 try { restartClocks(store); } catch (e) { log.warn('진행률 시계 정리 실패', e); }
-const po = new PoHub({ cfg, store, runner, orch, search, notifier, onGitCleaned: () => void gitClean.refresh(), accounts });
+const po = new PoHub({ cfg, store, runner, orch, search, notifier, onGitCleaned: () => void gitClean.refresh(), accounts, mcp });
 
 orch.recover();
 engine.start();
@@ -110,7 +114,7 @@ const tmuxBin = findTmux();
 const terminals = new TerminalManager({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'terminals' }), tmux: tmuxBin ? realTmux(tmuxBin, join(cfg.home, 'tmux'), `hivelane-${cfg.port}`) : null, home: cfg.home });
 po.terminals = terminals; // 총괄이 터미널을 보고 점검할 수 있게(읽기·읽기 전용 점검·입력만)
 try { terminals.restore(); } catch (e) { log.warn('tmux 터미널 되찾기 실패', e); }
-const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, accounts, backups, updates, terminals, imageGen });
+const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, accounts, backups, updates, terminals, imageGen, mcp });
 const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (info) => {
   log.info(`Hivelane 관제실 http://${cfg.host}:${info.port} · 데이터 ${cfg.home}`);
 });

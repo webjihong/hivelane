@@ -1,4 +1,6 @@
 import { VERSION } from '../version.ts';
+import type { McpApprovals, McpRegistry } from '../mcp/index.ts';
+import { probe } from '../mcp/probe.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { readUpload, saveUpload } from '../uploads.ts';
 import type { PrWatcher } from '../projects/prs.ts';
@@ -42,13 +44,13 @@ import type { Priority, StateSnapshot, TemplateRole } from '../../shared/types.t
 
 const log = logger('http');
 
-export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; auth?: AuthLogin; gitClean?: GitCleanWatcher; ollama?: OllamaManager; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; imageGen?: ImageGen }
+export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; auth?: AuthLogin; gitClean?: GitCleanWatcher; ollama?: OllamaManager; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; imageGen?: ImageGen; mcp?: { reg: McpRegistry; approvals: McpApprovals } }
 type Env = { Bindings: HttpBindings; Variables: { access: 'local' | 'remote'; login: string | null } };
 
 /** 지시·답·총괄 대화 한 번에 보낼 수 있는 글자 수(긴 로그·명세 붙여넣기도 되게) · 상시 지시서 */
 export const MSG_MAX = 100_000;
 const BRIEF_MAX = 20_000;
-const roleZ = z.object({ key: z.string().min(1).max(20).regex(/^[a-z0-9_-]+$/), name: z.string().min(1).max(20), model: z.enum(['opus', 'sonnet', 'haiku']), mode: z.enum(['session', 'subagent']), tools: z.enum(['pm', 'write', 'verify', 'read']), prompt: z.string().max(4000).optional(), account: z.string().max(40).nullable().optional() });
+const roleZ = z.object({ key: z.string().min(1).max(20).regex(/^[a-z0-9_-]+$/), name: z.string().min(1).max(20), model: z.enum(['opus', 'sonnet', 'haiku']), mode: z.enum(['session', 'subagent']), tools: z.enum(['pm', 'write', 'verify', 'read']), prompt: z.string().max(4000).optional(), account: z.string().max(40).nullable().optional(), connections: z.record(z.string().max(40), z.enum(['none', 'read', 'write'])).optional() });
 const priorityZ = z.enum(['urgent', 'normal', 'low']);
 
 class HttpError extends Error { constructor(public status: 400 | 403 | 404 | 409, msg: string) { super(msg); } }
@@ -501,6 +503,43 @@ export function createApp(d: AppDeps): Hono<Env> {
   });
   app.patch('/api/projects/:id', async (c) => { localOnly(c); const b = await body(c, projectZ.omit({ path: true }).partial()); const p = store.updateProject(c.req.param('id'), b); if (!p) throw new HttpError(404, st('프로젝트가 없습니다')); return c.json(p); });
   app.delete('/api/projects/:id', (c) => { localOnly(c); if (!store.deleteProject(c.req.param('id'))) throw new HttpError(409, st('진행 중인 팀이 있는 프로젝트는 지울 수 없습니다')); return c.json({ ok: true }); });
+
+  /* ---------- 외부 연결(MCP) ---------- */
+  const mcp = () => { if (!d.mcp) throw new HttpError(409, st('외부 연결을 쓸 수 없습니다')); return d.mcp; };
+  app.get('/api/mcp', (c) => {
+    const m = mcp();
+    return c.json({ catalog: m.reg.catalog(), connections: m.reg.list(), grants: m.reg.grants(), approvals: m.approvals.list() });
+  });
+  const connZ = z.object({ service: z.string().min(1).max(40), label: z.string().max(60).optional(), url: z.string().max(500).nullable().optional(), command: z.string().max(500).nullable().optional(), args: z.array(z.string().max(500)).max(30).optional() });
+  app.post('/api/mcp/connections', async (c) => { localOnly(c); const b = await body(c, connZ); try { return c.json(mcp().reg.create(b)); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); } });
+  app.patch('/api/mcp/connections/:id', async (c) => { localOnly(c); const b = await body(c, z.object({ label: z.string().max(60).optional() })); const v = mcp().reg.update(c.req.param('id'), b); if (!v) throw new HttpError(404, st('연결이 없습니다')); return c.json(v); });
+  app.delete('/api/mcp/connections/:id', async (c) => { localOnly(c); if (!(await mcp().reg.remove(c.req.param('id')))) throw new HttpError(404, st('연결이 없습니다')); return c.json({ ok: true }); });
+  // 토큰은 키체인에만(응답·로그에 남기지 않음) · 맥에서만
+  app.put('/api/mcp/connections/:id/secret', async (c) => { localOnly(c); const b = await body(c, z.object({ secret: z.string().max(4000).nullable() })); await mcp().reg.setSecret(c.req.param('id'), b.secret); return c.json({ ok: true }); });
+  app.post('/api/mcp/connections/:id/test', async (c) => {
+    localOnly(c);
+    const m = mcp();
+    const id = c.req.param('id');
+    const conn = m.reg.get(id);
+    const cfg = await m.reg.config(id);
+    if (!conn || !cfg) throw new HttpError(404, st('연결이 없습니다'));
+    const r = await probe(conn.service, cfg);
+    m.reg.setStatus(id, r.status, r.ok ? r.server : r.note, r.ok ? r.tools : undefined);
+    return c.json({ ...r, connection: m.reg.get(id) });
+  });
+  app.put('/api/mcp/orgs/:org/:conn', async (c) => { localOnly(c); const b = await body(c, z.object({ enabled: z.boolean().optional(), po_enabled: z.boolean().optional() })); if (!store.getOrg(c.req.param('org'))) throw new HttpError(404, st('조직이 없습니다')); mcp().reg.setOrg(c.req.param('org'), c.req.param('conn'), b); return c.json({ ok: true }); });
+  app.delete('/api/mcp/grants', async (c) => { localOnly(c); const b = await body(c, z.object({ org_id: z.string(), grant_key: z.string() })); return c.json({ ok: mcp().reg.revoke(b.org_id, b.grant_key) }); });
+  // 승인 답은 휴대폰에서도(사람의 결정)
+  app.post('/api/mcp/approvals/:id', async (c) => {
+    const b = await body(c, z.object({ choice: z.enum(['allow', 'deny', 'auto']) }));
+    const m = mcp();
+    const v = m.approvals.get(c.req.param('id'));
+    if (!v) throw new HttpError(404, st('이미 답했거나 없는 승인입니다'));
+    // 팀 카드는 팀 질문으로 답한다(기록·상태를 같이 정리)
+    if (v.team_id) orch.answer(v.team_id, b.choice === 'auto' ? st('이 항목 자동 승인') : b.choice === 'allow' ? st('승인') : st('거절'));
+    else m.approvals.answer(v.id, b.choice, '사용자');
+    return c.json({ ok: true });
+  });
 
   /* ---------- 조직(워크스페이스) ---------- */
   const orgZ = z.object({

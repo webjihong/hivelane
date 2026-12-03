@@ -1,4 +1,6 @@
 import { MODEL_LABEL } from './art.ts';
+import { ACCESS_LABEL, useConnectedServices } from './Connections.tsx';
+import type { McpAccess } from '../../shared/types.ts';
 import { useState } from 'react';
 import { isSolo, SOLO_TOOLS_LABEL, TOOL_PRESET_LABEL, type Model, type RunMode, type StateSnapshot, type TeamTemplate, type TemplateRole, type ToolPreset } from '../../shared/types.ts';
 import { act, api, refreshState } from './store.ts';
@@ -32,6 +34,7 @@ function TemplateEditor({ tpl, readOnly, isNew, existing = [], onDone }: { tpl: 
   const sessions = d.roles.filter((r) => r.mode === 'session' || r.key === 'pm').length;
   const solo = isSolo(d.roles);
   const accounts = useAccountList();
+  const services = useConnectedServices();
 
   const setRole = (i: number, patch: Partial<TemplateRole>) => setD((cur) => ({ ...cur, roles: cur.roles.map((r, j) => (j === i ? { ...r, ...patch } : r)) }));
   const keyErr = d.roles.map((r, i) => !KEY_RE.test(r.key) ? t('소문자·숫자·-·_ 만') : d.roles.findIndex((x) => x.key === r.key) !== i ? t('중복') : r.key.length > 20 ? t('20자 이하') : '');
@@ -40,7 +43,8 @@ function TemplateEditor({ tpl, readOnly, isNew, existing = [], onDone }: { tpl: 
   const save = async () => {
     setSaving(true);
     const roles = d.roles.map((r) => {
-      const base: TemplateRole = { key: r.key, name: r.name.trim(), model: r.model, mode: r.key === 'pm' ? 'session' : r.mode, tools: r.tools, ...(r.account ? { account: r.account } : {}) };
+      const conns = Object.fromEntries(Object.entries(r.connections ?? {}).filter(([, v]) => v));
+      const base: TemplateRole = { key: r.key, name: r.name.trim(), model: r.model, mode: r.key === 'pm' ? 'session' : r.mode, tools: r.tools, ...(r.account ? { account: r.account } : {}), ...(Object.keys(conns).length ? { connections: conns } : {}) };
       return r.prompt?.trim() ? { ...base, prompt: r.prompt } : base;
     });
     const r = await act(() => api(`/api/templates/${encodeURIComponent(id)}`, 'PUT', { name: d.name.trim(), description: d.description, roles }), t('템플릿을 저장했습니다'));
@@ -101,6 +105,23 @@ function TemplateEditor({ tpl, readOnly, isNew, existing = [], onDone }: { tpl: 
               </tr>,
               openPrompt === `${i}` ? (
                 <tr key={`${i}-prompt`}><td colSpan={7}>
+                  {services.length > 0 && (
+                    <div className="tpl-conns">
+                      <span className="small muted" title={t('외부 연결(설정 › 연결)마다 이 역할이 할 수 있는 것 · 쓰기도 승인 규칙을 거침')}>{t('외부 연결 권한')}</span>
+                      {services.map((sv) => {
+                        const def = pm ? (solo ? 'write' : 'read') : 'none';
+                        const v = r.connections?.[sv.service] ?? '';
+                        return (
+                          <label key={sv.service} className="small">{sv.name}{' '}
+                            <select disabled={readOnly} value={v} onChange={(e) => { const next = { ...(r.connections ?? {}) }; if (e.target.value) next[sv.service] = e.target.value as McpAccess; else delete next[sv.service]; setRole(i, { connections: next }); }} aria-label={t('{name} 외부 연결 권한', { name: r.name })}>
+                              <option value="">{t('기본({v})', { v: t(ACCESS_LABEL[def]) })}</option>
+                              <option value="none">{t(ACCESS_LABEL.none)}</option><option value="read">{t(ACCESS_LABEL.read)}</option><option value="write">{t(ACCESS_LABEL.write)}</option>
+                            </select>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
                   <textarea className="txt area" rows={5} readOnly={readOnly} maxLength={4000} value={r.prompt ?? ''} placeholder={t('비우면 역할 기본 프롬프트를 씁니다')} onChange={(e) => setRole(i, { prompt: e.target.value })} aria-label={t('{name} 프롬프트', { name: r.name })} />
                 </td></tr>
               ) : null,

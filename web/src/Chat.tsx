@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { McpActionButton } from './Connections.tsx';
 import { ProgressStrip } from './Progress.tsx';
 import { FinishTeamButton } from './Reopen.tsx';
 import type { ChatView, Model, Priority, ProposalView, RunMode, StateSnapshot, TemplateRole } from '../../shared/types.ts';
@@ -101,9 +102,11 @@ function ProposalCard({ p, snap }: { p: ProposalView; snap: StateSnapshot }) {
 function Links({ links }: { links: ChatView['links'] }) {
   // 「업무팀 작업종료」 같은 동작 단추(action:finish-team:<팀>)
   const acts = links.filter((l) => l.href.startsWith('action:finish-team:'));
+  // 외부 연결 승인(action:mcp:<id>:<allow|deny>)
+  const mcpActs = links.filter((l) => l.href.startsWith('action:mcp:'));
   const ok = links.map((l) => ({ ...l, href: safeHref(l.href) })).filter((l): l is { label: string; href: string } => !!l.href);
-  if (!ok.length && !acts.length) return null;
-  return <div className="ev-links">{acts.map((l, i) => <FinishTeamButton key={`a${i}`} teamId={l.href.slice('action:finish-team:'.length)} label={l.label} />)}{ok.map((l, i) => <a key={i} className="ev-link" href={l.href} {...(l.href.startsWith('http') ? { target: '_blank', rel: 'noreferrer' } : {})}>{l.label}</a>)}</div>;
+  if (!ok.length && !acts.length && !mcpActs.length) return null;
+  return <div className="ev-links">{mcpActs.map((l, i) => <McpActionButton key={`m${i}`} href={l.href} label={l.label} />)}{acts.map((l, i) => <FinishTeamButton key={`a${i}`} teamId={l.href.slice('action:finish-team:'.length)} label={l.label} />)}{ok.map((l, i) => <a key={i} className="ev-link" href={l.href} {...(l.href.startsWith('http') ? { target: '_blank', rel: 'noreferrer' } : {})}>{l.label}</a>)}</div>;
 }
 
 function Row({ c, snap, outcome }: { c: ChatView; snap: StateSnapshot; outcome: Record<string, 'approved' | 'rejected'> }) {

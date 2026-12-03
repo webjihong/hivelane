@@ -510,4 +510,58 @@ CREATE INDEX work_runs_org ON work_runs(org_id, id);
     name: 'org_user_mcp',
     sql: `ALTER TABLE orgs ADD COLUMN user_mcp INTEGER NOT NULL DEFAULT 0;`,
   },
+  {
+    id: 12,
+    name: 'mcp_connections',
+    sql: `
+CREATE TABLE mcp_connections (
+  id TEXT PRIMARY KEY,
+  service TEXT NOT NULL,
+  label TEXT NOT NULL,
+  transport TEXT NOT NULL,
+  url TEXT,
+  command TEXT,
+  args TEXT NOT NULL DEFAULT '[]',
+  auth TEXT NOT NULL,
+  oauth_meta TEXT NOT NULL DEFAULT '{}',
+  account_name TEXT,
+  secret_set INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'new',
+  status_note TEXT,
+  tool_count INTEGER,
+  tools TEXT NOT NULL DEFAULT '[]',
+  checked_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE org_connections (
+  org_id TEXT NOT NULL,
+  connection_id TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  po_enabled INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (org_id, connection_id)
+);
+CREATE TABLE mcp_grants (
+  org_id TEXT NOT NULL,
+  grant_key TEXT NOT NULL,
+  level TEXT NOT NULL,
+  granted_at TEXT NOT NULL,
+  granted_by TEXT NOT NULL,
+  PRIMARY KEY (org_id, grant_key)
+);
+CREATE TABLE mcp_calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id TEXT,
+  team_id TEXT,
+  who TEXT NOT NULL,
+  connection_id TEXT,
+  tool TEXT NOT NULL,
+  cls TEXT NOT NULL,
+  decision TEXT NOT NULL,
+  args_preview TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX mcp_calls_org ON mcp_calls(org_id, id);
+`,
+  },
 ];

@@ -23,7 +23,28 @@ export interface TemplateRole {
   prompt?: string;      // 비우면 역할 기본 프롬프트
   /** 이 역할이 쓸 AI 계정 id. 비우면 설정의 기본 계정. Agent 도구로 부르는 팀원(subagent)은 PM 과 같은 계정을 쓴다 */
   account?: string | null;
+  /** 외부 연결(서비스별) 권한: none 없음 · read 읽기만 · write 쓰기 허용(쓰기는 승인 규칙을 거침). 비우면 기본(PM: 1인 팀이면 write, 아니면 read · 다른 역할 none) */
+  connections?: Record<string, McpAccess>;
 }
+
+/* ---------- 외부 연결(MCP) ---------- */
+export type McpAccess = 'none' | 'read' | 'write';
+export type McpCategory = 'comm' | 'issues' | 'dev' | 'ops' | 'design' | 'db' | 'pay' | 'workflow' | 'devtools' | 'browser' | 'custom';
+export type McpToolClass = 'read' | 'write' | 'danger';
+export interface McpCatalogView { service: string; name: string; category: McpCategory; transport: 'http' | 'stdio'; url: string | null; auth: 'token' | 'oauth' | 'oauth-app' | 'none'; tokenOk: boolean; tokenHint: string | null; docs: string; phase: number }
+/** 연결(서비스 + 계정). 비밀값은 키체인에만 — 화면엔 「있음」만 */
+export interface McpConnectionView {
+  id: string; service: string; label: string; transport: 'http' | 'stdio'; url: string | null; command: string | null; args: string[];
+  auth: 'token' | 'oauth' | 'oauth-app' | 'none'; account_name: string | null; secret_set: boolean;
+  /** new 처음 · ok 연결됨 · expired 만료 · error 실패 · needs-login 로그인 필요 */
+  status: 'new' | 'ok' | 'expired' | 'error' | 'needs-login'; status_note: string | null;
+  tools: { name: string; cls: McpToolClass }[]; checked_at: string | null; created_at: string;
+  /** 이 연결을 켠 조직 */
+  orgs: { org_id: string; enabled: boolean; po_enabled: boolean }[];
+}
+export interface McpGrantView { org_id: string; grant_key: string; level: 'first_ok' | 'auto'; granted_at: string; granted_by: string }
+/** 기다리는 승인(팀 카드·총괄 대화 카드) */
+export interface McpApprovalView { id: string; org_id: string; team_id: string | null; who: 'po' | 'team'; service: string; label: string; tool: string; cls: McpToolClass; preview: string; created_at: string }
 
 export interface TeamTemplate {
   id: string;

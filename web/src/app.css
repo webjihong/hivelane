@@ -1382,3 +1382,31 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .pg-sub, .pg-steps { padding-left: 0; }
 }
 .pg-guess { display: inline-block; font-size: 11px; padding: 0 5px; margin-right: 6px; border: 1px dashed var(--muted); border-radius: 4px; color: var(--muted); }
+
+/* ===== 설정 › 연결(MCP) ===== */
+.mc-cats { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.mc-cat { border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; font-size: 12.5px; padding: 3px 10px; border-radius: 99px; cursor: pointer; }
+.mc-cat.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.mc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 10px; }
+.mc-card { display: flex; flex-direction: column; gap: 8px; }
+.mc-card.soon { opacity: .6; }
+.mc-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mc-conn { border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.mc-conn-h, .mc-conn-a, .mc-add, .mc-orgs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.mc-conn-a .txt { min-width: 200px; flex: 1; }
+.mc-st { font-size: 12px; white-space: nowrap; color: var(--muted); }
+.mc-st.ok { color: var(--good); }
+.mc-st.error, .mc-st.expired, .mc-st.needs-login { color: var(--crit); }
+.mc-org { display: inline-flex; align-items: center; gap: 4px; }
+.org-dot.sm { width: 10px; height: 10px; min-width: 10px; border-radius: 3px; display: inline-block; }
+.mc-tools .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+.mc-tool-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.mc-tool { font-family: var(--font-mono); font-size: 11.5px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); }
+.mc-tool.write { border-color: var(--warn); }
+.mc-tool.danger { border-color: var(--crit); color: var(--crit); }
+.mc-grants, .mc-pending { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.mc-grant { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mc-ap { border-top: 1px solid var(--line); padding-top: 6px; }
+.mc-prev { font-family: var(--font-mono); font-size: 12px; background: var(--surface-2); padding: 6px 8px; border-radius: 6px; white-space: pre-wrap; word-break: break-all; max-height: 160px; overflow: auto; margin: 4px 0; }
+.tpl-conns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 6px; }
+@media (max-width: 760px) { .mc-grid { grid-template-columns: 1fr; } }

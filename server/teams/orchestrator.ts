@@ -8,6 +8,7 @@ import { bus } from '../bus.ts';
 import { logger } from '../log.ts';
 import type { Notice, Notifier } from '../notify/index.ts';
 import { leadNotify, leadOwned, queueFallback } from '../notify/route.ts';
+import { roleAccess, type GateResult, type McpApprovals, type McpRegistry, type SessionMcp, type Who } from '../mcp/index.ts';
 import { beginJob, endJob, estimateNudge, markCurrent, planEstimates, planJob, reportProgress } from '../progress.ts';
 import { addWorktree, collectChanges, isGoneWorktreeError, prepareDeps, pruneWorktrees, removeWorktree, slug } from '../projects/git.ts';
 import { saveWorktreePatch } from '../projects/archive.ts';
@@ -64,7 +65,7 @@ const MAX_ERROR_RETRY = 2;
 
 export class Orchestrator {
   private live = new Map<string, Live>();
-  constructor(private deps: { cfg: AppConfig; store: Store; runner: TurnRunner; slots: HeavySlots; notifier: Notifier; accounts?: AccountManager; imageGen?: ImageGen; selfRepo?: SelfRepo | null }) {}
+  constructor(private deps: { cfg: AppConfig; store: Store; runner: TurnRunner; slots: HeavySlots; notifier: Notifier; accounts?: AccountManager; imageGen?: ImageGen; selfRepo?: SelfRepo | null; mcp?: { reg: McpRegistry; approvals: McpApprovals } }) {}
 
   /** 이 팀에 이미지 생성 도구를 줄까(설정에서 켜졌고 허용 범위이고 작업 폴더가 있으면) */
   private imageOn(team: TeamRow): boolean {
@@ -245,6 +246,56 @@ export class Orchestrator {
     };
   }
 
+  /** 이 팀·역할이 쓸 외부 MCP(조직이 켠 연결 ∩ 역할 권한) */
+  private async external(team: TeamRow, roleKey: string): Promise<SessionMcp | null> {
+    const m = this.deps.mcp;
+    if (!m) return null;
+    const roles = this.rolesOf(team.id);
+    const role = roles.find((r) => r.key === roleKey) ?? null;
+    const w: Who = { orgId: team.org_id ?? 'o-default', teamId: team.id, who: 'team' };
+    const s = await m.reg.forSession(w, (service) => roleAccess(role, service, isSolo(roles))).catch((e) => { log.warn('외부 연결 준비 실패', e); return null; });
+    if (!s || !Object.keys(s.servers).length) return null;
+    return { ...s, gate: s.gate };
+  }
+
+  private withExternal(spec: TurnSpec, ext: SessionMcp | null): TurnSpec {
+    if (!ext) return spec;
+    const team = spec.team!;
+    const w: Who = { orgId: team.org_id ?? 'o-default', teamId: team.id, who: 'team' };
+    return {
+      ...spec,
+      mcpServers: { ...(spec.mcpServers ?? {}), ...ext.servers },
+      allowedTools: [...spec.allowedTools, ...ext.allowed],
+      systemAppend: spec.systemAppend + ext.note,
+      mcpGate: async (tool, input, signal) => {
+        const g = ext.gate(tool, input);
+        if (!('ask' in g)) return g.allow ? { allow: true } : { allow: false, reason: g.reason };
+        return this.askExternal(w, g.ask, signal);
+      },
+    };
+  }
+
+  /** 외부 연결 쓰기 승인 카드(팀 질문) — 사람이 답할 때까지 그 도구 호출이 기다린다 */
+  private async askExternal(w: Who, ask: Extract<GateResult, { ask: unknown }>['ask'], signal: AbortSignal): Promise<{ allow: true } | { allow: false; reason: string }> {
+    const { store, notifier } = this.deps;
+    const teamId = w.teamId!;
+    const pend = this.deps.mcp!.approvals.wait(w, ask, signal);
+    const danger = ask.cls === 'danger';
+    const text = st('외부 연결 「{label}」에서 `{tool}` 을(를) 실행해도 될까요?{danger}\n\n{preview}', { label: ask.label, tool: ask.tool, danger: danger ? st(' (위험 항목 · 매번 승인)') : st(' (처음 한 번 허락하면 다음부터 자동)'), preview: '```\n' + ask.preview + '\n```' });
+    const options = danger ? [st('승인'), st('거절'), st('이 항목 자동 승인')] : [st('승인'), st('거절')];
+    const prev = store.getTeam(teamId);
+    store.updateTeam(teamId, { state: 'waiting_human', question: JSON.stringify({ text, options, asked_at: nowIso(), kind: 'mcp', approval_id: pend.id }) });
+    store.addMessage({ team_id: teamId, from_label: 'PM', to_label: '사용자', kind: 'question', body: text });
+    store.addPoEvent('ask_human', teamId, { question: text, kind: 'approval' });
+    // 사람만 답할 것 → 팀 알림(그 카드로)
+    void notifier.send({ title: st('외부 연결 승인 필요'), body: `${prev?.name ?? ''}: ${ask.label} · ${ask.tool}`, level: 'crit', url: `/#team-${teamId}`, tag: `ask-${teamId}`, scope: `team:${teamId}` });
+    const choice = await pend.done;
+    const cur = store.getTeam(teamId);
+    if (cur && parseJson<{ approval_id?: string } | null>(cur.question, null)?.approval_id === pend.id) store.updateTeam(teamId, { state: 'running', question: null });
+    if (choice === 'deny') return { allow: false, reason: st('사람이 거절했습니다: {label} · {tool}. 다른 방법을 찾거나 사람에게 물어라.', { label: ask.label, tool: ask.tool }) };
+    return { allow: true };
+  }
+
   /** 사람이 승인한 임시 도구(업무가 끝나면 회수) */
   grants(teamId: string): string[] {
     return this.deps.store.getKv<string[]>(`grant:${teamId}`, []);
@@ -359,7 +410,7 @@ export class Orchestrator {
       const handle = new TurnHandle();
       l.handle = handle;
       const resume = pm.session_id;
-      const spec = { ...this.pmSpec(team, pm, resume ? prompt : this.bootstrap(team) + prompt, resume), env: bound?.env };
+      const spec = this.withExternal({ ...this.pmSpec(team, pm, resume ? prompt : this.bootstrap(team) + prompt, resume), env: bound?.env }, await this.external(team, 'pm'));
       const res = await this.deps.runner.runTurn(spec, handle);
       l.handle = null;
       if (res.sessionId) store.updateAgent(pm.id, { session_id: res.sessionId });
@@ -582,7 +633,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     l.subHandles.add(handle);
     try {
       const env = this.envFor(team, project);
-      const turn = (resume: string | null, h: TurnHandle) => this.deps.runner.runTurn({
+      const specOf = (resume: string | null): TurnSpec => ({
         agent, team, prompt: instruction, cwd: wt, systemAppend: agent.system_prompt + env.note + (imgOn ? IMAGE_NOTE : ''), allowedTools: [...new Set([...presetTools(role.tools), ...this.grants(teamId), ...(imgOn ? [IMAGE_TOOL_NAME] : [])])],
         ...(imgOn ? { mcpServers: { hivelane: imageMcpServer((req) => this.toolsFor(teamId).imageGenerate!(req, role.name)) } } : {}),
         additionalDirectories: [...(project?.memory_paths ?? []), this.deps.cfg.uploadsDir], writableRoots: [wt, ...env.extraWritable], heavyPatterns: project?.heavy_patterns ?? [], blockedPatterns: env.blocked,
@@ -590,8 +641,11 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
         resume, env: bound?.env, priority: team.priority, standing: team.lifetime === 'standing', label: role.name,
         maxBudgetUsd: team.budget_usd ? Math.max(0.5, team.budget_usd - (store.getTeam(teamId)?.cost_usd ?? 0)) : null,
         provider, toolPreset: role.tools,
-      }, h);
-      let res = await turn(sessionId, handle);
+      });
+      const turn = (resume: string | null, h: TurnHandle) => this.deps.runner.runTurn(specOf(resume), h);
+      const ext = provider === 'claude' ? await this.external(team, roleKey) : null;
+      const turnX = (resume: string | null, h: TurnHandle) => (ext ? this.deps.runner.runTurn(this.withExternal(specOf(resume), ext), h) : turn(resume, h));
+      let res = await turnX(sessionId, handle);
       // Codex 는 이어 쓸 대화를 못 찾으면 실패한다 → 한 번만 새 대화로 다시
       if (provider === 'codex' && sessionId && !res.ok && !res.interrupted && !handle.pauseRequested) {
         store.addDecision(teamId, 'engine', 'account', st('{role}(Codex) 이전 대화를 이어 쓰지 못해 새 대화로 다시 실행: {err}', { role: role.name, err: truncate(res.error ?? '', 120) }));
@@ -785,8 +839,17 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const { store } = this.deps;
     const team = store.getTeam(teamId);
     if (!team) throw new Error(st('팀이 없습니다'));
+    const q = parseJson<{ kind?: string; command?: string; tools?: string[]; approval_id?: string } | null>(team.question, null);
+    // 외부 연결 승인 카드: 도구 호출이 기다리고 있다(턴은 도는 중) → 답만 넘긴다
+    if (q?.kind === 'mcp' && q.approval_id && this.deps.mcp) {
+      const choice = isOpt(text, '이 항목 자동 승인') || text.includes('자동') ? 'auto' : isOpt(text, '승인') || /^(승인|허락|ok|yes|approve)/i.test(text.trim()) ? 'allow' : 'deny';
+      // 승인 답은 「지시」가 아니다(알림 라우팅의 마지막 지시한 쪽을 바꾸지 않게 kind=approval)
+      store.addMessage({ team_id: teamId, from_label: by === '총괄' ? 'PO' : '사용자', to_label: 'PM', kind: 'approval', body: text });
+      store.addDecision(teamId, by === '총괄' ? 'agent' : 'user', 'answer', truncate(text, 200));
+      if (!this.deps.mcp.approvals.answer(q.approval_id, choice, by)) store.updateTeam(teamId, { question: null, state: this.isRunning(teamId) ? 'running' : 'idle' });
+      return;
+    }
     if (!team.question || !['waiting_human', 'paused', 'idle', 'down'].includes(team.state) || this.isRunning(teamId)) throw new ConflictError(st('지금은 답할 질문이 없습니다'));
-    const q = parseJson<{ kind?: string; command?: string; tools?: string[] } | null>(team.question, null);
     this.L(teamId).errors = 0;
     store.addMessage({ team_id: teamId, from_label: by === '총괄' ? 'PO' : '사용자', to_label: 'PM', kind: 'reply', body: text });
     store.addDecision(teamId, by === '총괄' ? 'agent' : 'user', 'answer', truncate(text, 200));

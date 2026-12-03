@@ -39,6 +39,8 @@ export interface TurnSpec {
   settingSources?: Options['settingSources'];
   /** 내 Claude Code 와 같은 환경: 사용자 설정·플러그인·MCP 를 불러오고 역할별 도구 제한 없이 */
   envMine?: boolean;
+  /** 외부 MCP 도구(mcp__<연결>__…) 호출 전 확인 — 승인 카드를 기다릴 수 있다(hivelane 자체 도구는 제외) */
+  mcpGate?: (tool: string, input: unknown, signal: AbortSignal) => Promise<{ allow: true } | { allow: false; reason: string }>;
   /** envMine 팀이 사용자 Claude Code 의 MCP 서버(설정·플러그인)를 쓸지 — 조직 옵션. 끄면 Hivelane 이 넘긴 서버만 */
   userMcp?: boolean;
   /** 사람 승인 뒤에만 실행하는 명령 패턴과 승인된 명령 확인(한 번 쓰면 소진) */
@@ -152,6 +154,12 @@ export class AgentRunner {
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
       };
       if (handle.pauseRequested) return deny('팀이 일시정지되었습니다. 지금 하던 일을 멈추고 기다려라.');
+      if (spec.mcpGate && tool.startsWith('mcp__') && !tool.startsWith('mcp__hivelane__')) {
+        store.updateAgent(owner, { state: 'busy', current_step: describeTool(tool, input.tool_input) });
+        const g = await spec.mcpGate(tool, input.tool_input, AbortSignal.any([signal, handle.abort.signal])).catch((e: unknown) => ({ allow: false as const, reason: e instanceof Error ? e.message : String(e) }));
+        if (!g.allow) return deny(g.reason);
+        if (handle.pauseRequested) return deny('팀이 일시정지되었습니다.');
+      }
       const mine = toolsOf(input);
       if (!spec.envMine && !tool.startsWith('mcp__') && tool !== 'ToolSearch' && !mine.includes(tool)) {
         return deny(`이 역할은 ${tool} 도구를 쓸 수 없습니다(쓸 수 있는 도구: ${mine.join(', ')}). ${tool in WRITE_TOOLS || tool === 'Bash' ? '구현·실행은 그 도구가 있는 팀원에게 맡겨라. ' : ''}맡길 팀원이 없으면 PM 이 mcp__hivelane__request_tools 로 사람에게 임시 권한을 요청한다(실패로 끝내지 말 것).`);

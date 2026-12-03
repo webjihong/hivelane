@@ -22,7 +22,8 @@ import { archiveForCleanup } from '../projects/cleanwatch.ts';
 import { readPatch } from '../projects/archive.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG } from '../store.ts';
 import { linkProposal, linkTeam, type XorgLink } from '../xorg.ts';
-import { clearFallback } from '../notify/route.ts';
+import { clearFallback, leadNotify } from '../notify/route.ts';
+import type { McpApprovals, McpRegistry, SessionMcp } from '../mcp/index.ts';
 import { progressView } from '../progress.ts';
 import { join } from 'node:path';
 import type { AccountManager } from '../accounts.ts';
@@ -89,7 +90,7 @@ export class PoAgent {
   /** 이 총괄이 맡은 조직 */
   readonly orgId: string;
 
-  constructor(private deps: { cfg: AppConfig; store: Store; runner: TurnRunner; orch: Orchestrator; search: Search; notifier: Notifier; onGitCleaned?: () => void; accounts?: AccountManager; orgId?: string }) {
+  constructor(private deps: { cfg: AppConfig; store: Store; runner: TurnRunner; orch: Orchestrator; search: Search; notifier: Notifier; onGitCleaned?: () => void; accounts?: AccountManager; orgId?: string; mcp?: { reg: McpRegistry; approvals: McpApprovals } }) {
     this.orgId = deps.orgId ?? DEFAULT_ORG;
     mkdirSync(this.workDir(), { recursive: true });
     bus.on('po_event', () => { if (deps.store.pendingPoEvents(this.orgId).length) this.scheduleEvents(); });
@@ -195,11 +196,15 @@ export class PoAgent {
     try {
       const bound = this.deps.accounts?.bind(agent.id, this.org()?.po_account ?? store.getSettings().poAccount);
       const resume = bound?.reset ? null : agent.session_id;
+      // 외부 연결: 조직이 켜고 「총괄도 사용」인 것만. 읽기는 바로, 쓰기는 매번 사용자 허락(카드)
+      const ext = this.deps.mcp ? await this.deps.mcp.reg.forSession({ orgId: this.orgId, teamId: null, who: 'po' }, () => 'write').catch(() => null) : null;
+      const extNote = ext && Object.keys(ext.servers).length ? `${ext.note}\n- 총괄은 기본으로 읽기만 한다. 쓰기(보내기·만들기·고치기)는 할 때마다 사용자 허락 카드가 뜬다. 쓰기가 많은 일은 팀에 맡긴다.` : '';
       const res = await this.deps.runner.runTurn({
-        agent: store.poAgent(this.orgId)!, team: null, prompt: resume ? prompt : this.bootstrap() + prompt, cwd: this.workDir(), systemAppend: prompted,
-        allowedTools: ['Read', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', ...PO_TOOL_NAMES], additionalDirectories: [...projects.map((p) => p.path), cfg.uploadsDir], writableRoots: [this.workDir()],
+        agent: store.poAgent(this.orgId)!, team: null, prompt: resume ? prompt : this.bootstrap() + prompt, cwd: this.workDir(), systemAppend: prompted + extNote,
+        ...(ext && Object.keys(ext.servers).length ? { mcpGate: (tool: string, input: unknown, signal: AbortSignal) => this.gateExternal(ext, tool, input, signal) } : {}),
+        allowedTools: ['Read', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', ...PO_TOOL_NAMES, ...(ext?.allowed ?? [])], additionalDirectories: [...projects.map((p) => p.path), cfg.uploadsDir], writableRoots: [this.workDir()],
         blockedPatterns: [...PO_GIT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY,
-        mcpServers: { hivelane: poMcpServer(impl) }, toolsImpl: impl, settingSources: [], resume, env: bound?.env, label: 'PO', priority: 'urgent', standing: true,
+        mcpServers: { hivelane: poMcpServer(impl), ...(ext?.servers ?? {}) }, toolsImpl: impl, settingSources: [], resume, env: bound?.env, label: 'PO', priority: 'urgent', standing: true,
       }, handle);
       if (this.cancelled) {
         this.cancelled = false;
@@ -256,6 +261,22 @@ export class PoAgent {
   }
 
   async stop(): Promise<void> { await this.handle?.interrupt(); }
+
+  /** 총괄의 외부 연결 쓰기: 매번 사용자 허락(총괄 대화의 카드) */
+  private async gateExternal(ext: SessionMcp, tool: string, input: unknown, signal: AbortSignal): Promise<{ allow: true } | { allow: false; reason: string }> {
+    const g = ext.gate(tool, input);
+    if (!('ask' in g)) return g.allow ? { allow: true } : { allow: false, reason: g.reason };
+    const pend = this.deps.mcp!.approvals.wait({ orgId: this.orgId, teamId: null, who: 'po' }, g.ask, signal);
+    this.chat({
+      role: 'event', tone: 'warn',
+      body: st('총괄이 외부 연결 「{label}」에서 `{tool}` 을(를) 실행하려 합니다{danger}. 허락할까요?\n\n{preview}', { label: g.ask.label, tool: g.ask.tool, danger: g.ask.cls === 'danger' ? st(' (위험 항목)') : '', preview: '```\n' + g.ask.preview + '\n```' }),
+      links: [{ label: st('허락'), href: `action:mcp:${pend.id}:allow` }, { label: st('거절'), href: `action:mcp:${pend.id}:deny` }],
+    });
+    leadNotify(this.deps.store, this.deps.notifier, this.orgId, { title: st('외부 연결 승인 필요'), body: `${g.ask.label} · ${g.ask.tool}`, level: 'crit', url: `/?org=${this.orgId}#po`, tag: `mcp-${this.orgId}` });
+    const choice = await pend.done;
+    this.chat({ role: 'event', tone: choice === 'deny' ? 'warn' : 'good', body: choice === 'deny' ? st('거절함 · {label} · {tool}', { label: g.ask.label, tool: g.ask.tool }) : st('허락함 · {label} · {tool}', { label: g.ask.label, tool: g.ask.tool }) });
+    return choice === 'deny' ? { allow: false, reason: st('사용자가 거절했습니다: {label} · {tool}', { label: g.ask.label, tool: g.ask.tool }) } : { allow: true };
+  }
 
   /**
    * 조직 나누기 때: 지금 총괄 세션에 「진행 중인 일·미결·약속」 요약을 받아 두고 세션을 끝낸다(다음 턴은 요약 + 새 세션).
