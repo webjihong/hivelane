@@ -482,6 +482,8 @@ export interface OrgView {
   po_account: string | null;
   /** 「내 환경 그대로」 팀이 사용자 Claude Code 의 MCP 서버를 쓸지(기본 끔 · claude.ai 계정 연결은 늘 차단) */
   user_mcp?: boolean;
+  /** 팀의 명령 승인·임시 권한 요청을 이 조직 총괄이 판단(기본 끔 · 위험 명령은 늘 사람) */
+  po_permits?: boolean;
   auto_approve: boolean | null;
   default_budget_usd: number | null;
   sort: number;

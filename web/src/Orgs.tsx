@@ -169,6 +169,9 @@ function OrgEditor({ o, ro, snap }: { o: OrgView; ro: boolean; snap: StateSnapsh
         <span className="set-v"><select disabled={ro} value={f.auto_approve === null ? '' : f.auto_approve ? 'on' : 'off'} onChange={(e) => { const v = e.target.value === '' ? null : e.target.value === 'on'; setF({ ...f, auto_approve: v }); void save({ auto_approve: v }); }}><option value="">{t('전체 설정')}</option><option value="on">{t('켜기')}</option><option value="off">{t('끄기')}</option></select></span></div>
       <div className="set-row"><label>{t('「내 환경」 팀에 사용자 MCP 허용')}<small>{t('켜면 「내 환경 그대로」 팀이 내 Claude Code 의 MCP 서버(설정·플러그인)를 씁니다 · claude.ai 계정 연결은 늘 막힘')}</small></label>
         <span className="set-v"><input className="switch" type="checkbox" disabled={ro} checked={!!f.user_mcp} onChange={(e) => { setF({ ...f, user_mcp: e.target.checked }); void save({ user_mcp: e.target.checked }); }} /></span></div>
+      <div className="set-row"><label>{t('총괄이 권한 요청 판단')}<small>{t('켜면 팀의 명령 승인·임시 권한 요청을 이 조직 총괄이 근거와 함께 처리합니다(5분 안에 못 하면 사람에게 · 팀 채널에서 직접 답하면 그게 우선) · 비밀값·강제 push·보호 브랜치·결제·운영 배포·지우기 명령은 늘 사람에게')}</small></label>
+        <span className="set-v"><input className="switch" type="checkbox" disabled={ro} checked={!!f.po_permits} onChange={(e) => { setF({ ...f, po_permits: e.target.checked }); void save({ po_permits: e.target.checked }); }} /></span></div>
+      <PermitLog orgId={o.id} />
       <label className="org-brief">{t('총괄 지시서(이 조직)')}<small className="muted">{t('이 조직 총괄이 늘 지킬 것 · 기획 문서 경로 등')}</small>
         <textarea rows={4} disabled={ro} value={f.po_brief} onChange={(e) => setF({ ...f, po_brief: e.target.value })} onBlur={blur('po_brief')} /></label>
       <div className="muted small">{t('프로젝트 {p} · 진행 중 팀 {n}', { p: snap.projects.filter((p) => (p.org_id ?? 'o-default') === o.id).length, n: snap.teams.filter((tm) => (tm.org_id ?? 'o-default') === o.id && tm.state !== 'archived').length })}</div>
@@ -286,5 +289,24 @@ export function OtherOrgsNote({ full }: { full: StateSnapshot }) {
     <div className="org-other">
       {others.map(({ o, n }) => <button key={o.id} type="button" className="org-other-b" style={{ ['--oc' as string]: o.color }} onClick={() => switchOrg(o.id)}><span className="org-pick-dot" aria-hidden="true" />{t('「{name}」 내 답 필요 {n}', { name: o.name, n })}</button>)}
     </div>
+  );
+}
+
+interface PermitRow { id: number; team_name: string; kind: string; subject: string; decision: string; by: string; reason: string; scope: string | null; created_at: string }
+const DECISION: Record<string, string> = { po_review: '총괄에게 넘김', approve: '승인', deny: '거절', handoff: '사람에게 넘김', hard: '위험 — 사람에게' };
+/** 권한 판단 최근 기록 */
+function PermitLog({ orgId }: { orgId: string }) {
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState<PermitRow[] | null>(null);
+  useEffect(() => { if (open) void api<PermitRow[]>(`/api/orgs/${orgId}/permits`).then(setRows).catch(() => setRows([])); }, [open, orgId]);
+  return (
+    <details className="org-permits" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary className="small muted">{t('권한 판단 기록')}</summary>
+      {!rows ? <div className="small muted">{t('불러오는 중…')}</div> : !rows.length ? <div className="small muted">{t('기록이 없습니다')}</div> : (
+        <table className="tbl small"><tbody>{rows.map((r) => (
+          <tr key={r.id}><td className="mono nowrap">{r.created_at.slice(5, 16).replace('T', ' ')}</td><td>{r.team_name}</td><td className="mono">{r.kind === 'tools' ? `${t('권한')}: ${r.subject}` : r.subject}</td><td className="nowrap"><b>{t(DECISION[r.decision] ?? r.decision)}</b>{r.scope === 'task' ? ` · ${t('이 작업 동안')}` : ''}</td><td>{r.by}</td><td>{r.reason}</td></tr>
+        ))}</tbody></table>
+      )}
+    </details>
   );
 }

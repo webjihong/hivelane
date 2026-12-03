@@ -107,6 +107,7 @@ export class Engine {
     this.runChecks(teams, now);
     this.remindUnread(now);
     flushFallbacks(this.deps.store, this.deps.notifier, now);
+    this.deps.orch.permitTimeouts(now);
 
     const ss = slots.stats;
     this.last = { cpu: Math.round(cpu), mem: Math.round(mem), zone: z.zone, heavyRunning: ss.running, heavyWaiting: ss.waiting, takenAt: nowIso() };

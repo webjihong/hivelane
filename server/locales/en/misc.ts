@@ -184,4 +184,11 @@ export default {
   "연결이 만료됐습니다. 설정 › 연결에서 다시 로그인하세요.": "The connection expired. Sign in again in Settings › Connections.",
   "외부 연결 만료": "Connection expired",
   "「{label}」 — 설정 › 연결에서 다시 로그인하세요": "“{label}” — sign in again in Settings › Connections",
+  "권한 요청을 총괄에게 넘김(5분 안에 판단 · 사용자가 먼저 답해도 됨)": "Sent the permission request to the Lead (decides within 5 minutes · you can answer first)",
+  "총괄 승인({scope}) — 근거: {reason}": "Lead approved ({scope}) — reason: {reason}",
+  "총괄 거절 — 근거: {reason}": "Lead denied — reason: {reason}",
+  "이 작업 동안": "for this task",
+  "이번만": "once",
+  "총괄이 5분 안에 판단하지 못함": "The Lead did not decide within 5 minutes",
+  "총괄이 시간 안에 판단하지 못해 사람에게 넘김": "The Lead did not decide in time; handed to a person",
 } as Record<string, string>;

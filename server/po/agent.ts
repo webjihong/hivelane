@@ -51,7 +51,7 @@ function progLine(store: Store, t: TeamRow): string {
 const HUMAN_ONLY_NOTE = '(이건 사용자가 이미 알림 받았다. 다시 전하지 말고 "-" 로 답한다. 다른 팀과 겹치는 등 위험이 있을 때만 한두 문장.)';
 
 const EVENT_LABEL: Record<string, string> = {
-  team_reply: '팀 답변(총괄이 맡긴 일)', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애', forward: '다른 조직에서 전달', xorg_reply: '다른 조직 회신',
+  team_reply: '팀 답변(총괄이 맡긴 일)', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애', forward: '다른 조직에서 전달', xorg_reply: '다른 조직 회신', permit_request: '권한 요청',
 };
 
 export interface PoTools {
@@ -70,7 +70,7 @@ export interface PoTools {
   terminalList(): string; terminalRead(id: string, lines?: number): string; terminalCheck(target: string, command: string): Promise<string>; terminalType(id: string, text: string): string;
   gitCleanup(p: { project: string; ids: string[]; discard_changes?: boolean; reason: string }): Promise<string>;
   finishTeam(teamId: string): string;
-  sendToTeam(teamId: string, msg: string): string; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; archiveTeam(teamId: string, reason: string): Promise<string>;
+  sendToTeam(teamId: string, msg: string): string; approvePermission(teamId: string, reason: string, scope: 'once' | 'task'): string; denyPermission(teamId: string, reason: string): string; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; archiveTeam(teamId: string, reason: string): Promise<string>;
 }
 
 export class PoAgent {
@@ -174,6 +174,7 @@ export class PoAgent {
           ? `[다른 조직 회신] 「${String(p.from_name ?? '')}」 조직: 맡긴 요청이 반영됐다(자동 회신)\n요청: ${String(p.asked ?? '')}\n팀: ${String(p.team_name ?? '')} (${String(p.team_id ?? '')})\n${String(p.answer ?? '')}`
           : `[다른 조직 회신] 「${String(p.from_name ?? '')}」 조직 총괄에게 맡긴 요청의 결과(자동 회신, 사용자에게 전한다)\n요청: ${String(p.asked ?? '')}\n팀: ${String(p.team_name ?? '')} (${String(p.team_id ?? '')}) · ${String(p.status ?? '')}${p.head ? ` · 커밋 ${String(p.head)}` : ''}\n결과:\n${String(p.answer ?? '')}${p.deploy ? `\n반영: ${String(p.deploy)}` : ''}`;
         if (e.type === 'budget' || (e.type === 'ask_human' && (p.kind === 'approval' || p.kind === 'tools'))) return `[사건] ${EVENT_LABEL[e.type] ?? e.type}(사람만 답함) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${truncate(JSON.stringify(p), 400)}\n${HUMAN_ONLY_NOTE}`;
+        if (e.type === 'permit_request') return `[사건] 권한 요청(총괄이 판단 · ${String(p.until ?? '').slice(11, 16)} UTC 까지, 못 하면 사람에게) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})\n${p.kind === 'tools' ? `임시 권한: ${(p.tools as string[] | undefined ?? []).join(', ')}` : `명령: ${String(p.command ?? '')}`}\n팀이 든 이유: ${String(p.reason ?? '')}\n→ 맡긴 일의 범위 안이고 위험이 없으면 approve_permission, 아니면 deny_permission(둘 다 근거 필수). 애매하면 판단하지 말고 두면 5분 뒤 사람에게 간다.`;
         if (e.type === 'forward') return `[다른 조직에서 전달] ${String(p.from_name ?? '')} 총괄(사용자 지시로 전달):\n${String(p.message ?? '')}`;
         return `[사건] ${EVENT_LABEL[e.type] ?? e.type} · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${truncate(JSON.stringify(p), 400)}`;
       }).join('\n'));
@@ -521,6 +522,9 @@ ${chat}
         try { orch.finalizeTask(teamId, st('총괄')); return '업무팀을 작업종료했다(끝난 팀으로). 필요하면 끝난 팀에서 업무팀으로 복귀할 수 있다.'; }
         catch (e) { return `종료하지 못했다: ${e instanceof Error ? e.message : String(e)}`; }
       },
+      // 「총괄이 권한 요청 판단」을 켠 조직에서 총괄에게 넘어온 팀 권한 요청(명령 승인·임시 권한)
+      approvePermission: (teamId, reason, scope) => (this.own(teamId) ? orch.poPermit(teamId, true, reason, scope) : store.getTeam(teamId) ? OTHER : '없는 팀이다.'),
+      denyPermission: (teamId, reason) => (this.own(teamId) ? orch.poPermit(teamId, false, reason) : store.getTeam(teamId) ? OTHER : '없는 팀이다.'),
       sendToTeam: (teamId, msg) => {
         if (!this.own(teamId)) return store.getTeam(teamId) ? OTHER : '없는 팀이다.';
         const before = store.getTeam(teamId)!;
@@ -557,7 +561,7 @@ ${chat}
   }
 }
 
-const PO_TOOL_NAMES = ['list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'forward_to_org', 'finish_team'].map((n) => `mcp__hivelane__${n}`);
+const PO_TOOL_NAMES = ['list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'forward_to_org', 'finish_team'].map((n) => `mcp__hivelane__${n}`);
 
 /** 총괄의 Bash 는 진단·조회용. 프로세스 종료·시스템 변경은 사람 몫. */
 /** 총괄은 어느 브랜치든 PR 만들기·병합·고치기·닫기를 할 수 있다. 저장소·릴리스 만들기·지우기는 계속 막는다 */
@@ -610,6 +614,10 @@ function poMcpServer(impl: PoTools) {
       async (a) => text(await impl.endStanding(a.team_id, a.reason))),
     T('finish_team', '완료를 보고한 업무 팀을 「업무팀 작업종료」로 끝난 팀에 보낸다. 사용자가 이번 대화에서 종료하라고 했을 때만(worktree·브랜치는 남아 다시 복귀 가능)', { team_id: z.string() }, async (a) => text(impl.finishTeam(a.team_id))),
     T('send_to_team', '팀 PM 에게 말을 전한다', { team_id: z.string(), message: z.string() }, async (a) => text(impl.sendToTeam(a.team_id, a.message))),
+    T('approve_permission', '「[사건] 권한 요청」(팀의 명령 승인·임시 권한)을 승인한다. 조직 설정 「총괄이 권한 요청 판단」이 켜졌을 때 총괄에게 넘어온 것만 된다. 근거 필수. 팀은 바로 이어서 일한다.', {
+      team_id: z.string(), reason: z.string().min(5).describe('승인 근거(지시 범위·필요성·위험 없음)'), scope: z.enum(['once', 'task']).default('once').describe('once 이번만 · task 이 작업 동안(같은 명령)'),
+    }, async (a) => text(impl.approvePermission(a.team_id, a.reason, a.scope))),
+    T('deny_permission', '「[사건] 권한 요청」을 거절한다(근거 필수). 팀에 이유가 전해진다.', { team_id: z.string(), reason: z.string().min(5) }, async (a) => text(impl.denyPermission(a.team_id, a.reason))),
     T('set_priority', '팀 우선순위 변경', { team_id: z.string(), priority: z.enum(['urgent', 'normal', 'low']) }, async (a) => text(impl.setPriority(a.team_id, a.priority))),
     T('archive_team', '업무 팀을 「끝난 팀」으로 보낸다(보관). 끝남·실패·멈춤·대기·사람 확인 상태의 업무 팀만 된다(일하는 팀·직속 팀은 안 됨). worktree 가 남아 있으면 변경을 패치로 남기고 정리한다(브랜치는 남김). 사용자가 이 대화에서 그 팀을 닫으라고(끝내라·목록에서 빼라·보관하라) 했을 때만 쓴다. 일을 끝내려고 멈춤·재개를 우회하지 말 것.', { team_id: z.string(), reason: z.string().describe('사용자가 닫으라고 한 말과 이유') }, async (a) => text(await impl.archiveTeam(a.team_id, a.reason))),
     T('pause_team', '팀을 멈춘다(근거 필요)', { team_id: z.string(), reason: z.string() }, async (a) => text(await impl.pauseTeam(a.team_id, a.reason))),

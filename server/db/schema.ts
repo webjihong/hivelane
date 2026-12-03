@@ -564,4 +564,24 @@ CREATE TABLE mcp_calls (
 CREATE INDEX mcp_calls_org ON mcp_calls(org_id, id);
 `,
   },
+  {
+    id: 13,
+    name: 'po_permits',
+    sql: `
+ALTER TABLE orgs ADD COLUMN po_permits INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE permit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id TEXT,
+  team_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  decision TEXT NOT NULL,
+  by TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  scope TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX permit_log_org ON permit_log(org_id, id);
+`,
+  },
 ];

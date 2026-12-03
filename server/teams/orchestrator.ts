@@ -8,6 +8,7 @@ import { bus } from '../bus.ts';
 import { logger } from '../log.ts';
 import type { Notice, Notifier } from '../notify/index.ts';
 import { leadNotify, leadOwned, queueFallback } from '../notify/route.ts';
+import { hardReason, logPermit, PERMIT_WINDOW_MS } from './permits.ts';
 import { CHOICE_LABEL, choicesFor, roleAccess, type ApprovalChoice, type GateResult, type McpApprovals, type McpRegistry, type SessionMcp, type Who } from '../mcp/index.ts';
 import { beginJob, endJob, estimateNudge, markCurrent, planEstimates, planJob, reportProgress } from '../progress.ts';
 import { addWorktree, collectChanges, isGoneWorktreeError, prepareDeps, pruneWorktrees, removeWorktree, slug } from '../projects/git.ts';
@@ -47,9 +48,11 @@ interface Live {
   loop: Promise<void> | null;
   pending: string[];
   reported: { status: 'done' | 'failed'; summary: string } | null;
-  asked: { question: string; options: string[]; kind?: 'approval' | 'tools'; command?: string; tools?: string[] } | null;
+  asked: { question: string; options: string[]; kind?: 'approval' | 'tools'; command?: string; tools?: string[]; reason?: string } | null;
   /** 사람이 승인한 명령(한 번 실행하면 소진) */
   approved: Set<string>;
+  /** 이 작업 동안 허락된 명령(총괄 승인 범위 「이 작업 동안」) */
+  approvedTask: Set<string>;
   pausePending: boolean;
   hardPaused: boolean;
   errors: number;
@@ -74,7 +77,7 @@ export class Orchestrator {
 
   private L(teamId: string): Live {
     let l = this.live.get(teamId);
-    if (!l) { l = { handle: null, subHandles: new Set(), loop: null, pending: [], reported: null, asked: null, pausePending: false, hardPaused: false, errors: 0, overlapsSent: new Set(), starting: false, cancelled: false, approved: new Set() }; this.live.set(teamId, l); }
+    if (!l) { l = { handle: null, subHandles: new Set(), loop: null, pending: [], reported: null, asked: null, pausePending: false, hardPaused: false, errors: 0, overlapsSent: new Set(), starting: false, cancelled: false, approved: new Set(), approvedTask: new Set() }; this.live.set(teamId, l); }
     return l;
   }
   isRunning(teamId: string): boolean { const l = this.live.get(teamId); return !!(l?.loop || l?.starting); }
@@ -231,7 +234,7 @@ export class Orchestrator {
       if (!release.length) return { envMine: false, blocked: base, extraWritable: [], note: '' };
       return {
         envMine: false, blocked: base.filter((p) => p !== GH_RELEASE_APPROVAL), extraWritable: [],
-        approval: { patterns: release, take: (cmd) => l.approved.delete(cmd) },
+        approval: { patterns: release, take: (cmd) => l.approved.delete(cmd) || l.approvedTask.has(cmd) },
         note: '\n\n## GitHub 릴리스\n- `gh release create|upload|edit` 는 mcp__hivelane__request_approval 로 사람 승인을 받은 뒤 같은 명령을 그대로 한 번 실행한다. `gh release delete` 등 막힌 명령은 승인해도 실행되지 않는다(사람이 직접 실행).',
       };
     }
@@ -241,7 +244,7 @@ export class Orchestrator {
     const userMcp = !!this.deps.store.getOrg(team.org_id ?? 'o-default')?.user_mcp;
     return {
       envMine: true, userMcp, blocked: hard, extraWritable: memories,
-      approval: { patterns: approval, take: (cmd) => l.approved.delete(cmd) },
+      approval: { patterns: approval, take: (cmd) => l.approved.delete(cmd) || l.approvedTask.has(cmd) },
       note: `\n\n## 작업 환경: 사용자의 Claude Code 와 동일\n- 사용자 전역 설정·플러그인·스킬${userMcp ? '·MCP 도구' : ''}를 쓸 수 있다${userMcp ? '' : '(사용자 MCP 서버는 조직 설정에서 허용하지 않아 꺼져 있다)'}. 프로젝트 메모리 폴더(${memories.join(', ') || '없음'})에 기억을 쓸 수 있다.\n- 운영 DB·배포·인프라 명령(${approval.join(' · ') || '없음'})은 mcp__hivelane__request_approval 로 사람 승인을 받은 뒤에만 실행된다. 승인 없이 실행하면 거부된다.\n- 외부 서비스(슬랙·노션·GitHub 등)에 글을 쓰거나 보내는 일은 사용자가 시켰을 때만 한다.`,
     };
   }
@@ -307,6 +310,7 @@ export class Orchestrator {
   }
 
   private revokeGrants(teamId: string): void {
+    this.L(teamId).approvedTask.clear();
     const g = this.grants(teamId);
     if (!g.length) return;
     this.deps.store.setKv(`grant:${teamId}`, []);
@@ -445,11 +449,25 @@ export class Orchestrator {
         return;
       }
       if (l.asked) {
-        const q = { text: l.asked.question, options: l.asked.options, asked_at: nowIso(), ...(l.asked.kind ? { kind: l.asked.kind, command: l.asked.command, tools: l.asked.tools } : {}) };
+        // 「총괄이 권한 요청 판단」을 켠 조직: 명령 승인·임시 권한은 먼저 총괄에게(위험 명령은 늘 사람 · 5분 안에 못 하면 사람)
+        const a = l.asked;
+        const project = store.getProject(after.project_id);
+        const hard = a.kind ? hardReason(a.kind, a.command, a.tools, [...(project?.protected_branches ?? []), project?.base_ref ?? '', 'main', 'master', 'prod', 'production']) : null;
+        const permitsOn = !!store.getOrg(after.org_id ?? 'o-default')?.po_permits;
+        const poReview = !!a.kind && !hard && permitsOn;
+        const q = { text: a.question, options: a.options, asked_at: nowIso(), ...(a.kind ? { kind: a.kind, command: a.command, tools: a.tools, reason: a.reason } : {}), ...(poReview ? { po_review: true, po_until: new Date(Date.now() + PERMIT_WINDOW_MS).toISOString() } : {}) };
         store.updateTeam(teamId, { state: after.lifetime === 'standing' ? 'idle' : 'waiting_human', question: JSON.stringify(q) });
-        store.addMessage({ team_id: teamId, from_label: 'PM', to_label: '사용자', kind: 'question', body: l.asked.question + (l.asked.options.length ? `\n${st('선택지: {options}', { options: l.asked.options.join(' / ') })}` : '') });
-        store.addPoEvent('ask_human', teamId, { question: l.asked.question, ...(l.asked.kind ? { kind: l.asked.kind } : {}) });
-        this.deps.notifier.send({ title: st('사람 확인 필요'), body: `${after.name}: ${l.asked.question}`, level: 'crit', url: `/#team-${teamId}`, tag: `ask-${teamId}`, scope: `team:${teamId}` });
+        store.addMessage({ team_id: teamId, from_label: 'PM', to_label: '사용자', kind: 'question', body: a.question + (a.options.length ? `\n${st('선택지: {options}', { options: a.options.join(' / ') })}` : '') });
+        const subject = a.kind === 'tools' ? (a.tools ?? []).join(', ') : a.command ?? '';
+        if (poReview) {
+          store.addPoEvent('permit_request', teamId, { kind: a.kind, command: a.command, tools: a.tools, reason: a.reason ?? '', until: q.po_until });
+          logPermit(store, { team_id: teamId, kind: a.kind!, subject, decision: 'po_review', by: '엔진', reason: a.reason ?? '', scope: null });
+          store.addDecision(teamId, 'engine', 'permit', st('권한 요청을 총괄에게 넘김(5분 안에 판단 · 사용자가 먼저 답해도 됨)'));
+          return;
+        }
+        if (a.kind && hard && permitsOn) logPermit(store, { team_id: teamId, kind: a.kind, subject, decision: 'hard', by: '엔진', reason: hard, scope: null });
+        store.addPoEvent('ask_human', teamId, { question: a.question, ...(a.kind ? { kind: a.kind } : {}) });
+        this.deps.notifier.send({ title: st('사람 확인 필요'), body: `${after.name}: ${a.question}`, level: 'crit', url: `/#team-${teamId}`, tag: `ask-${teamId}`, scope: `team:${teamId}` });
         return;
       }
       if (res.subtype === 'error_max_budget_usd') {
@@ -591,7 +609,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
         if (hard) return `이 명령은 막힌 명령이라 승인해도 실행되지 않는다(패턴: ${hard}). 승인을 묻지 말고, 사람이 직접 실행해야 한다고 명령 전체와 함께 report/ask_human 으로 알려라:\n${cmd}`;
         if (env && !matchesAny(cmd, env.approval?.patterns ?? [])) return '이 명령은 승인 없이 실행할 수 있다(승인 대상이 아님). 그대로 실행해라.';
         const repo = cmd.match(/--repo[=\s]+(\S+)/)?.[1] ?? store.getProject(team?.project_id)?.name ?? '-';
-        l.asked = { question: st('이 명령을 실행해도 될까요?\n\n`{command}`\n\n대상 저장소: {repo}\n이유: {reason}\n\n승인은 이 명령 그대로 1번에만 유효합니다.', { command: cmd, repo, reason }), options: [st('승인'), st('거절')], kind: 'approval', command: cmd };
+        l.asked = { question: st('이 명령을 실행해도 될까요?\n\n`{command}`\n\n대상 저장소: {repo}\n이유: {reason}\n\n승인은 이 명령 그대로 1번에만 유효합니다.', { command: cmd, repo, reason }), options: [st('승인'), st('거절')], kind: 'approval', command: cmd, reason };
         return '승인을 요청했다. 지금 턴을 끝내라. 승인되면 다음 메시지로 알려 주니 같은 명령을 그대로(한 글자도 바꾸지 말고) 한 번 실행해라.';
       },
       requestTools: (tools, reason) => {
@@ -600,7 +618,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
         const standing = store.getTeam(teamId)?.lifetime === 'standing';
         l.asked = {
           question: st('이 팀에 임시 권한을 줄까요?\n\n요청 도구: {tools}\n\n이유: {reason}\n\n승인하면 {until} 팀 전체(PM·팀원)가 이 도구를 씁니다. 막힌 명령·운영 명령 승인 규칙과 쓰기 가능한 폴더는 그대로입니다.', { tools: want.join(', '), reason, until: standing ? st('이번 지시가 끝날 때까지') : st('이 업무가 끝날 때까지') }),
-          options: [st('승인'), st('거절')], kind: 'tools', tools: want,
+          options: [st('승인'), st('거절')], kind: 'tools', tools: want, reason,
         };
         return '임시 권한을 요청했다. 지금 턴을 끝내라. 승인되면 다음 메시지부터 그 도구를 쓸 수 있다.';
       },
@@ -840,11 +858,11 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     return !k || k === 'ask' || k === 'close';
   }
 
-  answer(teamId: string, text: string, by: '사용자' | '총괄' = '사용자'): void {
+  answer(teamId: string, text: string, by: '사용자' | '총괄' = '사용자', o: { ok?: boolean } = {}): void {
     const { store } = this.deps;
     const team = store.getTeam(teamId);
     if (!team) throw new Error(st('팀이 없습니다'));
-    const q = parseJson<{ kind?: string; command?: string; tools?: string[]; approval_id?: string } | null>(team.question, null);
+    const q = parseJson<{ kind?: string; command?: string; tools?: string[]; approval_id?: string; po_review?: boolean } | null>(team.question, null);
     // 외부 연결 승인 카드: 도구 호출이 기다리고 있다(턴은 도는 중) → 답만 넘긴다
     if (q?.kind === 'mcp' && q.approval_id && this.deps.mcp) {
       // 카드 선택지(이번만·이 작업 동안·이 도구 항상·이 연결 전체 항상·거절·이 도구 항상 거절) — 예전 「승인·이 항목 자동 승인」도 받는다
@@ -864,17 +882,21 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       if (text.includes('마무리') || isOpt(text, '여기서 마무리')) { store.updateTeam(teamId, { question: null }); this.finish(teamId, { status: 'failed', summary: st('예산 상한에서 사용자가 마무리를 선택했다. 지금까지 사용 {cost}', { cost: `$${team.cost_usd.toFixed(2)}` }) }); return; }
       store.updateTeam(teamId, { budget_usd: Math.round((team.budget_usd ?? Math.max(1, team.cost_usd)) * 1.5 * 100) / 100 });
     }
+    const said0 = /승인|허용|approve|allow|yes|ok|진행/i.test(text) && !/거절|안\s*돼|reject|deny|no\b|취소|cancel/i.test(text);
+    const actor = by === '총괄' ? 'agent' : 'user';
+    // 총괄에게 넘겼던 권한 요청에 사용자가 먼저 답함 → 사용자 답이 우선(기록)
+    if (by === '사용자' && q?.po_review && (q.kind === 'approval' || q.kind === 'tools')) logPermit(store, { team_id: teamId, kind: q.kind, subject: q.kind === 'tools' ? (q.tools ?? []).join(', ') : q.command ?? '', decision: (o.ok ?? said0) ? 'approve' : 'deny', by: '사용자', reason: truncate(text, 300), scope: null });
     if (q?.kind === 'approval' && q.command) {
-      const ok = /승인|허용|approve|allow|yes|ok|진행/i.test(text) && !/거절|안\s*돼|reject|deny|no\b|취소|cancel/i.test(text);
+      const ok = o.ok ?? said0;
       if (ok) this.L(teamId).approved.add(q.command);
-      store.addDecision(teamId, 'user', ok ? 'approve' : 'reject', (ok ? st('명령 승인: {command}', { command: truncate(q.command, 200) }) : st('명령 거절: {command}', { command: truncate(q.command, 200) })));
+      store.addDecision(teamId, actor, ok ? 'approve' : 'reject', (ok ? st('명령 승인: {command}', { command: truncate(q.command, 200) }) : st('명령 거절: {command}', { command: truncate(q.command, 200) })));
       text = ok ? `승인됨. 이 명령을 그대로(한 글자도 바꾸지 말고) 한 번 실행해라: ${q.command}` : `거절됨: ${text}. 그 명령은 실행하지 말고 다른 방법을 찾거나 report 해라.`;
     }
     if (q?.kind === 'tools' && q.tools?.length) {
-      const ok = /승인|허용|approve|allow|yes|ok|진행/i.test(text) && !/거절|안\s*돼|reject|deny|no\b|취소|cancel/i.test(text);
+      const ok = o.ok ?? said0;
       const tools = expandGrant(q.tools);
       if (ok) store.setKv(`grant:${teamId}`, [...new Set([...this.grants(teamId), ...tools])]);
-      store.addDecision(teamId, 'user', ok ? 'grant' : 'reject', (ok ? st('임시 권한 승인: {tools}', { tools: q.tools.join(', ') }) : st('임시 권한 거절: {tools}', { tools: q.tools.join(', ') })));
+      store.addDecision(teamId, actor, ok ? 'grant' : 'reject', (ok ? st('임시 권한 승인: {tools}', { tools: q.tools.join(', ') }) : st('임시 권한 거절: {tools}', { tools: q.tools.join(', ') })));
       text = ok ? `승인됨. 임시 권한(${q.tools.join(', ')})을 받았다. 이제 그 도구로 하던 일을 이어서 해라.` : `거절됨: ${text}. 그 도구 없이 할 수 있는 방법을 찾거나 report 해라.`;
     }
     if (q?.kind === 'close' && isOpt(text, '업무팀 작업종료')) { this.finalizeTask(teamId, st('사용자')); return; }
@@ -883,6 +905,41 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const said = forAgent(this.deps.cfg, text);
     if (team.lifetime === 'standing') { store.updateTeam(teamId, { state: 'idle' }); this.wake(teamId, `${by} 답변: ${said}`); return; }
     this.kick(teamId, `${by} 답변: ${said}`);
+  }
+
+  /**
+   * 총괄의 권한 판단(approve_permission / deny_permission) — 「총괄이 권한 요청 판단」을 켠 조직에서 총괄에게 넘어온 요청만.
+   * 근거 필수 · 범위: once 이번만 / task 이 작업 동안(같은 명령을 이 작업이 끝날 때까지). 승인하면 팀은 바로 이어서 일한다.
+   */
+  poPermit(teamId: string, approve: boolean, reason: string, scope: 'once' | 'task' = 'once'): string {
+    const { store } = this.deps;
+    const team = store.getTeam(teamId);
+    if (!team) return '팀이 없다.';
+    const q = parseJson<{ kind?: string; command?: string; tools?: string[]; po_review?: boolean; po_until?: string } | null>(team.question, null);
+    if (!q || (q.kind !== 'approval' && q.kind !== 'tools')) return '이 팀에 기다리는 권한 요청이 없다(이미 사용자가 답했거나 끝났다).';
+    if (!q.po_review) return '이 요청은 사람에게 넘어갔다(위험 항목이거나 판단 시간이 지남). 총괄이 처리할 수 없다 — 사용자에게 팀 채널에서 답해 달라고 말한다.';
+    if (!reason.trim()) return '근거를 적어야 한다.';
+    const subject = q.kind === 'tools' ? (q.tools ?? []).join(', ') : q.command ?? '';
+    logPermit(store, { team_id: teamId, kind: q.kind, subject, decision: approve ? 'approve' : 'deny', by: '총괄', reason, scope });
+    if (approve && scope === 'task' && q.kind === 'approval' && q.command) this.L(teamId).approvedTask.add(q.command);
+    this.answer(teamId, approve ? st('총괄 승인({scope}) — 근거: {reason}', { scope: scope === 'task' ? st('이 작업 동안') : st('이번만'), reason }) : st('총괄 거절 — 근거: {reason}', { reason }), '총괄', { ok: approve });
+    return approve ? `승인했다(${scope === 'task' ? '이 작업 동안' : '이번만'}): ${subject}. 팀이 이어서 일한다.` : `거절했다: ${subject}. 팀에 이유를 전했다.`;
+  }
+
+  /** 총괄이 정해진 시간 안에 판단 못 한 권한 요청 → 사람에게(팀 알림) */
+  permitTimeouts(now = Date.now()): number {
+    const { store } = this.deps;
+    let n = 0;
+    for (const t of store.listTeams("question IS NOT NULL AND state IN ('waiting_human','idle','paused','down')")) {
+      const q = parseJson<Record<string, unknown> | null>(t.question, null);
+      if (!q?.po_review || !q.po_until || Date.parse(String(q.po_until)) > now) continue;
+      store.updateTeam(t.id, { question: JSON.stringify({ ...q, po_review: false }) });
+      logPermit(store, { team_id: t.id, kind: String(q.kind), subject: q.kind === 'tools' ? ((q.tools as string[]) ?? []).join(', ') : String(q.command ?? ''), decision: 'handoff', by: '엔진', reason: st('총괄이 5분 안에 판단하지 못함'), scope: null });
+      store.addDecision(t.id, 'engine', 'permit', st('총괄이 시간 안에 판단하지 못해 사람에게 넘김'));
+      this.deps.notifier.send({ title: st('사람 확인 필요'), body: `${t.name}: ${String(q.text ?? '')}`, level: 'crit', url: `/#team-${t.id}`, tag: `ask-${t.id}`, scope: `team:${t.id}` });
+      n++;
+    }
+    return n;
   }
 
   /** 사람이 팀 PM 에게 직접 지시. 돌고 있으면 다음 도구 호출 때 끼워 넣는다. */
