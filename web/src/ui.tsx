@@ -179,7 +179,7 @@ export function RichText({ text }: { text: string }) {
   return (
     <div className="rt">
       {shown.map((b, i) => {
-        if (b.t === 'code') return <pre key={i} className="rt-code"><code>{b.lines.join('\n')}</code></pre>;
+        if (b.t === 'code') return <div key={i} className="rt-code-w"><pre className="rt-code"><code>{b.lines.join('\n')}</code></pre><button type="button" className="rt-copy" aria-label={t('코드 복사')} onClick={(e) => { const sel = e.currentTarget.previousElementSibling; void import('./copy.ts').then((m) => m.copyWithToast(b.lines.join('\n'), { select: sel })); }}>{t('복사')}</button></div>;
         if (b.t === 'img') return <a key={i} href={b.src} target="_blank" rel="noreferrer"><img className="rt-img" src={b.src} alt={b.alt || t('첨부 이미지')} loading="lazy" /></a>;
         if (b.t === 'h') return <div key={i} className="rt-h">{inline(b.text)}</div>;
         if (b.t === 'ul') return <ul key={i}>{b.items.map((x, j) => <li key={j}>{inline(x)}</li>)}</ul>;

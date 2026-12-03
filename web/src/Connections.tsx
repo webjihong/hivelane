@@ -3,6 +3,7 @@
  * 토큰은 맥에서만 입력하고 화면·응답에 다시 보이지 않는다(「있음」만).
  */
 import { useEffect, useMemo, useState } from 'react';
+import { copyWithToast } from './copy.ts';
 import type { BrowserConfig, McpAccess, McpApprovalView, McpCatalogView, McpCategory, McpConnectionView, McpGrantView, StateSnapshot } from '../../shared/types.ts';
 import { t } from './i18n.ts';
 import { act, api, snapshot, toast, useBox } from './store.ts';
@@ -157,22 +158,24 @@ const SLACK_SCOPES = ['canvases:read', 'canvases:write', 'channels:history', 'ch
 
 /** Slack 처럼 앱을 먼저 등록해야 하는 서비스: 단계별 안내 + Client ID·Secret(키체인) */
 function AppRegistration({ c, x }: { c: McpCatalogView; x: McpConnectionView }) {
-  const cb = cache?.callback ?? '';
+  // 리디렉트 주소: 서버가 알려 준 값(맥 로컬 · 로그인은 맥 브라우저에서 하므로 휴대폰에서 봐도 맥 주소). 예전 서버라 값이 없으면 맥 화면에선 지금 주소로 만든다
+  const local = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
+  const cb = cache?.callback || (local ? `${location.origin}/api/mcp/oauth/callback` : '');
   const [open, setOpen] = useState(!x.client_id);
   const [id, setId] = useState(x.client_id ?? '');
   const [secret, setSecret] = useState('');
   const save = () => act(async () => { await api(`/api/mcp/connections/${x.id}/app`, 'PUT', { client_id: id.trim(), client_secret: secret.trim() || null }); setSecret(''); await loadMcp(); }, t('앱 정보를 저장했습니다(Secret 은 키체인)'));
-  const copy = () => void navigator.clipboard?.writeText(cb).then(() => toast(t('복사했습니다'), 'good'));
+  const copy = (e: { currentTarget: HTMLElement }) => void copyWithToast(cb, { select: e.currentTarget.previousElementSibling });
   return (
     <div className="mc-app">
       <button type="button" className="linkish small" onClick={() => setOpen((v) => !v)}>{x.client_id ? t('앱 등록됨 · Client ID {id}', { id: x.client_id }) : t('{name} 앱 등록 안내', { name: c.name })} {open ? '▴' : '▾'}</button>
       {open && (
         <ol className="mc-steps small">
-          <li>{t('아래 리디렉트 주소를 복사합니다')} <code className="mono">{cb}</code> <button className="btn" type="button" onClick={copy}>{t('복사')}</button></li>
+          <li>{t('아래 리디렉트 주소를 복사합니다')} <code className="mono">{cb || '—'}</code> <button className="btn" type="button" disabled={!cb} onClick={copy}>{t('복사')}</button>{!cb && <span className="muted"> {t('주소를 아직 모릅니다 — 서버를 다시 시작하거나 맥 화면에서 여세요')}</span>}</li>
           <li>{t('https://api.slack.com/apps 에서 「Create New App」 → 「From scratch」 → 앱 이름(예: Hivelane-조직 이름)과 워크스페이스를 고릅니다')}</li>
           <li>{t('「OAuth & Permissions」 → Redirect URLs 에 1번 주소를 붙여 넣고 저장합니다')}</li>
           <li>{t('같은 화면의 「User Token Scopes」에 아래 권한을 추가합니다(Slack MCP 가 요구하는 목록)')} <a href={c.docs} target="_blank" rel="noreferrer">{t('문서')}</a>
-            <div className="mono mc-scopes">{SLACK_SCOPES.join(' ')}</div> <button className="btn" type="button" onClick={() => void navigator.clipboard?.writeText(SLACK_SCOPES.join(' ')).then(() => toast(t('복사했습니다'), 'good'))}>{t('복사')}</button></li>
+            <div className="mono mc-scopes">{SLACK_SCOPES.join(' ')}</div> <button className="btn" type="button" onClick={(e) => void copyWithToast(SLACK_SCOPES.join(' '), { select: e.currentTarget.previousElementSibling })}>{t('복사')}</button></li>
           <li>{t('「Basic Information」의 Client ID·Client Secret 을 아래에 넣고 저장합니다(Secret 은 맥 키체인에만)')}</li>
           <li>{t('「로그인」 → 브라우저에서 허용 · 관리자 승인이 필요한 워크스페이스면 승인 뒤 다시 「로그인」')}</li>
           <li>{t('「연결 시험」으로 도구 목록을 확인하고, 쓸 조직을 켭니다')}</li>

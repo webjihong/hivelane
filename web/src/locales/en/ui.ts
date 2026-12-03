@@ -33,4 +33,9 @@ export default {
   '총괄': 'Lead',
   'API 환산 금액: 쓴 토큰을 Claude API 요금표로 환산한 추정치입니다. 구독(Pro·Max) 로그인이면 실제로 청구되지 않고, 실제로 줄어드는 건 사이드바의 「토큰 N% 사용」입니다. Codex 계정·이미지 생성은 금액이 없어 빠집니다.': 'API-equivalent cost: the tokens used, priced at Claude API rates. With a subscription (Pro/Max) login you are not actually billed this — what goes down is “Tokens N% used” in the sidebar. Codex accounts and image generation have no price and are not included.',
   'API 환산': 'API-equiv.',
+  '코드 복사': "Copy code",
+  '복사': "Copy",
+  '복사했습니다': "Copied",
+  '복사할 내용이 없습니다': "Nothing to copy",
+  '복사 실패 — 직접 선택해 복사하세요': "Copy failed — select it and copy by hand",
 } as Record<string, string>;

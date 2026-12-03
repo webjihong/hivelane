@@ -111,4 +111,5 @@ export default {
   '로그아웃했습니다': 'Signed out',
   '로그아웃(프로필 지우기)': 'Sign out (clear profile)',
   '저장했습니다': 'Saved',
+  '주소를 아직 모릅니다 — 서버를 다시 시작하거나 맥 화면에서 여세요': "The URL isn't known yet — restart the server or open this on the Mac",
 } as Record<string, string>;

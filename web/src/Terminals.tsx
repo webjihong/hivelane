@@ -4,6 +4,7 @@
  * 터미널은 서버가 들고 있어 화면을 닫았다 열어도 이어진다(최근 출력부터 다시 그린다).
  */
 import { FitAddon } from '@xterm/addon-fit';
+import { copyText } from './copy.ts';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
@@ -13,18 +14,6 @@ import { act, api, box, go, refreshState, snapshot, toast, useBox } from './stor
 import { dropAt, leaves, prune, removeLeaf, rowOf, showIn, sideAt, type LayoutNode, type Side } from './termLayout.ts';
 import { TermDashboard } from './TermDashboard.tsx';
 
-/** 클립보드에 글 넣기(클립보드 API 가 막힌 환경은 예전 방식으로) */
-async function copyText(text: string): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* 아래로 */ }
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-    document.body.appendChild(ta); ta.select();
-    const ok = document.execCommand('copy');
-    ta.remove();
-    return ok;
-  } catch { return false; }
-}
 import { broadcast, FilePanel, fanOut, KeysPanel, loadKeys, panes, paneText, saveText, SearchBar, SnippetsPanel, sshKeys } from './termTools.tsx';
 
 const LAST = 'hl.term.last';
@@ -324,7 +313,7 @@ function TermPane({ id }: { id: string }) {
       if (!term.hasSelection()) return;
       const text = term.getSelection();
       if (!text.trim()) return;
-      void copyText(text).then((ok) => toast(ok ? t('내용이 복사되었습니다') : t('복사하지 못했습니다'), ok ? 'good' : 'crit'));
+      void copyText(text).then((r) => { if (r !== 'empty') toast(r === 'ok' ? t('내용이 복사되었습니다') : t('복사하지 못했습니다'), r === 'ok' ? 'good' : 'crit'); });
     };
     el.addEventListener('mouseup', onMouseUp);
     const ro = new ResizeObserver(() => sendSize());

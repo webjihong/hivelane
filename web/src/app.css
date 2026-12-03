@@ -1421,3 +1421,6 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .mc-doms label { display: flex; flex-direction: column; gap: 3px; }
 .mc-warn { border-left: 3px solid var(--warn); padding-left: 8px; }
 @media (max-width: 760px) { .mc-doms { grid-template-columns: 1fr; } }
+.rt-code-w { position: relative; }
+.rt-copy { position: absolute; top: 4px; right: 4px; font-size: 11px; padding: 1px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--muted); cursor: pointer; opacity: .75; }
+.rt-copy:hover { opacity: 1; color: var(--fg); }

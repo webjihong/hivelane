@@ -1,4 +1,5 @@
 import { lang, locale, setLang, t, tn } from './i18n.ts';
+import { copyWithToast } from './copy.ts';
 import { ConnectionsSection } from './Connections.tsx';
 import { VersionRow } from './Update.tsx';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -491,7 +492,7 @@ function RemoteGuide({ info, owner, onRefresh, busy }: { info: RemoteInfo | null
   const ts = info?.tailscale;
   const port = info?.remotePort ?? 4312;
   const cmd = `tailscale serve --bg ${port}`;
-  const copy = (txt: string) => { void navigator.clipboard?.writeText(txt).then(() => toast(t('복사했습니다'), 'good')).catch(() => {}); };
+  const copy = (txt: string) => { void copyWithToast(txt); };
   const again = <button className="link-btn" type="button" disabled={busy} onClick={onRefresh}>{busy ? t('확인 중…') : t('다시 확인')}</button>;
   let tone = 'warn'; let body: ReactNode;
   if (!info) body = <>{t('상태 확인 중…')}</>;
@@ -517,7 +518,7 @@ function OllamaPanel({ ro, model }: { ro: boolean; model: string }) {
   const working = !!v?.job && !v.job.done;
   useEffect(() => { if (!working) return; const iv = setInterval(() => void load(), 1000); return () => clearInterval(iv); }, [working]);
   const call = async (path: string, body: unknown = {}, ok?: string) => { setBusy(true); const r = await act(() => api<OllamaView>(`/api/ollama/${path}`, 'POST', body), ok); if (r) setV(r); setBusy(false); };
-  const copy = (txt: string) => { void navigator.clipboard?.writeText(txt).then(() => toast(t('복사했습니다'), 'good')).catch(() => {}); };
+  const copy = (txt: string) => { void copyWithToast(txt); };
   if (!v) return <div className="rg info small">{t('Ollama 상태 확인 중…')}</div>;
   const job = v.job;
   const jobLine = job && (!job.done || job.error) ? (
@@ -573,7 +574,7 @@ function ThemeEditor({ prefs, init, onClose }: { prefs: UiPrefs; init: Theme; on
   const set = (k: string, v: string) => setTok((prev) => ({ ...prev, [k]: v.toUpperCase() }));
   const save = () => { const n = preview(); savePrefs(n); toast(t('「{name}」를 저장하고 입혔습니다', { name: name.trim() || t('나만의 테마') }), 'good'); onClose(n); };
   const cancel = () => { applyPrefs(prefs); onClose(null); };
-  const copy = () => { void navigator.clipboard?.writeText(JSON.stringify({ hivelaneTheme: 1, ...draft(), id: undefined })).then(() => toast(t('테마 코드를 복사했습니다 · 다른 기기에서 「가져오기」에 붙여 넣으세요'), 'good')).catch(() => {}); };
+  const copy = () => { void copyWithToast(JSON.stringify({ hivelaneTheme: 1, ...draft(), id: undefined }), { ok: t('테마 코드를 복사했습니다 · 다른 기기에서 「가져오기」에 붙여 넣으세요') }); };
   const groups = ['본문', '왼쪽 목록', '상태'] as const;
   return (
     <div className="panel th-ed">

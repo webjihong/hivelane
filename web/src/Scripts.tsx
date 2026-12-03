@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { copyWithToast } from './copy.ts';
 import type { ScriptRunView, ScriptView, StateSnapshot } from '../../shared/types.ts';
 import { act, api, clock, onLive, refreshState, useBox } from './store.ts';
 import { NewBelow, useStickToBottom } from './stick.tsx';
@@ -33,7 +34,7 @@ function Console({ runId, onClose }: { runId: number; onClose: () => void }) {
       <div className="sc-con-h">
         <span className={`sc-status ${!run ? '' : !done ? 'run' : run.exit_code === 0 ? 'ok' : 'bad'}`}>{!run ? t('불러오는 중') : !done ? t('실행 중') : run.exit_code === 0 ? t('성공') : t('실패 · 코드 {code}', { code: String(run.exit_code) })}</span>
         {run && <span className="muted small mono">{hhmm(run.started_at)} · {dur(run.started_at, run.finished_at, now)} · {run.by === 'remote' ? t('원격') : t('맥')} · {run.cwd.replace(/^\/Users\/[^/]+/, '~')}</span>}
-        <button type="button" className="link-btn" onClick={() => void navigator.clipboard?.writeText(out)}>{t('복사')}</button>
+        <button type="button" className="link-btn" onClick={(e) => void copyWithToast(out, { select: e.currentTarget.closest('.sc-console')?.querySelector('pre') })}>{t('복사')}</button>
         <button type="button" className="link-btn" onClick={onClose}>{t('닫기')}</button>
       </div>
       <div className="tc-scroll">

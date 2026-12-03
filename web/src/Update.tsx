@@ -3,6 +3,7 @@
  * 업데이트 방법은 설치 방식(brew · DMG 앱 · 저장소)에 맞춰 보여 준다. 깔고 나면 서버가 한가할 때 새 버전으로 저절로 다시 시작한다.
  */
 import { useState } from 'react';
+import { copyWithToast } from './copy.ts';
 import type { StateSnapshot, UpdateView } from '../../shared/types.ts';
 import { locale, t } from './i18n.ts';
 import { act, api, refreshState, toast } from './store.ts';
@@ -14,7 +15,7 @@ function Command({ cmd }: { cmd: string }) {
   return (
     <span className="upd-cmd">
       <code>{cmd}</code>
-      <button type="button" className="link-btn" onClick={() => { void navigator.clipboard?.writeText(cmd); toast(t('복사했습니다')); }}>{t('복사')}</button>
+      <button type="button" className="link-btn" onClick={(e) => void copyWithToast(cmd, { select: e.currentTarget.previousElementSibling })}>{t('복사')}</button>
     </span>
   );
 }

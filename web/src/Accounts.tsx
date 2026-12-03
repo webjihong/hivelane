@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { copyWithToast } from './copy.ts';
 import type { AccountSwitchView, AiAccountView, AuthLoginView, Provider, StateSnapshot } from '../../shared/types.ts';
 import { act, api, refreshState } from './store.ts';
 import { Section } from './ui.tsx';
@@ -181,7 +182,7 @@ function AccountCard({ a, ro, reload, onDefault }: { a: AiAccountView; ro: boole
         <ol className="au-steps">
           <li>{flow.url ? <a className="btn primary" href={flow.url} target="_blank" rel="noreferrer">{t('로그인 페이지 열기')}</a> : <span className="muted">{t('로그인 주소 받는 중…')}</span>} <span className="muted small">{t('이 계정으로 쓸 ChatGPT 계정으로 로그인하세요')}</span></li>
           <li>{t('페이지에 이 일회용 코드를 넣습니다:')} {flow.userCode ? <b className="mono" style={{ fontSize: 16, letterSpacing: 1 }}>{flow.userCode}</b> : <span className="muted">{t('코드 받는 중…')}</span>}
-            {flow.userCode && <button type="button" className="link-btn" style={{ marginLeft: 8 }} onClick={() => void navigator.clipboard?.writeText(flow.userCode!)}>{t('복사')}</button>}</li>
+            {flow.userCode && <button type="button" className="link-btn" style={{ marginLeft: 8 }} onClick={(e) => void copyWithToast(flow.userCode, { select: e.currentTarget.previousElementSibling })}>{t('복사')}</button>}</li>
           <li className="muted small">{t('승인하면 저절로 로그인됩니다 · 15분 안에 끝내지 않으면 멈춥니다')} · <button type="button" className="link-btn" onClick={() => void cancel()}>{t('취소')}</button></li>
         </ol>
       )}
