@@ -50,7 +50,8 @@ export function flushFallbacks(store: Store, notifier: Notifier | undefined, now
   const min = store.getSettings().leadNotifyFallbackMin ?? 5;
   const due = list.filter((e) => now - e.at >= min * 60_000);
   if (!due.length) return 0;
-  for (const e of due) void notifier?.send(e.notice);
+  // 대신 알림이 나간 팀은 화면에도 예전처럼 표시(안 읽음·지금 볼 것)
+  for (const e of due) { void notifier?.send(e.notice); store.setKv(`unread:force:${e.team_id}`, true); }
   store.setKv(KEY, list.filter((e) => !due.includes(e)));
   return due.length;
 }

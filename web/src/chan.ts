@@ -4,13 +4,16 @@ import { t } from './i18n.ts';
 /** 채널 상태 점: 일하는 중 · 내 결정 · 멈춤 · 대기열 · 대기 */
 export type Dot = 'run' | 'ask' | 'pause' | 'queue' | 'idle';
 /** 사람의 답을 기다리는 질문이 걸려 있나(직속 팀은 상태가 「대기」여도 질문이 걸릴 수 있다) */
-export const asks = (t: TeamView) => !!t.question && ['waiting_human', 'idle', 'down', 'paused'].includes(t.state);
+export const asks = (t: TeamView) => !!t.question && ['waiting_human', 'idle', 'down', 'paused'].includes(t.state) && !leadQuiet(t);
+/** 총괄이 맡긴 일의 결과(종료 확인 대기·실패)는 총괄이 전하므로 팀 쪽에서 조르지 않는다(사람만 답할 질문은 그대로) */
+export const leadQuiet = (t: TeamView) => !!t.lead_quiet && (t.state === 'failed' || (t.question as { kind?: string } | null)?.kind === 'close');
 /** 서버가 만든 승인/거절 선택지(서버 언어에 따라 한국어 또는 영어) */
 const hasOpt = (o: string[] | undefined, ko: string, en: string) => !!o && (o.includes(ko) || o.includes(en));
 export const hasApprove = (o: string[] | undefined) => hasOpt(o, '승인', 'Approve');
 export const isApproval = (o: string[] | undefined) => hasApprove(o) && hasOpt(o, '거절', 'Reject');
 
 export function dotOf(t: TeamView): Dot {
+  if (leadQuiet(t)) return 'idle';
   if (asks(t)) return 'ask';
   if (t.state === 'running' || t.state === 'reviving') return 'run';
   if (t.state === 'waiting_human' || t.state === 'failed' || t.state === 'down') return 'ask';
@@ -39,7 +42,7 @@ export const isDoneTask = (t: TeamView) => t.lifetime === 'task' && t.state === 
 /** 「지금 볼 것」 수: 내 답이 필요한 것 + 안 읽은 것 */
 export function nowCount(snap: StateSnapshot): { need: number; news: number } {
   const live = snap.teams.filter((t) => t.state !== 'archived');
-  const need = live.filter((t) => asks(t) || t.state === 'waiting_human' || t.state === 'failed' || t.state === 'down').length + snap.proposals.filter((p) => p.status === 'pending').length;
+  const need = live.filter((t) => !leadQuiet(t) && (asks(t) || t.state === 'waiting_human' || t.state === 'failed' || t.state === 'down')).length + snap.proposals.filter((p) => p.status === 'pending').length;
   const news = live.reduce((a, t) => a + (t.unread > 0 && !asks(t) && t.state !== 'waiting_human' ? 1 : 0), 0) + (snap.poUnread > 0 ? 1 : 0);
   return { need, news };
 }

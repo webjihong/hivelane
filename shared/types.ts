@@ -209,6 +209,8 @@ export interface TeamView {
   resume_grace_until?: string | null;
   /** 내가 아직 안 본 PM 답변·보고·질문 수 */
   unread: number;
+  /** 총괄이 맡긴 일이라 팀 쪽 화면 표시(안 읽음·종료 확인·실패)를 줄임 — 총괄이 전한다 */
+  lead_quiet?: boolean;
   /** isolated: 저장소 규칙만 · mine: 내 Claude Code 설정·플러그인·MCP·메모리 쓰기 + 운영 명령은 승인 후 실행 */
   env_mode: 'isolated' | 'mine';
   /** 마지막 PM 답·보고·질문(채널 목록·새 소식 미리보기) */

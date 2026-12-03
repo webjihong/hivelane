@@ -3,6 +3,7 @@
  * 조직마다 총괄·직속 팀·업무 팀·기억이 따로이고, 자원 엔진·AI 계정·알림 채널·터미널은 공통이다.
  */
 import { useEffect, useState } from 'react';
+import { leadQuiet } from './chan.ts';
 import { Bar, slowest } from './Progress.tsx';
 import type { Model, OrgMigrationDraft, OrgView, StateSnapshot } from '../../shared/types.ts';
 import { t } from './i18n.ts';
@@ -15,7 +16,7 @@ const initial = (name: string) => [...name.trim()][0]?.toUpperCase() ?? '?';
 /** 조직마다 내 답이 필요한 수: 사람 확인 대기 팀 + 대기 중 제안 + 안 읽은 총괄 답 */
 export function orgNeeds(snap: StateSnapshot, orgId: string): number {
   const mine = (x: { org_id?: string | null }) => (x.org_id ?? 'o-default') === orgId;
-  return snap.teams.filter((tm) => mine(tm) && tm.state === 'waiting_human').length + snap.proposals.filter((p) => mine(p) && p.status === 'pending').length + (snap.poByOrg?.[orgId]?.unread ?? 0);
+  return snap.teams.filter((tm) => mine(tm) && tm.state === 'waiting_human' && !leadQuiet(tm)).length + snap.proposals.filter((p) => mine(p) && p.status === 'pending').length + (snap.poByOrg?.[orgId]?.unread ?? 0);
 }
 
 /** 맨 왼쪽 아이콘 줄 위쪽: 조직 동그라미(⌘1~9) + 전체 보기 */

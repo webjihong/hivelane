@@ -169,3 +169,54 @@ describe('조직 간 회신 알림', () => {
     expect(pendingFallbacks(store)).toHaveLength(0);
   });
 });
+
+describe('화면 표시도 「지시한 쪽이 알린다」(안 읽음·지금 볼 것)', () => {
+  const view = (w: ReturnType<typeof world>, id: string) => w.store.teamView(w.store.getTeam(id)!);
+  it('총괄이 맡긴 일의 답은 팀 안 읽음으로 세지 않고, 사용자가 직접 시킨 일은 센다', async () => {
+    const w = world();
+    await w.tell('총괄이 맡김', 'po');
+    expect(view(w, w.standing.id).unread).toBe(0);
+    expect(view(w, w.standing.id).lead_quiet).toBe(true);
+    expect(w.store.unreadDigest().items.filter((i) => i.kind === 'team')).toHaveLength(0);
+    // 기록에는 남아 있다
+    expect(w.store.teamDetail(w.standing.id)!.messages.some((m) => m.from_label === 'PM' && m.kind === 'report')).toBe(true);
+    await w.tell('사용자가 직접', 'user');
+    expect(view(w, w.standing.id).unread).toBe(1);
+    expect(view(w, w.standing.id).lead_quiet).toBe(false);
+  });
+
+  it('총괄이 맡긴 업무 팀의 종료 확인 대기·실패는 「지금 볼 것」·배지에 안 올림 · 사람만 답할 질문은 올림', async () => {
+    const { asks, dotOf, leadQuiet, nowCount } = await import('../web/src/chan.ts');
+    const w = world();
+    const team = w.orch.createFromProposal(w.propose().id);
+    await w.orch.start(team.id); await w.orch.idle();
+    const v = view(w, team.id);
+    expect(JSON.parse(w.store.getTeam(team.id)!.question!).kind).toBe('close');
+    expect(leadQuiet(v)).toBe(true);
+    expect(asks(v)).toBe(false);
+    expect(dotOf(v)).toBe('idle');
+    const snap = { teams: [v], proposals: [], poUnread: 0 } as never;
+    expect(nowCount(snap)).toEqual({ need: 0, news: 0 });
+    // 사람만 답할 질문(예산)은 그대로
+    w.store.updateTeam(team.id, { question: JSON.stringify({ text: '예산', options: ['+50%'], kind: 'budget' }) });
+    const v2 = view(w, team.id);
+    expect(asks(v2)).toBe(true);
+    expect(nowCount({ teams: [v2], proposals: [], poUnread: 0 } as never).need).toBe(1);
+  });
+
+  it('「총괄 대신 알림」이 나가면 그 팀은 화면에도 표시 · 읽으면 다시 조용히 · 설정을 켜면 예전처럼', async () => {
+    const w = world();
+    await w.tell('총괄이 맡김', 'po');
+    expect(view(w, w.standing.id).unread).toBe(0);
+    const at = pendingFallbacks(w.store)[0]!.at;
+    flushFallbacks(w.store, w.notifier, at + 5 * MIN);
+    expect(view(w, w.standing.id).unread).toBe(1);
+    expect(view(w, w.standing.id).lead_quiet).toBe(false);
+    w.store.markTeamSeen(w.standing.id);
+    expect(view(w, w.standing.id).lead_quiet).toBe(true);
+    w.store.saveSettings({ leadWorkTeamNotify: true });
+    await w.tell('또 총괄이 맡김', 'po');
+    expect(view(w, w.standing.id).unread).toBe(1);
+    expect(view(w, w.standing.id).lead_quiet).toBe(false);
+  });
+});

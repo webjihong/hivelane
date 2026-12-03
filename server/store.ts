@@ -1,4 +1,5 @@
 import { systemLang } from './i18n.ts';
+import { leadOwned } from './notify/route.ts';
 import { progressView } from './progress.ts';
 import type { DB } from './db/index.ts';
 import { bus, type AgentEventRow, type ChatRow } from './bus.ts';
@@ -657,9 +658,19 @@ export class Store {
     this.markPoSeen();
     this.setKv('seen:init', true);
   }
+  /**
+   * 「지시한 쪽이 알린다」 화면 표시: 총괄이 맡긴 일의 결과(총괄에게 간 보고)는 안 읽음으로 세지 않는다(총괄이 전함).
+   * 예외 — 설정 「총괄이 맡긴 일의 팀 알림」을 켰거나, 「총괄 대신 알림」이 나간 팀은 예전처럼 센다.
+   */
+  teamShowsAll(teamId: string): boolean { return this.getSettings().leadWorkTeamNotify || this.getKv<boolean>(`unread:force:${teamId}`, false); }
+  private unreadFilter(teamId: string): string { return this.teamShowsAll(teamId) ? '' : " AND (to_label IS NULL OR to_label != 'PO')"; }
+  /** 이번 일을 마지막으로 시킨 쪽(PM 에게 온 마지막 지시·답) */
+  askerFrom(teamId: string): string { return (this.db.prepare("SELECT from_label FROM messages WHERE team_id = ? AND to_label = 'PM' AND kind IN ('instruction','reply') ORDER BY id DESC LIMIT 1").get(teamId) as { from_label: string } | undefined)?.from_label ?? ''; }
+  /** 총괄이 맡긴 일이라 팀 쪽 화면 표시를 줄이는가(종료 확인 대기·실패 등은 총괄이 전한다) */
+  leadQuiet(t: TeamRow): boolean { return !this.teamShowsAll(t.id) && leadOwned(t.lifetime, this.askerFrom(t.id)); }
   teamUnread(teamId: string): number {
     const seen = this.getKv<number>(`seen:team:${teamId}`, 0);
-    return (this.db.prepare("SELECT count(*) n FROM messages WHERE team_id = ? AND id > ? AND kind IN ('report','question') AND from_label = 'PM'").get(teamId, seen) as { n: number }).n;
+    return (this.db.prepare(`SELECT count(*) n FROM messages WHERE team_id = ? AND id > ? AND kind IN ('report','question') AND from_label = 'PM'${this.unreadFilter(teamId)}`).get(teamId, seen) as { n: number }).n;
   }
   poUnread(orgId?: string): number {
     const seen = this.getKv<number>(orgId ? `seen:po:${orgId}` : 'seen:po', this.getKv<number>('seen:po', 0));
@@ -668,6 +679,7 @@ export class Store {
   }
   markTeamSeen(teamId: string, upToId?: number): void {
     const max = upToId ?? ((this.db.prepare('SELECT max(id) m FROM messages WHERE team_id = ?').get(teamId) as { m: number | null }).m ?? 0);
+    if (this.getKv<boolean>(`unread:force:${teamId}`, false)) this.setKv(`unread:force:${teamId}`, false);
     if (max > this.getKv<number>(`seen:team:${teamId}`, 0)) { this.setKv(`seen:team:${teamId}`, max); bus.changed('seen'); }
   }
   markPoSeen(upToId?: number, orgId?: string): void {
@@ -682,7 +694,7 @@ export class Store {
     const items: { kind: 'team' | 'po'; id: string | null; name: string; count: number; oldest: string }[] = [];
     for (const t of this.listTeams("state != 'archived'")) {
       const seen = this.getKv<number>(`seen:team:${t.id}`, 0);
-      const r = this.db.prepare("SELECT count(*) n, min(created_at) o FROM messages WHERE team_id = ? AND id > ? AND kind IN ('report','question') AND from_label = 'PM'").get(t.id, seen) as { n: number; o: string | null };
+      const r = this.db.prepare(`SELECT count(*) n, min(created_at) o FROM messages WHERE team_id = ? AND id > ? AND kind IN ('report','question') AND from_label = 'PM'${this.unreadFilter(t.id)}`).get(t.id, seen) as { n: number; o: string | null };
       if (r.n) items.push({ kind: 'team', id: t.id, name: this.getTask(t.task_id)?.title ?? t.name, count: r.n, oldest: r.o! });
     }
     // 총괄 답은 조직마다 읽음 표시가 따로다(화면이 조직별로 seen:po:<조직> 을 올린다). 예전 하나짜리 seen:po 로 세면 읽은 답도 계속 「안 읽음」이 된다
@@ -709,6 +721,7 @@ export class Store {
       template_id: t.lifetime === 'standing' ? this.getKv<string | null>(`standing_tpl:${t.id}`, null) : task?.template_id ?? null,
       busy_note: busy ? `${busy.role_name}: ${busy.current_step}` : null,
       unread: this.teamUnread(t.id),
+      lead_quiet: this.leadQuiet(t),
       env_mode: t.env_mode === 'mine' ? 'mine' : 'isolated',
       progress: progressView(this, t),
       last_msg: (() => { const m = this.db.prepare("SELECT body, kind, to_label, created_at FROM messages WHERE team_id = ? AND from_label = 'PM' AND kind IN ('report','question') ORDER BY id DESC LIMIT 1").get(t.id) as { body: string; kind: string; to_label: string | null; created_at: string } | undefined; return m ? { body: m.body.slice(0, 400), kind: m.kind, to: m.to_label, at: m.created_at } : null; })(),

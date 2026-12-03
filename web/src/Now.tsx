@@ -1,5 +1,5 @@
 import type { StateSnapshot, TeamView } from '../../shared/types.ts';
-import { asks, dotOf, isApproval, nowCount } from './chan.ts';
+import { asks, dotOf, isApproval, leadQuiet, nowCount } from './chan.ts';
 import { PrRow } from './Prs.tsx';
 import { t } from './i18n.ts';
 import { UpdateBanner } from './Update.tsx';
@@ -57,7 +57,7 @@ export function Now({ snap }: { snap: StateSnapshot }) {
   const now = useBox(clock);
   const rows = useBox(chat);
   const live = snap.teams.filter((tm) => tm.state !== 'archived');
-  const needs = live.filter((tm) => asks(tm) || tm.state === 'waiting_human' || tm.state === 'failed' || tm.state === 'down');
+  const needs = live.filter((tm) => !leadQuiet(tm) && (asks(tm) || tm.state === 'waiting_human' || tm.state === 'failed' || tm.state === 'down'));
   const proposals = snap.proposals.filter((p) => p.status === 'pending');
   const unread = live.filter((tm) => tm.unread > 0 && !asks(tm) && tm.state !== 'waiting_human');
   const lastPo = snap.poUnread ? [...rows].reverse().find((c) => c.role === 'po') : undefined;
