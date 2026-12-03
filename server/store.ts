@@ -35,6 +35,13 @@ interface ProjectRow { org_id: string | null; id: string; name: string; path: st
 interface ProposalRow { org_id: string | null; id: string; project_id: string | null; title: string; instruction: string; brief: string; template_id: string | null; roles: string; priority: Priority; budget_usd: number | null; note: string; status: 'pending' | 'approved' | 'rejected'; task_id: string | null; created_at: string; decided_at: string | null }
 
 /** 조직 기능 전부터 있던 모든 것이 들어가는 조직(이관 뒤엔 조직 A). 지우거나 보관할 수 없다 */
+/**
+ * 「이번 일을 시킨 쪽」 = PM 에게 온 마지막 **지시**(instruction)의 보낸 이.
+ * 질문에 대한 답(승인·임시 권한·예산·사람 확인 — kind reply/approval)은 지시가 아니라 시킨 쪽을 바꾸지 않는다.
+ * (예전엔 reply 도 세어, 총괄이 맡긴 일에 사용자가 「승인」만 눌러도 완료 보고가 사용자에게 가고 총괄 사건이 안 생겼다)
+ */
+export const ASKER_SQL = "SELECT from_label FROM messages WHERE team_id = ? AND to_label = 'PM' AND kind = 'instruction' ORDER BY id DESC LIMIT 1";
+
 export const DEFAULT_ORG = 'o-default';
 /** team_id 로 조직이 따라가는 기록 표 */
 export const TEAM_ORG_TABLES = ['agents', 'messages', 'work_summaries', 'file_changes', 'fts_map', 'po_events', 'po_decisions', 'po_chat', 'cleanup_log', 'image_gen_log'] as const;
@@ -665,7 +672,7 @@ export class Store {
   teamShowsAll(teamId: string): boolean { return this.getSettings().leadWorkTeamNotify || this.getKv<boolean>(`unread:force:${teamId}`, false); }
   private unreadFilter(teamId: string): string { return this.teamShowsAll(teamId) ? '' : " AND (to_label IS NULL OR to_label != 'PO')"; }
   /** 이번 일을 마지막으로 시킨 쪽(PM 에게 온 마지막 지시·답) */
-  askerFrom(teamId: string): string { return (this.db.prepare("SELECT from_label FROM messages WHERE team_id = ? AND to_label = 'PM' AND kind IN ('instruction','reply') ORDER BY id DESC LIMIT 1").get(teamId) as { from_label: string } | undefined)?.from_label ?? ''; }
+  askerFrom(teamId: string): string { return (this.db.prepare(ASKER_SQL).get(teamId) as { from_label: string } | undefined)?.from_label ?? ''; }
   /** 총괄이 맡긴 일이라 팀 쪽 화면 표시를 줄이는가(종료 확인 대기·실패 등은 총괄이 전한다) */
   leadQuiet(t: TeamRow): boolean { return !this.teamShowsAll(t.id) && leadOwned(t.lifetime, this.askerFrom(t.id)); }
   teamUnread(teamId: string): number {

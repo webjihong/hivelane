@@ -220,3 +220,30 @@ describe('화면 표시도 「지시한 쪽이 알린다」(안 읽음·지금 �
     expect(view(w, w.standing.id).lead_quiet).toBe(false);
   });
 });
+
+describe('총괄이 맡긴 일 — 중간에 사람 답이 끼어도 완료 사건은 총괄에게 1회', () => {
+  const run = async (first: (t: TeamTools) => void, answer: string) => {
+    let n = 0;
+    const w = world({ team: (spec) => { const t = spec.toolsImpl as TeamTools; if (n++ === 0) first(t); else t.report('done', '**결론: 설계안 완성**'); } });
+    await w.tell('설계안 만들어 보고', 'po');
+    expect(w.store.getTeam(w.standing.id)!.question).not.toBeNull();
+    w.orch.answer(w.standing.id, answer);
+    await until(() => w.store.pendingPoEvents().some((e) => e.team_id === w.standing.id && e.type === 'team_reply'));
+    await w.orch.idle();
+    const evs = w.store.pendingPoEvents().filter((e) => e.team_id === w.standing.id && e.type === 'team_reply');
+    expect(evs).toHaveLength(1);
+    expect(JSON.parse(evs[0]!.payload).asked).toContain('설계안 만들어 보고'); // 「승인」이 아니라 원래 지시
+    const rep = w.store.teamDetail(w.standing.id)!.messages.filter((m) => m.from_label === 'PM' && m.kind === 'report').at(-1)!;
+    expect(rep.to_label).toBe('PO');
+    expect(w.store.askerFrom(w.standing.id)).toBe('PO');
+    expect(w.store.teamView(w.store.getTeam(w.standing.id)!).unread).toBe(1); // 질문(사람 확인)만 · 완료 보고는 총괄이 전하므로 안 셈
+  };
+  it('임시 권한 요청 → 사용자 「승인」', () => run((t) => t.requestTools(['WebSearch', 'WebFetch'], '출처 확인'), '승인'));
+  it('사람 확인 질문 → 사용자 답', () => run((t) => t.askHuman('A안·B안 중 무엇으로?', ['A', 'B']), 'B'));
+  it('사용자가 팀 채널에 새 지시를 쓰면 그때부터는 사용자 일', async () => {
+    const w = world();
+    await w.tell('총괄 지시', 'po');
+    await w.tell('사용자 새 지시', 'user');
+    expect(w.store.askerFrom(w.standing.id)).toBe('사용자');
+  });
+});

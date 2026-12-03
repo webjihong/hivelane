@@ -12,7 +12,7 @@ import { CHOICE_LABEL, choicesFor, roleAccess, type ApprovalChoice, type GateRes
 import { beginJob, endJob, estimateNudge, markCurrent, planEstimates, planJob, reportProgress } from '../progress.ts';
 import { addWorktree, collectChanges, isGoneWorktreeError, prepareDeps, pruneWorktrees, removeWorktree, slug } from '../projects/git.ts';
 import { saveWorktreePatch } from '../projects/archive.ts';
-import { effectiveBlocked, GH_RELEASE_APPROVAL, splitApproval, type AgentRow, type Store, type TeamRow } from '../store.ts';
+import { ASKER_SQL, effectiveBlocked, GH_RELEASE_APPROVAL, splitApproval, type AgentRow, type Store, type TeamRow } from '../store.ts';
 import { matchesAny } from '../util.ts';
 import { nowIso, parseJson, truncate } from '../util.ts';
 import { descendants, listProcs, signalTree } from '../po/resources.ts';
@@ -684,9 +684,9 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     return `# ${d.team.title} (${d.team.state})\n## 요약\n${d.summaries.slice(0, 5).map((s) => `[${s.stage}] ${truncate(s.body, 500)}`).join('\n')}\n## 바뀐 파일\n${files || '(없음)'}\n## 대화\n${msgs}`;
   }
 
-  /** 이번 일을 시킨 쪽: PM 에게 온 마지막 지시·답의 보낸 이 */
+  /** 이번 일을 시킨 쪽: PM 에게 온 마지막 지시의 보낸 이(질문에 대한 답은 세지 않음) */
   private askerOf(teamId: string): { from: string; body: string } {
-    const m = this.deps.store.db.prepare("SELECT from_label, body FROM messages WHERE team_id = ? AND to_label = 'PM' AND kind IN ('instruction','reply') ORDER BY id DESC LIMIT 1").get(teamId) as { from_label: string; body: string } | undefined;
+    const m = this.deps.store.db.prepare(ASKER_SQL.replace('SELECT from_label', 'SELECT from_label, body')).get(teamId) as { from_label: string; body: string } | undefined;
     return { from: m?.from_label ?? '', body: m?.body ?? '' };
   }
 
