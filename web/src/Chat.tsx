@@ -160,6 +160,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
         <div className="tc-title"><h1>{t('총괄')}</h1><div className="tc-sub">{snap.poBusy ? t('생각 중…') : t('대기 · 지시하면 깨어남')} · {t('팀 구성·진행 확인·맥 진단')}</div></div>
         <button className="btn kn-btn" type="button" onClick={() => setKn(true)}>{t('배운 것 {n}', { n: snap.knowledgeCount })}</button>
       </div>
+      <ProgressStrip teams={snap.teams} />
       {kn && <KnowledgeDrawer onClose={() => setKn(false)} />}
       <div className="tc-scroll">
       <div className="chat-body" ref={bodyRef} onScroll={sb.onScroll}>
@@ -170,7 +171,6 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
       <NewBelow show={sb.newBelow} onClick={sb.jump} />
       </div>
       <div className="chat-f">
-        <ProgressStrip teams={snap.teams} />
         <div className="hints">{HINTS.map((h) => <button key={h} className="hint" type="button" disabled={sending} onClick={() => void send(h)}>{h}</button>)}</div>
         <ChatInput draftKey="po" placeholder={t('총괄에게 지시하거나 질문하기')} label={t('총괄에게 보낼 메시지')} onSend={sendText} working={snap.poBusy} onCancel={() => act(() => api('/api/po/cancel', 'POST', {}), t('PO 응답을 취소했습니다'))} />
       </div>
