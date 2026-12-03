@@ -3,6 +3,7 @@
  * 조직마다 총괄·직속 팀·업무 팀·기억이 따로이고, 자원 엔진·AI 계정·알림 채널·터미널은 공통이다.
  */
 import { useEffect, useState } from 'react';
+import { Bar, slowest } from './Progress.tsx';
 import type { Model, OrgMigrationDraft, OrgView, StateSnapshot } from '../../shared/types.ts';
 import { t } from './i18n.ts';
 import { act, api, currentOrg, go, refreshState, setOrg, snapshot, switchOrg, toast, useBox } from './store.ts';
@@ -87,6 +88,7 @@ export function OrgsOverview({ full }: { full: StateSnapshot }) {
           const cost = mine.reduce((a, tm) => a + tm.cost_usd, 0);
           const use = full.orgUsage?.[o.id];
           const need = orgNeeds(full, o.id);
+          const slow = slowest(mine, Date.now());
           return (
             <button key={o.id} type="button" className="org-card" style={{ ['--oc' as string]: o.color }} onClick={() => { setOrg(o.id); go('#now'); }}>
               <span className="org-dot big" style={{ background: o.color }}>{o.icon || initial(o.name)}</span>
@@ -98,6 +100,7 @@ export function OrgsOverview({ full }: { full: StateSnapshot }) {
                 <span>CPU {Math.round(use?.cpu ?? 0)}% · {t('메모리 {m}MB', { m: Math.round(use?.rss ?? 0) })}</span>
                 <span title={`${t('진행 중·최근 끝난 팀의 누적 비용')} · ${COST_TIP}`}>{t('API 환산 누적 ${c}', { c: cost.toFixed(2) })}</span>
               </span>
+              {slow && <span className="org-slow" title={slow.tm.title || slow.tm.name}><span className="small muted">{t('가장 늦은 팀')}</span> <span className="org-slow-n">{slow.tm.title || slow.tm.name}</span> <Bar pct={slow.l.pct} phase={slow.l.phase} size="s" /> <b className="small">{slow.l.pct}%</b></span>}
               {full.poByOrg?.[o.id]?.busy && <span className="muted small">{t('총괄이 일하는 중')}</span>}
             </button>
           );

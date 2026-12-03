@@ -60,7 +60,7 @@ describe('오케스트레이터', () => {
     expect(lstatSync(join(t.worktree_path!, 'app', 'node_modules')).isSymbolicLink()).toBe(true);
     const files = env.store.teamFiles(team.id).map((f) => `${f.path}:${f.change_type}`).sort();
     expect(files).toEqual(['app/add.test.js:added', 'app/index.js:modified']);
-    expect(env.store.checklist(team.id)).toEqual([{ idx: 0, text: 'add 를 더하기로', done: true }, { idx: 1, text: '테스트', done: false }]);
+    expect(env.store.checklist(team.id)).toMatchObject([{ idx: 0, text: 'add 를 더하기로', done: true }, { idx: 1, text: '테스트', done: false }]);
     expect(env.store.pendingPoEvents().map((e) => e.type)).toContain('report');
     // 총괄이 맡긴(제안에서 시작한) 일 → 팀 알림은 보내지 않고 총괄이 전한다(정해진 시간 안에 안 전하면 대신 알림)
     expect(env.notifier.sent.some((n) => n.title === '업무 완료 · 종료 확인')).toBe(false);

@@ -465,4 +465,44 @@ CREATE TRIGGER fts_map_org AFTER INSERT ON fts_map WHEN NEW.org_id IS NULL BEGIN
 END;
 `,
   },
+  {
+    id: 10,
+    name: 'progress',
+    sql: `
+ALTER TABLE checklist ADD COLUMN est_min REAL;
+ALTER TABLE checklist ADD COLUMN act_start REAL;
+CREATE TABLE team_progress (
+  team_id TEXT PRIMARY KEY,
+  title TEXT NOT NULL DEFAULT '',
+  started_at TEXT NOT NULL,
+  planned_at TEXT,
+  done_at TEXT,
+  status TEXT,
+  active_ms REAL NOT NULL DEFAULT 0,
+  run_since INTEGER,
+  shown REAL NOT NULL DEFAULT 0,
+  reported REAL,
+  note TEXT,
+  reported_at TEXT,
+  cost_start REAL NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE work_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id TEXT NOT NULL,
+  org_id TEXT,
+  project_id TEXT,
+  title TEXT NOT NULL,
+  est_min REAL,
+  ai_min REAL NOT NULL,
+  wait_min REAL NOT NULL,
+  cost_usd REAL NOT NULL,
+  steps INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT NOT NULL
+);
+CREATE INDEX work_runs_org ON work_runs(org_id, id);
+`,
+  },
 ];

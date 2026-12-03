@@ -134,6 +134,32 @@ export interface AgentView {
   session_id: string | null;
 }
 
+/** 지금 일(지시 하나)의 진행률 — shared/progress.ts 로 계산. 화면은 at 이후 흐른 시간만큼 이어서 보간한다 */
+export interface TeamProgressView {
+  title: string;
+  started_at: string;
+  done_at: string | null;
+  status: string | null;
+  phase: import('./progress.ts').ProgPhase;
+  steps: import('./progress.ts').ProgStep[];
+  /** 서버가 계산한 시각(ms)의 일한 시간(ms) */
+  active_ms: number;
+  at: number;
+  shown: number;
+  reported: number | null;
+  note: string | null;
+  pct: number;
+  current: number | null;
+  remaining_min: number | null;
+  est_total_min: number | null;
+  /** 과거 실측(분당 비용)으로 낸 예상 비용 */
+  est_cost: number | null;
+  /** 사람 기다림 등 일하지 않은 분 */
+  wait_min: number;
+  /** AI 예상 10분 이상 또는 실제 10분 넘게 일함 */
+  worthy: boolean;
+}
+
 export interface TeamView {
   /** 조직(워크스페이스) id · 기억은 null 이면 공통 메모 */
   org_id?: string | null;
@@ -160,6 +186,8 @@ export interface TeamView {
   env_mode: 'isolated' | 'mine';
   /** 마지막 PM 답·보고·질문(채널 목록·새 소식 미리보기) */
   last_msg: { body: string; kind: string; to: string | null; at: string } | null;
+  /** 지금(또는 마지막) 일의 진행률 */
+  progress?: TeamProgressView | null;
   question: { text: string; options: string[]; asked_at: string } | null;
   cost_usd: number;
   budget_usd: number | null;
@@ -483,7 +511,7 @@ export interface StateSnapshot {
 export interface TeamDetail {
   team: TeamView;
   messages: { id: number; from_label: string; to_label: string | null; kind: string; body: string; created_at: string }[];
-  checklist: { idx: number; text: string; done: boolean }[];
+  checklist: { idx: number; text: string; done: boolean; est_min?: number | null }[];
   files: { path: string; change_type: string; lines_added: number; lines_removed: number }[];
   decisions: { id: number; actor: string; action: string; reason: string; created_at: string }[];
   summaries: { stage: string; body: string; created_at: string }[];

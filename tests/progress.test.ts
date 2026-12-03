@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import { computeProgress, parseEstMin, progressWorthy, type ProgStep } from '../shared/progress.ts';
+import { beginJob, endJob, estimateBasis, markCurrent, planJob, progressView, reportProgress, restartClocks } from '../server/progress.ts';
+import { DEFAULT_BLOCKED, DEFAULT_HEAVY } from '../server/store.ts';
+import { makeRepo, testEnv } from './helpers.ts';
+
+const MIN = 60_000;
+const step = (est: number | null, done = false, act_start: number | null = null): ProgStep => ({ text: 's', done, est_min: est, act_start });
+
+describe('진행률 계산(순수 함수)', () => {
+  it('단계별 AI 예상 분으로 가중한 완료 비율', () => {
+    // 10분 + 30분 단계 중 10분짜리만 끝 → 25%
+    expect(computeProgress({ steps: [step(10, true), step(30, false, 0)], activeMs: 0, shown: 0, reported: null, phase: 'run' }).pct).toBe(25);
+    // 예상이 없으면 같은 무게
+    expect(computeProgress({ steps: [step(null, true), step(null), step(null), step(null)], activeMs: 0, shown: 0, reported: null, phase: 'run' }).pct).toBe(25);
+  });
+
+  it('진행 중 단계는 일한 시간으로 보간하되 그 단계의 90% 에서 멈춘다', () => {
+    const s = [step(10, false, 0), step(10)];
+    expect(computeProgress({ steps: s, activeMs: 5 * MIN, shown: 0, reported: null, phase: 'run' }).pct).toBe(25); // 단계 절반 = 전체 25%
+    expect(computeProgress({ steps: s, activeMs: 60 * MIN, shown: 0, reported: null, phase: 'run' }).pct).toBe(45); // 단계 상한 90% = 전체 45%
+  });
+
+  it('끝나기 전엔 100 이 되지 않고(모두 체크·보정 100 이어도 99), 완료면 100', () => {
+    expect(computeProgress({ steps: [step(5, true), step(5, true)], activeMs: 0, shown: 0, reported: null, phase: 'run' }).pct).toBe(99);
+    expect(computeProgress({ steps: [step(5, false, 0)], activeMs: 0, shown: 0, reported: 100, phase: 'run' }).pct).toBe(99);
+    expect(computeProgress({ steps: [step(5, false, 0)], activeMs: 0, shown: 40, reported: null, phase: 'done' }).pct).toBe(100);
+  });
+
+  it('줄지 않는다: 이전 표시 값·PM 보정값을 하한으로 쓴다(재계획으로 단계가 늘어도)', () => {
+    // 재계획: 5단계 중 1개 끝 → 원래 20% 지만 전에 60% 를 보였으면 60
+    const re = [step(5, true), step(5, false, 0), step(5), step(5), step(5)];
+    expect(computeProgress({ steps: re, activeMs: 0, shown: 60, reported: null, phase: 'run' }).pct).toBe(60);
+    expect(computeProgress({ steps: re, activeMs: 0, shown: 0, reported: 70, phase: 'run' }).pct).toBe(70);
+  });
+
+  it('남은 시간(AI 분)과 전체 예상', () => {
+    const r = computeProgress({ steps: [step(10, true), step(20, false, 0), step(10)], activeMs: 5 * MIN, shown: 0, reported: null, phase: 'run' });
+    expect(r.estTotalMin).toBe(40);
+    expect(r.remainingMin).toBe(25); // 20-5 + 10
+    expect(r.current).toBe(1);
+  });
+
+  it('보여 줄 기준: 예상 10분 이상 또는 실제 10분 넘게 일함', () => {
+    expect(progressWorthy(12, 0)).toBe(true);
+    expect(progressWorthy(5, 3 * MIN)).toBe(false);
+    expect(progressWorthy(null, 11 * MIN)).toBe(true);
+  });
+
+  it('할 일 글에서 예상 분 읽기', () => {
+    expect(parseEstMin('조사 (AI ~5분)')).toBe(5);
+    expect(parseEstMin('화면 ~12분')).toBe(12);
+    expect(parseEstMin('그냥 할 일')).toBeNull();
+  });
+});
+
+function env() {
+  const { store } = testEnv();
+  const repo = makeRepo();
+  const project = store.insertProject({ name: 'demo', path: repo, base_ref: 'main', deps_strategy: 'none', heavy_patterns: DEFAULT_HEAVY, blocked_patterns: DEFAULT_BLOCKED, memory_paths: [], default_template_id: 'tpl-dev' });
+  const team = store.insertTeam({ name: 'ops', project_id: project.id, lifetime: 'standing', managed_by: 'user', state: 'idle' } as never);
+  return { store, team: store.getTeam(team.id)! };
+}
+
+describe('진행률 기록(DB) · 사람 기다림에서 시간 보간 정지 · 실측', () => {
+  it('일한 시간만 흐른다: 사람 기다림·멈춤 동안은 멈추고, 재시작해도 표시 값 유지', () => {
+    const { store, team } = env();
+    const t0 = Date.now();
+    beginJob(store, team, '버그 고치기', t0);
+    store.progressClock(team.id, true, t0);
+    planJob(store, store.getTeam(team.id)!, ['조사', '구현'], [10, 10], t0);
+    store.progressClock(team.id, false, t0 + 5 * MIN); // 5분 일하고 질문 → 기다림
+    store.updateTeam(team.id, { state: 'waiting_human', question: JSON.stringify({ text: 'q', options: [] }) });
+    const w = progressView(store, store.getTeam(team.id)!, t0 + 60 * MIN)!; // 한 시간 기다려도
+    expect(w.phase).toBe('wait');
+    expect(w.pct).toBe(25);
+    expect(Math.round(w.active_ms / MIN)).toBe(5);
+    // 재시작해도 줄지 않음
+    restartClocks(store, t0 + 61 * MIN);
+    expect(progressView(store, store.getTeam(team.id)!, t0 + 61 * MIN)!.pct).toBe(25);
+  });
+
+  it('체크하면 다음 단계 보간 시작 · 보정 · 완료 100 · 실측 기록 → 다음 일의 예상 근거', () => {
+    const { store, team } = env();
+    const t0 = Date.now();
+    store.updateTeam(team.id, { state: 'running' });
+    beginJob(store, store.getTeam(team.id)!, '알림 중복 제거', t0);
+    planJob(store, store.getTeam(team.id)!, ['조사 (AI ~5분)', '구현 (AI ~15분)'], undefined, t0);
+    store.checkItem(team.id, 0, true);
+    markCurrent(store, team.id, t0 + 5 * MIN);
+    expect(reportProgress(store, team.id, 50, '서버 쪽 끝')).toContain('50%');
+    const mid = progressView(store, store.getTeam(team.id)!, t0 + 6 * MIN)!;
+    expect(mid.pct).toBe(50);
+    expect(mid.est_total_min).toBe(20);
+    expect(mid.steps[1]!.text).toContain('구현');
+    const run = endJob(store, store.getTeam(team.id)!, 'done', t0 + 17 * MIN)!;
+    expect(run.ai_min).toBe(17);
+    expect(run.est_min).toBe(20);
+    expect(progressView(store, store.getTeam(team.id)!)!.pct).toBe(100);
+    const basis = estimateBasis(store, team.org_id ?? null, '알림 규칙 바꾸기')!;
+    expect(basis).toContain('알림 중복 제거');
+    expect(basis).toContain('실제 AI 17분');
+    // 새 지시 → 새 일(표시 값 0 부터)
+    beginJob(store, store.getTeam(team.id)!, '다음 일', t0 + 20 * MIN);
+    expect(progressView(store, store.getTeam(team.id)!, t0 + 20 * MIN)!.pct).toBe(0);
+  });
+});

@@ -1,4 +1,5 @@
 import { systemLang } from './i18n.ts';
+import { progressView } from './progress.ts';
 import type { DB } from './db/index.ts';
 import { bus, type AgentEventRow, type ChatRow } from './bus.ts';
 import { newId, nowIso, parseJson } from './util.ts';
@@ -321,9 +322,17 @@ export class Store {
     const keys = Object.keys(patch).filter((k) => k !== 'id');
     if (keys.length) {
       this.db.prepare(`UPDATE teams SET ${keys.map((k) => `${k} = @${k}`).join(', ')}, updated_at = @__ts WHERE id = @__id`).run({ ...patch, __ts: nowIso(), __id: id });
+      if (patch.state) this.progressClock(id, patch.state === 'running' && !patch.question);
       bus.changed('team');
     }
     return this.getTeam(id);
+  }
+  /** 진행률 시계: 팀이 일하는 동안만 「일한 시간」이 흐른다(사람 기다림·멈춤·대기 중엔 멈춤) */
+  progressClock(teamId: string, running: boolean, now = Date.now()): void {
+    const p = this.db.prepare('SELECT active_ms, run_since, done_at FROM team_progress WHERE team_id = ?').get(teamId) as { active_ms: number; run_since: number | null; done_at: string | null } | undefined;
+    if (!p || p.done_at) return;
+    if (running && p.run_since == null) this.db.prepare('UPDATE team_progress SET run_since = ? WHERE team_id = ?').run(now, teamId);
+    else if (!running && p.run_since != null) this.db.prepare('UPDATE team_progress SET active_ms = active_ms + ?, run_since = NULL WHERE team_id = ?').run(Math.max(0, now - p.run_since), teamId);
   }
   addTeamCost(id: string, usd: number): void {
     if (!usd) return;
@@ -400,12 +409,12 @@ export class Store {
   }
 
   /* ---------- checklist ---------- */
-  setChecklist(teamId: string, items: string[]): void {
+  setChecklist(teamId: string, items: string[], est?: (number | null)[]): void {
     const ts = nowIso();
     this.db.transaction(() => {
       this.db.prepare('DELETE FROM checklist WHERE team_id = ?').run(teamId);
-      const ins = this.db.prepare('INSERT INTO checklist (team_id, idx, text, done, updated_at) VALUES (?, ?, ?, 0, ?)');
-      items.forEach((t, i) => ins.run(teamId, i, t, ts));
+      const ins = this.db.prepare('INSERT INTO checklist (team_id, idx, text, done, updated_at, est_min) VALUES (?, ?, ?, 0, ?, ?)');
+      items.forEach((t, i) => ins.run(teamId, i, t, ts, est?.[i] ?? null));
     })();
     bus.changed('checklist');
   }
@@ -419,8 +428,8 @@ export class Store {
     bus.changed('checklist');
     return r.changes > 0;
   }
-  checklist(teamId: string): { idx: number; text: string; done: boolean }[] {
-    return (this.db.prepare('SELECT idx, text, done FROM checklist WHERE team_id = ? ORDER BY idx').all(teamId) as { idx: number; text: string; done: number }[]).map((r) => ({ ...r, done: !!r.done }));
+  checklist(teamId: string): { idx: number; text: string; done: boolean; est_min: number | null; act_start: number | null }[] {
+    return (this.db.prepare('SELECT idx, text, done, est_min, act_start FROM checklist WHERE team_id = ? ORDER BY idx').all(teamId) as { idx: number; text: string; done: number; est_min: number | null; act_start: number | null }[]).map((r) => ({ ...r, done: !!r.done }));
   }
 
   /* ---------- file changes / summaries ---------- */
@@ -701,6 +710,7 @@ export class Store {
       busy_note: busy ? `${busy.role_name}: ${busy.current_step}` : null,
       unread: this.teamUnread(t.id),
       env_mode: t.env_mode === 'mine' ? 'mine' : 'isolated',
+      progress: progressView(this, t),
       last_msg: (() => { const m = this.db.prepare("SELECT body, kind, to_label, created_at FROM messages WHERE team_id = ? AND from_label = 'PM' AND kind IN ('report','question') ORDER BY id DESC LIMIT 1").get(t.id) as { body: string; kind: string; to_label: string | null; created_at: string } | undefined; return m ? { body: m.body.slice(0, 400), kind: m.kind, to: m.to_label, at: m.created_at } : null; })(),
     };
   }

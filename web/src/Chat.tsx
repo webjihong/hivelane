@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ProgressStrip } from './Progress.tsx';
 import { FinishTeamButton } from './Reopen.tsx';
 import type { ChatView, Model, Priority, ProposalView, RunMode, StateSnapshot, TemplateRole } from '../../shared/types.ts';
 import { MODEL_LABEL } from './art.ts';
@@ -169,6 +170,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
       <NewBelow show={sb.newBelow} onClick={sb.jump} />
       </div>
       <div className="chat-f">
+        <ProgressStrip teams={snap.teams} />
         <div className="hints">{HINTS.map((h) => <button key={h} className="hint" type="button" disabled={sending} onClick={() => void send(h)}>{h}</button>)}</div>
         <ChatInput draftKey="po" placeholder={t('총괄에게 지시하거나 질문하기')} label={t('총괄에게 보낼 메시지')} onSend={sendText} working={snap.poBusy} onCancel={() => act(() => api('/api/po/cancel', 'POST', {}), t('PO 응답을 취소했습니다'))} />
       </div>

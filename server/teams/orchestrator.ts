@@ -8,6 +8,7 @@ import { bus } from '../bus.ts';
 import { logger } from '../log.ts';
 import type { Notice, Notifier } from '../notify/index.ts';
 import { leadNotify, leadOwned, queueFallback } from '../notify/route.ts';
+import { beginJob, endJob, markCurrent, planJob, reportProgress } from '../progress.ts';
 import { addWorktree, collectChanges, isGoneWorktreeError, prepareDeps, pruneWorktrees, removeWorktree, slug } from '../projects/git.ts';
 import { saveWorktreePatch } from '../projects/archive.ts';
 import { effectiveBlocked, GH_RELEASE_APPROVAL, splitApproval, type AgentRow, type Store, type TeamRow } from '../store.ts';
@@ -320,6 +321,16 @@ export class Orchestrator {
     const l = this.L(teamId);
     if (l.loop) { l.pending.push(prompt); return; }
     l.reported = null; l.asked = null; l.pausePending = false;
+    // 새 일이면 진행률을 새로 시작하고, 비슷한 과거 일의 AI 실측을 예상 근거로 붙인다
+    try {
+      const team = this.deps.store.getTeam(teamId);
+      if (team) {
+        const asked = this.askerOf(teamId).body;
+        const task = this.deps.store.getTask(team.task_id);
+        const basis = beginJob(this.deps.store, team, (asked || task?.title || prompt).slice(0, 300));
+        if (basis) prompt = `${prompt}\n\n${basis}`;
+      }
+    } catch (e) { log.warn('진행률 시작 실패', e); }
     l.loop = this.loop(teamId, prompt).catch((e) => {
       log.error(`루프 예외 ${teamId}`, e);
       const t = this.deps.store.getTeam(teamId);
@@ -418,6 +429,7 @@ export class Orchestrator {
           this.teamDone(after, asker.from, false, { title: st('{name} 답변', { name: after.name }), body: truncate(res.text.trim(), 300), level: 'good', url: `/#team-${teamId}`, tag: `ans-${teamId}`, scope: `team:${teamId}` });
         }
         store.addSummary({ team_id: teamId, agent_id: pm.id, stage: '보고', body: truncate(res.text.trim() || st('(내용 없음)'), 4000) });
+        endJob(store, after, 'done');
         return;
       }
       if (after.nudges < MAX_NUDGES) {
@@ -501,8 +513,9 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const { store } = this.deps;
     const l = this.L(teamId);
     return {
-      setPlan: (items) => { store.setChecklist(teamId, items); store.addSummary({ team_id: teamId, stage: '기획', body: items.map((x, i) => `${i}. ${x}`).join('\n') }); return `할 일 ${items.length}개를 정했다.`; },
-      checkItem: (index, done) => (store.checkItem(teamId, index, done) ? `${index}번을 ${done ? '완료' : '미완료'}로 표시했다.` : `${index}번 할 일이 없다.`),
+      setPlan: (items, est) => { planJob(store, store.getTeam(teamId)!, items, est); store.addSummary({ team_id: teamId, stage: '기획', body: items.map((x, i) => `${i}. ${x}`).join('\n') }); return `할 일 ${items.length}개를 정했다.`; },
+      reportProgress: (pct, doing) => reportProgress(store, teamId, pct, doing),
+      checkItem: (index, done) => (store.checkItem(teamId, index, done) && (markCurrent(store, teamId), true) ? `${index}번을 ${done ? '완료' : '미완료'}로 표시했다.` : `${index}번 할 일이 없다.`),
       setStage: (stage) => { store.updateTeam(teamId, { stage }); return `단계를 ${['기획', '구현', '검사', '보고'][stage]}(으)로 바꿨다.`; },
       askHuman: (question, options) => { l.asked = { question, options }; return '질문을 올렸다. 지금 턴을 끝내라. 답은 다음 메시지로 온다.'; },
       requestApproval: (command, reason) => {
@@ -614,6 +627,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const { store } = this.deps;
     const team = store.getTeam(teamId)!;
     this.revokeGrants(teamId);
+    endJob(store, team, r.status);
     store.addSummary({ team_id: teamId, stage: '최종', body: r.summary });
     // 보고 받는 쪽: 이번 일을 시킨 쪽(사용자가 직접 지시했으면 사용자, 아니면 총괄)
     const asker = this.askerOf(teamId);

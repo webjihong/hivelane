@@ -1,0 +1,16 @@
+export default {
+  '일하는 중': 'Working',
+  '사람 기다림': 'Waiting for you',
+  '멈춤': 'Paused',
+  '대기열': 'Queued',
+  '남은 AI 약 {n}분': '~{n} AI min left',
+  '지금: {step}': 'Now: {step}',
+  'AI 작업 약 {n}분': 'AI work ~{n} min',
+  '예상 비용 ${c}': 'est. ${c}',
+  '사람 기다림 {n}분': 'waiting for you {n} min',
+  '진행 중 {n}@prog': 'In progress {n}',
+  '사람 기다림 {n}@prog': '{n} waiting for you',
+  '접기': 'Collapse',
+  '+{n} 더': '+{n} more',
+  '가장 늦은 팀': 'Furthest behind',
+} as Record<string, string>;

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { MiniProgress } from './Progress.tsx';
 import { createPortal } from 'react-dom';
 import type { AuthLoginView, PrView, RepoView, StateSnapshot, TeamView } from '../../shared/types.ts';
 import { GitCleanPanel } from './GitClean.tsx';
@@ -204,6 +205,7 @@ function TeamItem({ tm, r, now }: { tm: TeamView; r: Route; now: number }) {
       <span className="sb-name">{tm.title || tm.name}</span>
       {note && (note.cls === 'b-ask' ? <span className="sb-badge ask">{note.text}</span> : <span className={`sb-note ${note.cls}`}>{note.text}</span>)}
       {tm.unread > 0 && dot !== 'ask' && <span className="sb-badge">{tm.unread}</span>}
+      <MiniProgress tm={tm} />
     </a>
   );
 }

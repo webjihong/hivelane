@@ -23,6 +23,7 @@ import { readPatch } from '../projects/archive.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG } from '../store.ts';
 import { linkProposal, linkTeam, type XorgLink } from '../xorg.ts';
 import { clearFallback } from '../notify/route.ts';
+import { progressView } from '../progress.ts';
 import { join } from 'node:path';
 import type { AccountManager } from '../accounts.ts';
 import type { TerminalManager } from '../terminals.ts';
@@ -35,6 +36,15 @@ const log = logger('po');
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
 
 type Job = { kind: 'user'; text: string } | { kind: 'events' };
+
+/** 팀 목록 한 줄에 붙이는 진행률(진행 중인 일만) */
+function progLine(store: Store, t: TeamRow): string {
+  const p = progressView(store, t);
+  if (!p || p.done_at) return '';
+  const cur = p.current != null ? p.steps[p.current]?.text : null;
+  const ph = { run: '일하는 중', wait: '사람 기다림', paused: '멈춤', queued: '대기열', done: '끝' }[p.phase];
+  return ` · 진행 ${p.pct}%(${ph}${cur ? ` · 지금: ${truncate(cur, 60)}` : ''}${p.remaining_min != null ? ` · 남은 AI 약 ${p.remaining_min}분` : ''}${p.est_total_min != null ? ` · 전체 AI 예상 ${p.est_total_min}분` : ''} · 일한 AI ${Math.round(p.active_ms / 60000)}분${p.wait_min ? ` · 사람 기다림 ${p.wait_min}분` : ''}${p.note ? ` · ${truncate(p.note, 80)}` : ''})`;
+}
 
 /** 사람만 답할 것(명령 승인·임시 권한·예산)은 팀 알림으로 이미 사용자에게 갔다 */
 const HUMAN_ONLY_NOTE = '(이건 사용자가 이미 알림 받았다. 다시 전하지 말고 "-" 로 답한다. 다른 팀과 겹치는 등 위험이 있을 때만 한두 문장.)';
@@ -314,7 +324,7 @@ ${chat}
 
   tools(): PoTools {
     const { store, orch, search, cfg } = this.deps;
-    const teamLine = (t: TeamRow) => `- ${t.id} 「${t.name}」 ${t.state}${t.paused_reason ? `(${t.paused_reason})` : ''} · ${t.lifetime === 'standing' ? '직속' : '업무'} · ${store.getProject(t.project_id)?.name ?? '-'} · 우선순위 ${t.priority}${t.pinned ? '·고정' : ''} · 단계 ${['기획', '구현', '검사', '보고', '끝'][t.stage]} · $${t.cost_usd.toFixed(2)}`;
+    const teamLine = (t: TeamRow) => `- ${t.id} 「${t.name}」 ${t.state}${t.paused_reason ? `(${t.paused_reason})` : ''} · ${t.lifetime === 'standing' ? '직속' : '업무'} · ${store.getProject(t.project_id)?.name ?? '-'} · 우선순위 ${t.priority}${t.pinned ? '·고정' : ''} · 단계 ${['기획', '구현', '검사', '보고', '끝'][t.stage]} · $${t.cost_usd.toFixed(2)}${progLine(store, t)}`;
     const org = this.orgId;
     // 이 조직 프로젝트만 찾는다
     const projectId = (name?: string | null) => { if (!name) return null; const p = store.findProjectByName(name); return p && (p.org_id ?? DEFAULT_ORG) === org ? p.id : null; };

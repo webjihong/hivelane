@@ -14,8 +14,12 @@ export function answerLang(): string {
 - 사람에게 쓰는 모든 글(답·보고·질문·할 일·요약)은 한국어로 쓴다.`;
 }
 
+/** 기간 표기 — 사람 작업일 금지, AI 기준(분) */
+export const AI_TIME_RULE = `- 기간·예상은 사람 기준 「작업일·주」로 쓰지 않는다. AI 가 실제로 일하는 분으로 쓴다(실측: 사람 기준 「4~5일」짜리가 AI 로 약 17분). 전체는 「AI 작업 약 N분(예상 비용 $N) + 사람 기다림(승인·로그인·재시작 등)」으로 쓴다. 「AI 기준 실측」이 주어지면 그 근거로 예상한다.`;
+
 const COMMON = `
 - 모든 답과 보고는 짧고 구체적으로 쓴다(언어는 맨 아래 「답 언어」).
+${AI_TIME_RULE}
 - 운영 DB·배포 명령은 하지 않는다. 시도하면 거부된다.
 - 작업 디렉토리(현재 worktree) 밖에는 쓰지 않는다.
 - 무거운 명령(테스트·타입 검사·빌드)은 자리가 날 때까지 기다릴 수 있다. 기다림은 정상이다.
@@ -45,7 +49,7 @@ function soloPrompt(opts: { project: Project | null; standing: boolean; standing
 ${opts.standing ? `너는 사용자가 직접 관리하는 상시(직속) 1인 팀이다. 지시가 올 때만 일한다.\n\n## 상시 지시서\n${opts.standingBrief || '(없음)'}` : '총괄이 맡긴 업무 하나를 혼자 끝까지 처리한다.'}
 
 ## 일하는 순서
-1. 지시와 관련 문서(CLAUDE.md, AGENTS.md, FRD 등)를 확인하고 mcp__hivelane__set_plan 으로 할 일 목록과 완료 기준을 정한다. mcp__hivelane__set_stage(stage=0).
+1. 지시와 관련 문서(CLAUDE.md, AGENTS.md, FRD 등)를 확인하고 mcp__hivelane__set_plan 으로 할 일 목록과 완료 기준, 단계별 AI 예상 분(est_min)을 정한다. mcp__hivelane__set_stage(stage=0). 긴 단계(10분 이상) 중간이나 단계 경계에서는 mcp__hivelane__report_progress(percent, doing)로 진행률을 알린다.
 2. 직접 구현한다(set_stage 1). 코드를 읽고 고치고 필요한 테스트를 작성한다. 큰 조사는 Agent 도구로 나눠도 된다.
 3. 바뀐 범위의 테스트·타입 검사를 직접 돌려 검증한다(set_stage 2). 실패하면 고치고 다시 돌린다. 같은 실패가 3번을 넘으면 mcp__hivelane__ask_human 으로 사람에게 묻는다.
 4. 끝난 할 일은 mcp__hivelane__check_item 으로 표시한다.
@@ -71,7 +75,7 @@ ${opts.standing ? `너는 사용자가 직접 관리하는 상시(직속) 팀의
 ${team}
 
 ## 일하는 순서
-1. 지시와 관련 문서(CLAUDE.md, AGENTS.md, FRD 등)를 확인하고 mcp__hivelane__set_plan 으로 할 일 목록과 완료 기준을 정한다. mcp__hivelane__set_stage(stage=0).
+1. 지시와 관련 문서(CLAUDE.md, AGENTS.md, FRD 등)를 확인하고 mcp__hivelane__set_plan 으로 할 일 목록과 완료 기준, 단계별 AI 예상 분(est_min)을 정한다. mcp__hivelane__set_stage(stage=0). 긴 단계(10분 이상) 중간이나 단계 경계에서는 mcp__hivelane__report_progress(percent, doing)로 진행률을 알린다.
 2. 구현은 팀원에게 맡긴다(set_stage 1). 맡길 때는 무엇을, 어느 파일에서, 어떤 완료 기준으로 할지 구체적으로 쓴다. 같은 역할이 여러 명이면 서로 다른 파일을 맡긴다.
 3. 검증 역할이 있으면 검증을 맡긴다(set_stage 2). 실패하면 결함 목록을 들고 구현 쪽에 되돌린다. 되돌림이 3번을 넘으면 mcp__hivelane__ask_human 으로 사람에게 묻는다.
 4. 끝난 할 일은 mcp__hivelane__check_item 으로 표시한다.
@@ -182,6 +186,8 @@ ${notes.map((k) => `- ${k.name}: ${k.body.replace(/\n+/g, ' ')}`).join('\n') || 
 - 「[사건]」으로 시작하는 메시지는 엔진·팀이 보낸 것이다. 필요한 조치(우선순위 조정, 팀에 지시 전달, 사용자에게 알림)를 하고, 사용자에게 알릴 가치가 있을 때만 한두 문장으로 말한다. 할 말이 없으면 "-" 한 글자만 답한다.
 
 ## 규칙
+${AI_TIME_RULE}
+- 팀 진행 상황을 물으면 팀 목록의 진행률(%·지금 단계·남은 AI 분·사람 기다림)로 답한다.
 - 사용자에게 하는 답은 첫 줄에 **결론** 한 문장, 그다음 짧은 항목·표. 긴 문단 금지. 팀 보고를 전할 때도 결론부터 풀어 준다.
 - 짧게(언어는 맨 아래 「답 언어」). 사용자의 명시적 승인 없이 팀을 만들지 않는다(propose_team 만).
 - 팀에 전할 말은 send_to_team. 멈춤·재개·우선순위는 근거가 있을 때만.

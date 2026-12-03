@@ -8,7 +8,8 @@ const T: typeof tool = (n, d, s, h, x) => tool(n, d, s, h, { ...x, alwaysLoad: t
 
 
 export interface TeamTools {
-  setPlan(items: string[]): string;
+  setPlan(items: string[], estMin?: (number | null)[]): string;
+  reportProgress?(percent: number, doing: string): string;
   checkItem(index: number, done: boolean): string;
   setStage(stage: number): string;
   delegate(roleKey: string, instruction: string): Promise<string>;
@@ -60,7 +61,13 @@ export function imageMcpServer(gen: (req: ImageRequest) => Promise<string>) {
 export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: string; name: string }[]; readableTeams: boolean; approval?: boolean; image?: boolean }) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- SDK 가 도구 배열을 any 스키마로 받는다
   const tools: SdkMcpToolDefinition<any>[] = [
-    T('set_plan', '할 일 목록(완료 기준 포함)을 정한다. 기존 목록을 바꾼다.', { items: z.array(z.string()).min(1).describe('할 일. 완료 기준이 보이게 쓴다') }, async (a) => text(impl.setPlan(a.items))),
+    T('set_plan', '할 일 목록(완료 기준 포함)과 단계별 AI 예상 분을 정한다. 기존 목록을 바꾼다. 예상은 사람 작업일이 아니라 AI 가 실제로 일하는 분으로 쓴다.', {
+      items: z.array(z.string()).min(1).describe('할 일. 완료 기준이 보이게 쓴다'),
+      est_min: z.array(z.number().min(0).max(1440)).optional().describe('items 와 같은 순서의 단계별 AI 예상 분(예: [3, 12, 5])'),
+    }, async (a) => text(impl.setPlan(a.items, a.est_min))),
+    ...(impl.reportProgress ? [T('report_progress', '긴 단계 중간·단계 경계에서 진행률을 보정한다(화면의 진행 바). 줄어들지 않고, 끝나기 전엔 99% 까지만 반영된다.', {
+      percent: z.number().min(0).max(100).describe('전체 진행률 0~100'), doing: z.string().min(2).max(200).describe('지금 하는 일 한 줄'),
+    }, async (a) => text(impl.reportProgress!(a.percent, a.doing)))] : []),
     T('check_item', '할 일 하나를 끝냄/안 끝냄으로 표시한다.', { index: z.number().int().min(0).describe('0부터 시작하는 번호'), done: z.boolean().default(true) }, async (a) => text(impl.checkItem(a.index, a.done))),
     T('set_stage', '팀의 현재 단계를 표시한다. 0=기획 1=구현 2=검사 3=보고', { stage: z.number().int().min(0).max(3) }, async (a) => text(impl.setStage(a.stage))),
     T('ask_human', '사람의 결정이 필요할 때 질문을 올린다. 호출한 뒤에는 바로 턴을 끝내라. 답은 다음 메시지로 온다.', {
@@ -91,7 +98,7 @@ export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: stri
 export const IMAGE_TOOL_NAME = 'mcp__hivelane__image_generate';
 
 export function teamToolNames(sessionRoles: boolean, readable: boolean, approval = false, image = false): string[] {
-  const n = ['set_plan', 'check_item', 'set_stage', 'ask_human', 'request_tools', 'report'];
+  const n = ['set_plan', 'report_progress', 'check_item', 'set_stage', 'ask_human', 'request_tools', 'report'];
   if (sessionRoles) n.push('delegate');
   if (readable) n.push('read_team_records');
   if (approval) n.push('request_approval');
