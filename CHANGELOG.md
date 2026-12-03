@@ -5,6 +5,63 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3). The middle number goes up only for big features; smaller features, improvements and fixes go up the last number.
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.4.0 — 2026-12-03
+
+### Upgrade notes
+- **claude.ai account connectors (Gmail, Drive, Calendar, Slack …) no longer attach to Hivelane sessions.** They used to join every Lead and team session regardless of organization. Connect the services you want again in **Settings › Connections**, and turn each one on per organization.
+- **"My environment" teams** use the MCP servers from your own Claude Code only when the organization allows it (Settings › Organizations › *Allow my MCP servers for "My environment" teams*, off by default).
+- **Plans must include AI-minute estimates.** `set_plan` refuses a plan with a step that has no estimate (`est_min`, or "~N min" in the step text). Plans made before the upgrade get a provisional estimate, and the team is asked once to fill them in.
+
+### Added
+- **Connections (MCP)**: Settings › Connections lets the Lead and teams use external services as tools.
+  - **Sign-in first:**
+    - GitHub uses **Import gh sign-in** (your gh CLI login on this Mac).
+    - Notion and Make use **Sign in**.
+    - Slack: copy one manifest, create the app "From a manifest", paste the Client ID and Secret, then sign in.
+    - **Add your own** detects from the URL whether it supports sign-in, needs a token or needs no auth.
+    - Entering a token yourself is kept under "Advanced".
+  - **Tokens stay in the Mac Keychain**, never in the database, logs or backups. Sign-ins refresh automatically. **Test connection** lists the tools and sorts them into read, write and risky.
+  - **Per organization:** turn each connection on and pick the account (one account per service), and decide whether the Lead uses it too.
+  - **Per template role:** None, Read only or Write allowed.
+  - **Approval rules:**
+    - Reads are immediate.
+    - An ordinary write asks once and is automatic after that.
+    - Risky actions (merge, deploy, delete, payments, running scenarios or scripts) ask every time, unless you choose **Auto-approve this item**. You can revert that in Settings.
+    - The Lead reads freely but asks for every write.
+    - Approval cards appear in the team channel or the Lead chat and on your phone.
+- **Browser control**: one browser per organization, running on the Mac.
+  - The default is a **dedicated browser** with its own profile, so sign-ins never mix across organizations. You can instead attach to **your Chrome** through the Playwright extension.
+  - Reading pages is immediate. Sending, saving, submitting, paying and deleting show an approval card with a screenshot of the current screen.
+  - The AI never types passwords or verification codes. When a sign-in or CAPTCHA is needed, it asks you to sign in on the Mac, using **Open on the Mac to sign in**.
+  - You can list allowed and blocked sites, and teams take turns in the browser.
+- **Progress bars and AI-time estimates:**
+  - Plans carry per-step estimates in AI minutes, never human work-days.
+  - The bar fills by finished steps weighted by their estimates and creeps forward inside the current step, stopping at 90% of that step. It never goes backwards, and reaches 100% only when the team reports. It pauses and changes color while the team waits for you or is paused.
+  - The team channel shows a large bar with the step list.
+  - The Lead chat shows a foldable **In progress N** strip at the top, with teams waiting for you listed first.
+  - The sidebar shows thin bars, and the overview shows each organization's furthest-behind team.
+  - Hivelane records the real AI time and cost of every job and gives the PM similar past jobs as the basis for estimates.
+- **Cross-organization replies**: when a request forwarded from another organization's Lead is handed to a team, the team's answer goes back to that Lead automatically. If the change needs a server restart, a "deployed" follow-up is sent after the restart.
+- **"What the Lead learned"** is split into tabs per organization (shared + each organization).
+- Terminal: selecting text (drag or double-click) copies it right away and shows "Copied to clipboard".
+- Chat code blocks have a **Copy** button.
+
+### Changed
+- **Notifications: whoever gave the instruction notifies.** Each event produces one notification.
+  - Work the Lead assigned: only the Lead notifies, with its conclusion and a link to the team. If the Lead hasn't passed it on within the fallback time (5 minutes by default), the team alert is sent instead.
+  - Work you gave a team directly: only the team notifies.
+  - Approvals, permissions and budget: the team notifies with a link to that card.
+  - Failures and pauses: only the Lead notifies.
+  - Settings › Notifications adds **Team alerts for Lead-assigned work** and the fallback time.
+  - The same rule applies on screen: results of Lead-assigned work no longer add unread badges or "Now" items. The team channel record is unchanged.
+- Chat input drafts are kept per conversation: one per organization for the Lead, one per team. Switching organizations no longer carries text (or attached images) across.
+- All copy buttons use one helper. It falls back to the old copy method on phones over http, and if copying fails it selects the text for you.
+
+### Fixed
+- A task team waiting on a PM question wasn't woken when the Lead sent it an instruction; the instruction now answers the question. **Resume** no longer claims success when the question is still open.
+- After a restart, the time a team had already worked was dropped from the progress measurement.
+- Slack's redirect URL was empty in the setup guide on servers that hadn't restarted yet.
+
 ## 1.3.3 — 2026-12-02
 
 ### Fixed

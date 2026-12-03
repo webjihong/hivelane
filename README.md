@@ -65,6 +65,10 @@ Say something like "Payment went through, but the order still shows as awaiting 
 
 Each team has its own channel where you can see, in real time, its stage (**Plan → Build → Check → Report**), its to-do list, what each member (agent) is doing right now, and how much it has spent. Click a member to see which commands it ran and which files it changed. You can jump in at any time to give instructions directly or pause the team.
 
+Longer jobs get a **progress bar**. Each plan step carries an estimate in AI minutes (never human work-days), and the bar fills as steps finish. It pauses while a team waits for you, and it never goes backwards. The Lead chat shows every team's bar in a foldable **In progress** strip, with teams waiting for you listed first.
+
+<img src="docs/images/en/progress.png" alt="Lead chat with the In progress strip: one bar per team, teams waiting for you first, remaining AI minutes" width="900" />
+
 ### 3. You only make the decisions
 
 <img src="docs/images/en/now.png" alt="Inbox: questions that need an answer, teams at work" width="900" />
@@ -133,7 +137,19 @@ Keep unrelated work apart — say, your company platform and a side game. Each *
 
 The first split is a button — Settings › Organizations › **Back up and split** — and it **backs up the database first**; **Merge organizations** undoes it. See [User guide › Organizations](docs/GUIDE.md#12-organizations-workspaces).
 
-### 11. And more
+### 11. Connections and browser control
+
+<img src="docs/images/en/connections.png" alt="Settings › Connections: GitHub via gh sign-in, Notion and Make sign-in, per-organization switches, tool counts by read / write / risky" width="900" />
+
+Give the Lead and teams external services as tools (MCP).
+- **Sign-in first:** GitHub imports your gh CLI sign-in. Notion and Make use **Sign in**. Slack needs one copied manifest. Any other MCP URL is detected automatically.
+- **Tokens stay in the Mac Keychain.** Each organization turns on its own connections and accounts, and each template role gets None, Read only or Write allowed.
+- **Approvals:** reads are immediate, an ordinary write asks once, and risky actions (merge, deploy, delete, payments) ask every time.
+- **Browser control:** teams can also use a **browser on the Mac**, one per organization with its own sign-ins. Sending, saving, submitting and paying show an approval card with a screenshot, and the AI never types passwords.
+
+See [User guide › Settings](docs/GUIDE.md#7-settings).
+
+### 12. And more
 
 - **Image generation for teams**: teams can create icons, sprites and concept art with Codex on your Mac (ChatGPT subscription, no API key), saved straight into their work folder, with daily limits and a log per call. See [User guide › Image generation](docs/GUIDE.md#11-image-generation-codex).
 

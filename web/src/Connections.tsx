@@ -46,12 +46,12 @@ export function ConnectionsSection({ snap: scoped, ro }: { snap: StateSnapshot; 
   const snap = useBox(snapshot) ?? scoped;
   const s = useMcp();
   const [cat, setCat] = useState<McpCategory | 'all'>('all');
-  if (!s) return <Section title={t('연결')}><div className="panel muted">{t('불러오는 중…')}</div></Section>;
+  if (!s) return <Section title={t('연결@설정')}><div className="panel muted">{t('불러오는 중…')}</div></Section>;
   const cats = [...new Set(s.catalog.map((c) => c.category))];
   const shown = s.catalog.filter((c) => cat === 'all' || c.category === cat).sort((a, b) => a.phase - b.phase);
   const orgs = snap.orgs ?? [];
   return (
-    <Section title={t('연결')} sub={t('외부 서비스(MCP)를 총괄·팀 도구로 · 토큰은 맥 키체인에만 · 조직마다 켜고 계정을 고름')}>
+    <Section title={t('연결@설정')} sub={t('외부 서비스(MCP)를 총괄·팀 도구로 · 토큰은 맥 키체인에만 · 조직마다 켜고 계정을 고름')}>
       {s.approvals.length > 0 && <Approvals list={s.approvals} snap={snap} />}
       <div className="mc-cats" role="tablist">
         <button type="button" role="tab" aria-selected={cat === 'all'} className={`mc-cat${cat === 'all' ? ' on' : ''}`} onClick={() => setCat('all')}>{t('전체')}</button>

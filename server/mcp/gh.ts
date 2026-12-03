@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { run } from '../util.ts';
 
 /** 서비스(launchd)로 돌면 PATH 에 Homebrew 가 없을 수 있다 */
-const ghBin = () => ['/opt/homebrew/bin/gh', '/usr/local/bin/gh'].find((p) => existsSync(p)) ?? 'gh';
+const ghBin = () => process.env.HIVELANE_GH || (['/opt/homebrew/bin/gh', '/usr/local/bin/gh'].find((p) => existsSync(p)) ?? 'gh');
 
 export interface GhAccount { login: string; active: boolean; scopes: string[] }
 

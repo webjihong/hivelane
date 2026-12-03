@@ -1,5 +1,5 @@
 export default {
-  '연결': 'Connections',
+  '연결@설정': 'Connections',
   '외부 서비스(MCP)를 총괄·팀 도구로 · 토큰은 맥 키체인에만 · 조직마다 켜고 계정을 고름': 'External services (MCP) as tools for the Lead and teams · tokens stay in the Mac Keychain · turn on and pick the account per organization',
   '전체': 'All',
   '연결을 추가했습니다': 'Connection added',
