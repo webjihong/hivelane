@@ -91,3 +91,15 @@ export async function ensureFresh(secrets: SecretStore, p: { connId: string; ser
     return false;
   }
 }
+
+/** 직접 추가한 MCP 주소가 로그인(OAuth + 동적 등록)을 지원하나: oauth 로그인 가능 · token 토큰 필요 · none 인증 없음 · unknown 확인 못 함 */
+export async function detectAuth(serverUrl: string): Promise<'oauth' | 'token' | 'none' | 'unknown'> {
+  try {
+    const res = await fetch(serverUrl, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'hivelane', version: '1' } } }), signal: AbortSignal.timeout(15_000) });
+    if (res.ok) return 'none';
+    if (res.status !== 401 && res.status !== 403) return 'unknown';
+    const { discoverOAuthServerInfo } = await import('@modelcontextprotocol/sdk/client/auth.js');
+    const info = await discoverOAuthServerInfo(serverUrl);
+    return info.authorizationServerMetadata?.registration_endpoint ? 'oauth' : 'token';
+  } catch { return 'unknown'; }
+}

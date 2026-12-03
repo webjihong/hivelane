@@ -246,3 +246,33 @@ describe('브라우저(1-c)', () => {
     expect(hub.lockOf(e.a)?.holder).toBe('t2');
   });
 });
+
+describe('로그인 우선 연결', () => {
+  it('gh auth status 에서 계정·활성·권한 범위만 읽는다(토큰은 안 읽음)', async () => {
+    const { parseGhStatus } = await import('../server/mcp/gh.ts');
+    const out = `github.com\n  ✓ Logged in to github.com account alice (keyring)\n  - Active account: true\n  - Git operations protocol: https\n  - Token: gho_************************************\n  - Token scopes: 'gist', 'read:org', 'repo'\n\n  ✓ Logged in to github.com account bob (keyring)\n  - Active account: false\n  - Token scopes: 'repo', 'workflow'\n`;
+    const a = parseGhStatus(out);
+    expect(a).toEqual([{ login: 'alice', active: true, scopes: ['gist', 'read:org', 'repo'] }, { login: 'bob', active: false, scopes: ['repo', 'workflow'] }]);
+    expect(JSON.stringify(a)).not.toContain('gho_');
+  });
+
+  it('직접 추가한 주소: 인증 없이 되면 none, 401 인데 로그인 정보가 없으면 토큰으로', async () => {
+    const { detectAuth } = await import('../server/mcp/oauth.ts');
+    const { createServer } = await import('node:http');
+    const srv = createServer((req, res) => {
+      if (req.url?.startsWith('/open')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"jsonrpc":"2.0","id":1,"result":{}}'); return; }
+      res.writeHead(401); res.end();
+    });
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+    const port = (srv.address() as { port: number }).port;
+    expect(await detectAuth(`http://127.0.0.1:${port}/open`)).toBe('none');
+    expect(['token', 'unknown']).toContain(await detectAuth(`http://127.0.0.1:${port}/locked`));
+    srv.close();
+  });
+
+  it('로그인을 지원하지 않는 연결에 로그인을 시작하면 거절', async () => {
+    const e = env();
+    const c = e.reg.create({ service: 'github' });
+    await expect(e.reg.login(c.id)).rejects.toThrow();
+  });
+});

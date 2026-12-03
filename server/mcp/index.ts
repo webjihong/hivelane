@@ -14,7 +14,8 @@ import type { Store } from '../store.ts';
 import { newId, nowIso, parseJson, truncate } from '../util.ts';
 import type { McpAccess, McpApprovalView, McpCatalogView, McpConnectionView, McpGrantView, McpToolClass, TemplateRole } from '../../shared/types.ts';
 import { CATALOG, catalogOf, classifyTool } from './catalog.ts';
-import { ensureFresh, finishLogin, startLogin } from './oauth.ts';
+import { detectAuth, ensureFresh, finishLogin, startLogin } from './oauth.ts';
+import { ghToken } from './gh.ts';
 import { classifyBrowser, hostOf, type BrowserHub } from './browser.ts';
 
 const log = logger('mcp');
@@ -64,10 +65,31 @@ export class McpRegistry {
     this.store.db.prepare('UPDATE mcp_connections SET oauth_meta = ?, updated_at = ? WHERE id = ?').run(JSON.stringify({ ...parseJson<Record<string, unknown>>(r.oauth_meta, {}), client_id: clientId.trim(), app_client: true }), nowIso(), id);
     bus.changed('mcp');
   }
+  /** GitHub: 이 맥의 gh CLI 로그인 토큰을 가져와 키체인에 넣는다 */
+  async importGh(id: string, login: string): Promise<void> {
+    const r = this.row(id);
+    if (!r || r.service !== 'github') throw new Error(st('연결이 없습니다'));
+    const tok = await ghToken(login);
+    if (!tok) throw new Error(st('gh 에서 「{login}」 토큰을 가져오지 못했습니다. 터미널에서 gh auth login 으로 로그인했는지 확인하세요.', { login }));
+    await this.setSecret(id, tok);
+    this.store.db.prepare('UPDATE mcp_connections SET oauth_meta = ?, account_name = ? WHERE id = ?').run(JSON.stringify({ ...parseJson<Record<string, unknown>>(r.oauth_meta, {}), source: 'gh', login }), `@${login}`, id);
+    bus.changed('mcp');
+  }
+  /** 직접 추가: 주소가 로그인(OAuth 동적 등록)을 지원하면 「로그인」, 아니면 토큰 */
+  async detect(id: string): Promise<McpConnectionView | null> {
+    const r = this.row(id);
+    if (!r || r.service !== 'custom' || !r.url) return this.get(id);
+    const a = await detectAuth(r.url);
+    const auth = a === 'oauth' ? 'oauth' : a === 'none' ? 'none' : 'token';
+    this.store.db.prepare('UPDATE mcp_connections SET auth = ?, status_note = ? WHERE id = ?').run(auth, a === 'unknown' ? st('로그인 방식을 확인하지 못해 토큰으로 둡니다') : null, id);
+    bus.changed('mcp');
+    return this.get(id);
+  }
   /** 로그인 시작 → 브라우저로 열 주소(이미 로그인돼 있으면 null) */
   async login(id: string): Promise<string | null> {
     const r = this.row(id);
     if (!r || !r.url) throw new Error(st('연결이 없습니다'));
+    if (r.auth !== 'oauth' && r.auth !== 'oauth-app') throw new Error(st('이 연결은 로그인을 지원하지 않습니다(토큰을 쓰세요)'));
     if (this.appClient(r) && !(await this.secrets.get(`${id}:client`))) throw new Error(st('먼저 앱의 Client ID·Secret 을 넣으세요(등록 안내 참고)'));
     const { url } = await startLogin(this.secrets, { connId: id, serverUrl: r.url, redirect: this.redirect, appClient: this.appClient(r) });
     if (!url) this.markLoggedIn(id);

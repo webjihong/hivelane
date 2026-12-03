@@ -1,6 +1,7 @@
 import { VERSION } from '../version.ts';
 import type { McpApprovals, McpRegistry } from '../mcp/index.ts';
 import { probe } from '../mcp/probe.ts';
+import { ghAccounts } from '../mcp/gh.ts';
 import type { BrowserHub } from '../mcp/browser.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { readUpload, saveUpload } from '../uploads.ts';
@@ -513,7 +514,27 @@ export function createApp(d: AppDeps): Hono<Env> {
     return c.json({ catalog: m.reg.catalog(), connections: m.reg.list(), grants: m.reg.grants(), approvals: m.approvals.list(), callback: m.reg.callbackUrl, browser });
   });
   const connZ = z.object({ service: z.string().min(1).max(40), label: z.string().max(60).optional(), url: z.string().max(500).nullable().optional(), command: z.string().max(500).nullable().optional(), args: z.array(z.string().max(500)).max(30).optional() });
-  app.post('/api/mcp/connections', async (c) => { localOnly(c); const b = await body(c, connZ); try { return c.json(mcp().reg.create(b)); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); } });
+  app.post('/api/mcp/connections', async (c) => {
+    localOnly(c);
+    const b = await body(c, connZ);
+    let v;
+    try { v = mcp().reg.create(b); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); }
+    // 직접 추가는 주소를 보고 로그인 가능 여부를 정한다
+    return c.json(v.service === 'custom' ? await mcp().reg.detect(v.id) : v);
+  });
+  // GitHub: 이 맥의 gh CLI 로그인(계정·권한 범위만 · 토큰은 키체인으로 바로)
+  app.get('/api/mcp/gh-accounts', async (c) => { localOnly(c); return c.json(await ghAccounts()); });
+  app.post('/api/mcp/connections/:id/gh-import', async (c) => {
+    localOnly(c);
+    const b = await body(c, z.object({ login: z.string().min(1).max(39) }));
+    const m = mcp();
+    const id = c.req.param('id');
+    try { await m.reg.importGh(id, b.login); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); }
+    const conn = m.reg.get(id);
+    const cfg = await m.reg.config(id);
+    if (conn && cfg) { const r = await probe(conn.service, cfg); m.reg.setStatus(id, r.status, r.ok ? r.server : r.note, r.ok ? r.tools : undefined, r.account); }
+    return c.json(m.reg.get(id));
+  });
   app.patch('/api/mcp/connections/:id', async (c) => { localOnly(c); const b = await body(c, z.object({ label: z.string().max(60).optional() })); const v = mcp().reg.update(c.req.param('id'), b); if (!v) throw new HttpError(404, st('연결이 없습니다')); return c.json(v); });
   app.delete('/api/mcp/connections/:id', async (c) => { localOnly(c); if (!(await mcp().reg.remove(c.req.param('id')))) throw new HttpError(404, st('연결이 없습니다')); return c.json({ ok: true }); });
   // 토큰은 키체인에만(응답·로그에 남기지 않음) · 맥에서만
@@ -544,6 +565,8 @@ export function createApp(d: AppDeps): Hono<Env> {
     if (err || !code || !state) return page(false, st('로그인을 끝내지 못했습니다: {err}', { err: err ?? 'no code' }));
     try {
       const v = await mcp().reg.loginCallback(state, code);
+      // 로그인 뒤 바로 연결 시험(도구 목록·상태)
+      if (v) { const cfg = await mcp().reg.config(v.id); if (cfg) { const r = await probe(v.service, cfg); mcp().reg.setStatus(v.id, r.status, r.ok ? r.server : r.note, r.ok ? r.tools : undefined, r.account); } }
       return page(true, st('「{label}」 로그인됐습니다', { label: v?.label ?? '' }));
     } catch (e) { return page(false, e instanceof Error ? e.message : String(e)); }
   });

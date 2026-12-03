@@ -170,4 +170,7 @@ export default {
   "다른 쪽({holder})이 이 조직 브라우저를 쓰는 중입니다. 잠시 뒤 다시 하거나 다른 일을 먼저 하세요.": "Someone else ({holder}) is using this organization's browser. Try again shortly or do something else first.",
   "지금 화면 보기": "View current screen",
   "없습니다": "Not found",
+  "gh 에서 「{login}」 토큰을 가져오지 못했습니다. 터미널에서 gh auth login 으로 로그인했는지 확인하세요.": "Could not get the “{login}” token from gh. Check that you signed in with gh auth login in Terminal.",
+  "로그인 방식을 확인하지 못해 토큰으로 둡니다": "Could not detect a sign-in method, so a token is used",
+  "이 연결은 로그인을 지원하지 않습니다(토큰을 쓰세요)": "This connection does not support sign-in (use a token)",
 } as Record<string, string>;
