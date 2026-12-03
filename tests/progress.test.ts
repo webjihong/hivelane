@@ -158,3 +158,17 @@ describe('계획에는 항상 단계별 AI 예상 분(플랫폼 강제)', () => 
     expect(estimateNudge(store, team.id)).toBeNull();
   });
 });
+
+describe('재시작 때 일한 시간 보존', () => {
+  it('시계가 돌던 일은 팀의 마지막 활동 시각까지 일한 시간으로 더한다', () => {
+    const { store, team } = env();
+    const t0 = Date.now() - 30 * MIN;
+    store.updateTeam(team.id, { state: 'running' });
+    beginJob(store, store.getTeam(team.id)!, '긴 일', t0);
+    store.db.prepare('UPDATE team_progress SET run_since = ? WHERE team_id = ?').run(t0, team.id);
+    store.db.prepare('UPDATE teams SET last_activity_at = ? WHERE id = ?').run(new Date(t0 + 12 * MIN).toISOString(), team.id);
+    restartClocks(store, t0 + 20 * MIN);
+    const v = progressView(store, store.getTeam(team.id)!, t0 + 20 * MIN)!;
+    expect(Math.round(v.active_ms / MIN)).toBe(12);
+  });
+});

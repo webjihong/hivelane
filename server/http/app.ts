@@ -508,7 +508,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   const mcp = () => { if (!d.mcp) throw new HttpError(409, st('외부 연결을 쓸 수 없습니다')); return d.mcp; };
   app.get('/api/mcp', (c) => {
     const m = mcp();
-    return c.json({ catalog: m.reg.catalog(), connections: m.reg.list(), grants: m.reg.grants(), approvals: m.approvals.list() });
+    return c.json({ catalog: m.reg.catalog(), connections: m.reg.list(), grants: m.reg.grants(), approvals: m.approvals.list(), callback: m.reg.callbackUrl });
   });
   const connZ = z.object({ service: z.string().min(1).max(40), label: z.string().max(60).optional(), url: z.string().max(500).nullable().optional(), command: z.string().max(500).nullable().optional(), args: z.array(z.string().max(500)).max(30).optional() });
   app.post('/api/mcp/connections', async (c) => { localOnly(c); const b = await body(c, connZ); try { return c.json(mcp().reg.create(b)); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); } });
@@ -524,8 +524,26 @@ export function createApp(d: AppDeps): Hono<Env> {
     const cfg = await m.reg.config(id);
     if (!conn || !cfg) throw new HttpError(404, st('연결이 없습니다'));
     const r = await probe(conn.service, cfg);
-    m.reg.setStatus(id, r.status, r.ok ? r.server : r.note, r.ok ? r.tools : undefined);
+    m.reg.setStatus(id, r.status, r.ok ? r.server : r.note, r.ok ? r.tools : undefined, r.account);
     return c.json({ ...r, connection: m.reg.get(id) });
+  });
+  // 로그인(OAuth): 맥에서만 시작 · 콜백은 브라우저가 맥 로컬 주소로 돌아온다
+  app.post('/api/mcp/connections/:id/login', async (c) => {
+    localOnly(c);
+    try { return c.json({ url: await mcp().reg.login(c.req.param('id')) }); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); }
+  });
+  app.put('/api/mcp/connections/:id/app', async (c) => { localOnly(c); const b = await body(c, z.object({ client_id: z.string().min(3).max(200), client_secret: z.string().max(500).nullable() })); await mcp().reg.setAppClient(c.req.param('id'), b.client_id, b.client_secret); return c.json({ ok: true }); });
+  app.get('/api/mcp/oauth/callback', async (c) => {
+    localOnly(c);
+    const code = c.req.query('code');
+    const state = c.req.query('state');
+    const err = c.req.query('error');
+    const page = (ok: boolean, msg: string) => c.html(`<!doctype html><meta charset="utf-8"><title>Hivelane</title><body style="font-family:-apple-system,sans-serif;padding:40px;text-align:center"><h2>${ok ? '✓' : '✕'} ${msg.replace(/[<>&]/g, '')}</h2><p>${ok ? st('이 창을 닫고 Hivelane 으로 돌아가세요.') : ''}</p></body>`);
+    if (err || !code || !state) return page(false, st('로그인을 끝내지 못했습니다: {err}', { err: err ?? 'no code' }));
+    try {
+      const v = await mcp().reg.loginCallback(state, code);
+      return page(true, st('「{label}」 로그인됐습니다', { label: v?.label ?? '' }));
+    } catch (e) { return page(false, e instanceof Error ? e.message : String(e)); }
   });
   app.put('/api/mcp/orgs/:org/:conn', async (c) => { localOnly(c); const b = await body(c, z.object({ enabled: z.boolean().optional(), po_enabled: z.boolean().optional() })); if (!store.getOrg(c.req.param('org'))) throw new HttpError(404, st('조직이 없습니다')); mcp().reg.setOrg(c.req.param('org'), c.req.param('conn'), b); return c.json({ ok: true }); });
   app.delete('/api/mcp/grants', async (c) => { localOnly(c); const b = await body(c, z.object({ org_id: z.string(), grant_key: z.string() })); return c.json({ ok: mcp().reg.revoke(b.org_id, b.grant_key) }); });

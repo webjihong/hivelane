@@ -163,3 +163,18 @@ describe('외부 연결(MCP) 기반', () => {
     expect(last.kind).toBe('approval');
   });
 });
+
+describe('로그인(OAuth) 토큰 신선도', () => {
+  it('직접 넣은 토큰은 그대로 · 로그인 토큰은 만료 전이면 그대로, 만료 + refresh 없음이면 false', async () => {
+    const { ensureFresh } = await import('../server/mcp/oauth.ts');
+    const s = memorySecrets();
+    const p = { connId: 'c1', serverUrl: 'https://example.invalid/mcp', redirect: 'http://127.0.0.1/cb', appClient: false };
+    expect(await ensureFresh(s, p)).toBe(false);
+    await s.set('c1', 'tok');
+    expect(await ensureFresh(s, p)).toBe(true);
+    await s.set('c1:oauth', JSON.stringify({ access_token: 'tok', token_type: 'bearer', expires_at: Date.now() + 3600_000 }));
+    expect(await ensureFresh(s, p)).toBe(true);
+    await s.set('c1:oauth', JSON.stringify({ access_token: 'tok', token_type: 'bearer', expires_at: Date.now() - 1000 }));
+    expect(await ensureFresh(s, p)).toBe(false);
+  });
+});

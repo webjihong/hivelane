@@ -1,0 +1,93 @@
+/**
+ * 외부 연결 로그인(OAuth) — MCP SDK 의 auth() 로 발견·동적 등록(DCR)·PKCE·토큰 교환·갱신을 한다.
+ * - Notion·Make: 앱 등록 없이 로그인(DCR)
+ * - Slack(oauth-app): 사용자가 만든 앱의 client id·secret 으로 로그인
+ * 비밀값(토큰·client 정보·code verifier)은 모두 키체인(SecretStore)에만 둔다.
+ *   <id>         지금 쓸 access token(세션 주입은 이것만 읽는다)
+ *   <id>:oauth   {access_token, refresh_token, expires_at, …}
+ *   <id>:client  {client_id, client_secret?}
+ */
+import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
+import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { randomBytes } from 'node:crypto';
+import type { SecretStore } from '../backup/index.ts';
+import { logger } from '../log.ts';
+import { parseJson } from '../util.ts';
+
+const log = logger('mcp-oauth');
+
+export interface StoredTokens extends OAuthTokens { expires_at?: number }
+
+/** 로그인 중인 흐름(state → 연결) — 10분 지나면 버린다 */
+interface Flow { connId: string; serverUrl: string; verifier: string | null; at: number }
+const flows = new Map<string, Flow>();
+const sweep = () => { const now = Date.now(); for (const [k, f] of flows) if (now - f.at > 10 * 60_000) flows.delete(k); };
+
+class Provider implements OAuthClientProvider {
+  authUrl: URL | null = null;
+  constructor(private secrets: SecretStore, private connId: string, private redirect: string, private flowState: string | null, private appClient: boolean) {}
+  get redirectUrl() { return this.redirect; }
+  get clientMetadata(): OAuthClientMetadata {
+    return { client_name: 'Hivelane', redirect_uris: [this.redirect], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: this.appClient ? 'client_secret_post' : 'none' };
+  }
+  state() { return this.flowState ?? randomBytes(16).toString('hex'); }
+  async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
+    const raw = await this.secrets.get(`${this.connId}:client`);
+    return raw ? parseJson<OAuthClientInformationMixed | undefined>(raw, undefined) : undefined;
+  }
+  async saveClientInformation(info: OAuthClientInformationMixed) { await this.secrets.set(`${this.connId}:client`, JSON.stringify(info)); }
+  async tokens(): Promise<OAuthTokens | undefined> {
+    const raw = await this.secrets.get(`${this.connId}:oauth`);
+    return raw ? parseJson<OAuthTokens | undefined>(raw, undefined) : undefined;
+  }
+  async saveTokens(t: OAuthTokens) {
+    const stored: StoredTokens = { ...t, ...(t.expires_in ? { expires_at: Date.now() + t.expires_in * 1000 } : {}) };
+    await this.secrets.set(`${this.connId}:oauth`, JSON.stringify(stored));
+    await this.secrets.set(this.connId, t.access_token);
+  }
+  redirectToAuthorization(url: URL) { this.authUrl = url; }
+  saveCodeVerifier(v: string) { if (this.flowState) { const f = flows.get(this.flowState); if (f) f.verifier = v; } }
+  codeVerifier() { const f = this.flowState ? flows.get(this.flowState) : null; if (!f?.verifier) throw new Error('no code verifier'); return f.verifier; }
+}
+
+/** 로그인 시작: 브라우저로 열 주소를 돌려준다(이미 유효하면 null) */
+export async function startLogin(secrets: SecretStore, p: { connId: string; serverUrl: string; redirect: string; appClient: boolean }): Promise<{ url: string | null }> {
+  sweep();
+  const state = randomBytes(16).toString('hex');
+  flows.set(state, { connId: p.connId, serverUrl: p.serverUrl, verifier: null, at: Date.now() });
+  // 새로 로그인할 때는 지난 토큰을 지운다(갱신 대신 새 로그인)
+  await secrets.del(`${p.connId}:oauth`).catch(() => {});
+  const prov = new Provider(secrets, p.connId, p.redirect, state, p.appClient);
+  const r = await auth(prov, { serverUrl: p.serverUrl });
+  if (r === 'AUTHORIZED') { flows.delete(state); return { url: null }; }
+  if (!prov.authUrl) throw new Error('authorization url missing');
+  return { url: prov.authUrl.toString() };
+}
+
+/** 콜백: state 로 흐름을 찾아 코드 교환 → 토큰 저장 */
+export async function finishLogin(secrets: SecretStore, p: { state: string; code: string; redirect: string; appClientOf: (connId: string) => boolean }): Promise<string> {
+  const f = flows.get(p.state);
+  if (!f) throw new Error('로그인 요청을 찾지 못했습니다(10분이 지났거나 이미 끝남). 다시 「로그인」을 누르세요.');
+  const prov = new Provider(secrets, f.connId, p.redirect, p.state, p.appClientOf(f.connId));
+  const r = await auth(prov, { serverUrl: f.serverUrl, authorizationCode: p.code });
+  flows.delete(p.state);
+  if (r !== 'AUTHORIZED') throw new Error('로그인을 끝내지 못했습니다');
+  return f.connId;
+}
+
+/** 세션 주입 직전: 만료(1분 여유)면 refresh token 으로 갱신. 갱신 못 하면 false */
+export async function ensureFresh(secrets: SecretStore, p: { connId: string; serverUrl: string; redirect: string; appClient: boolean }): Promise<boolean> {
+  const raw = await secrets.get(`${p.connId}:oauth`);
+  if (!raw) return !!(await secrets.get(p.connId)); // 토큰을 직접 넣은 경우
+  const t = parseJson<StoredTokens | null>(raw, null);
+  if (!t) return false;
+  if (!t.expires_at || t.expires_at - Date.now() > 60_000) return true;
+  if (!t.refresh_token) return false;
+  try {
+    const r = await auth(new Provider(secrets, p.connId, p.redirect, null, p.appClient), { serverUrl: p.serverUrl });
+    return r === 'AUTHORIZED';
+  } catch (e) {
+    log.warn(`토큰 갱신 실패 ${p.connId}`, e instanceof Error ? e.message : String(e));
+    return false;
+  }
+}

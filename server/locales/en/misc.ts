@@ -153,4 +153,9 @@ export default {
   "사람이 거절했습니다: {label} · {tool}. 다른 방법을 찾거나 사람에게 물어라.": "A person denied it: {label} · {tool}. Find another way or ask a person.",
   "승인": "Approve",
   "거절": "Deny",
+  "먼저 앱의 Client ID·Secret 을 넣으세요(등록 안내 참고)": "Enter the app Client ID and Secret first (see the setup guide)",
+  "로그인이 만료됐습니다. 설정 › 연결에서 다시 로그인하세요.": "The sign-in expired. Sign in again in Settings › Connections.",
+  "이 창을 닫고 Hivelane 으로 돌아가세요.": "Close this window and return to Hivelane.",
+  "로그인을 끝내지 못했습니다: {err}": "Could not finish signing in: {err}",
+  "「{label}」 로그인됐습니다": "Signed in to “{label}”",
 } as Record<string, string>;

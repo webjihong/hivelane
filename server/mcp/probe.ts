@@ -10,7 +10,7 @@ import type { McpToolClass } from '../../shared/types.ts';
 import { classifyTool } from './catalog.ts';
 import { redact } from './index.ts';
 
-export interface ProbeResult { ok: boolean; status: 'ok' | 'needs-login' | 'expired' | 'error'; note: string | null; tools: { name: string; cls: McpToolClass }[]; server: string | null }
+export interface ProbeResult { ok: boolean; status: 'ok' | 'needs-login' | 'expired' | 'error'; note: string | null; tools: { name: string; cls: McpToolClass }[]; server: string | null; account?: string | null }
 
 export async function probe(service: string, cfg: McpServerConfig, timeoutMs = 20_000): Promise<ProbeResult> {
   const client = new Client({ name: 'hivelane', version: '1' });
@@ -24,7 +24,17 @@ export async function probe(service: string, cfg: McpServerConfig, timeoutMs = 2
     const list = await client.listTools();
     const tools = list.tools.map((t) => ({ name: t.name, cls: classifyTool(service, t.name, { readOnly: !!t.annotations?.readOnlyHint, destructive: !!t.annotations?.destructiveHint }) }));
     const sv = client.getServerVersion();
-    return { ok: true, status: 'ok', note: null, tools, server: sv ? `${sv.name} ${sv.version}` : null };
+    // 계정 이름(읽기 도구가 있으면): GitHub get_me
+    let account: string | null = null;
+    if (service === 'github' && tools.some((t) => t.name === 'get_me')) {
+      try {
+        const r = await client.callTool({ name: 'get_me', arguments: {} });
+        const text = (r.content as { type: string; text?: string }[] | undefined)?.find((c) => c.type === 'text')?.text ?? '';
+        const j = JSON.parse(text) as { login?: string; name?: string };
+        account = j.login ? `@${j.login}${j.name ? ` (${j.name})` : ''}` : null;
+      } catch { /* 계정 이름은 없어도 된다 */ }
+    }
+    return { ok: true, status: 'ok', note: null, tools, server: sv ? `${sv.name} ${sv.version}` : null, account };
   } catch (e) {
     const msg = redact(e instanceof Error ? e.message : String(e));
     const auth = /\b401\b|unauthori[sz]ed|invalid[_ ]token|authentication/i.test(msg);

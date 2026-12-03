@@ -111,6 +111,12 @@ export function endJob(store: Store, team: TeamRow, status: 'done' | 'failed', n
 
 /** 서버 시작 때: 꺼져 있던 시간을 빼고, 지금 일하는 중인 팀만 시계를 다시 잰다 */
 export function restartClocks(store: Store, now = Date.now()): void {
+  // 꺼지기 전까지 일한 시간은 살린다: 시계가 돌던 일은 그 팀의 마지막 활동 시각까지 더한다
+  const rows = store.db.prepare('SELECT p.team_id, p.run_since, t.last_activity_at FROM team_progress p LEFT JOIN teams t ON t.id = p.team_id WHERE p.done_at IS NULL AND p.run_since IS NOT NULL').all() as { team_id: string; run_since: number; last_activity_at: string | null }[];
+  for (const r of rows) {
+    const last = r.last_activity_at ? Math.min(Date.parse(r.last_activity_at), now) : r.run_since;
+    store.db.prepare('UPDATE team_progress SET active_ms = active_ms + ? WHERE team_id = ?').run(Math.max(0, last - r.run_since), r.team_id);
+  }
   store.db.prepare(`UPDATE team_progress SET run_since = CASE WHEN (SELECT state FROM teams WHERE id = team_progress.team_id) = 'running' THEN ? ELSE NULL END WHERE done_at IS NULL`).run(now);
 }
 

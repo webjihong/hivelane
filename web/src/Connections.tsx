@@ -8,7 +8,7 @@ import { t } from './i18n.ts';
 import { act, api, snapshot, toast, useBox } from './store.ts';
 import { Section } from './ui.tsx';
 
-interface McpState { catalog: McpCatalogView[]; connections: McpConnectionView[]; grants: McpGrantView[]; approvals: McpApprovalView[] }
+interface McpState { catalog: McpCatalogView[]; connections: McpConnectionView[]; grants: McpGrantView[]; approvals: McpApprovalView[]; callback?: string }
 
 export const ACCESS_LABEL: Record<McpAccess, string> = { none: '없음', read: '읽기만', write: '쓰기 허용' };
 const CAT_LABEL: Record<McpCategory, string> = {
@@ -99,6 +99,11 @@ function ConnRow({ c, x, orgs, ro }: { c: McpCatalogView; x: McpConnectionView; 
   const [busy, setBusy] = useState(false);
   const tokenAuth = c.auth === 'token' || c.tokenOk || c.service === 'custom';
   const saveSecret = () => act(async () => { await api(`/api/mcp/connections/${x.id}/secret`, 'PUT', { secret: secret.trim() || null }); setSecret(''); await loadMcp(); }, t('키체인에 저장했습니다'));
+  const login = () => act(async () => {
+    const r = await api<{ url: string | null }>(`/api/mcp/connections/${x.id}/login`, 'POST', {});
+    if (r.url) { window.open(r.url, '_blank', 'noopener'); toast(t('브라우저에서 로그인을 마치면 여기에 「시험 전」으로 바뀝니다 · 그다음 「연결 시험」'), 'info'); for (let i = 0; i < 40; i++) { await new Promise((ok) => setTimeout(ok, 3000)); const s = await loadMcp(); if (s?.connections.find((y) => y.id === x.id)?.secret_set) break; } }
+    else { await loadMcp(); toast(t('이미 로그인돼 있습니다'), 'good'); }
+  });
   const test = async () => { setBusy(true); await act(async () => { const r = await api<{ ok: boolean; note: string | null; tools: unknown[] }>(`/api/mcp/connections/${x.id}/test`, 'POST', {}); await loadMcp(); if (!r.ok) throw new Error(r.note ?? t('연결 실패')); return r; }, t('연결됐습니다')); setBusy(false); };
   const remove = () => { if (confirm(t('「{label}」 연결을 지울까요? 키체인의 토큰도 지웁니다.', { label: x.label }))) void act(async () => { await api(`/api/mcp/connections/${x.id}`, 'DELETE'); await loadMcp(); }, t('지웠습니다')); };
   const setOrg = (org: string, patch: { enabled?: boolean; po_enabled?: boolean }) => act(async () => { await api(`/api/mcp/orgs/${org}/${x.id}`, 'PUT', patch); await loadMcp(); });
@@ -117,11 +122,12 @@ function ConnRow({ c, x, orgs, ro }: { c: McpCatalogView; x: McpConnectionView; 
         <div className="mc-conn-a">
           {tokenAuth && <input className="txt" type="password" autoComplete="off" value={secret} placeholder={c.tokenHint ? t(c.tokenHint) : t('토큰')} onChange={(e) => setSecret(e.target.value)} aria-label={t('토큰')} />}
           {tokenAuth && <button className="btn" type="button" disabled={!secret.trim()} onClick={() => void saveSecret()}>{t('토큰 저장')}</button>}
-          {(c.auth === 'oauth' || c.auth === 'oauth-app') && <span className="small muted" title={t('로그인 연결은 다음 단계에서 열립니다')}>{t('로그인(준비 중)')}</span>}
+          {(c.auth === 'oauth' || c.auth === 'oauth-app') && <button className="btn primary" type="button" disabled={c.auth === 'oauth-app' && !x.client_id} title={c.auth === 'oauth-app' && !x.client_id ? t('먼저 앱의 Client ID·Secret 을 넣으세요(등록 안내 참고)') : undefined} onClick={() => void login()}>{x.secret_set ? t('다시 로그인') : t('로그인')}</button>}
           <button className="btn" type="button" disabled={busy || (!x.secret_set && c.auth !== 'none')} onClick={() => void test()}>{busy ? t('시험 중…') : t('연결 시험')}</button>
           <button className="btn" type="button" onClick={remove}>{t('해제')}</button>
         </div>
       )}
+      {c.auth === 'oauth-app' && !ro && <AppRegistration c={c} x={x} />}
       <div className="mc-orgs">
         {orgs.map((o) => {
           const m = x.orgs.find((y) => y.org_id === o.id);
@@ -139,6 +145,41 @@ function ConnRow({ c, x, orgs, ro }: { c: McpCatalogView; x: McpConnectionView; 
           <button type="button" className="linkish small" onClick={() => setTools((v) => !v)}>{t('도구 {n}개 · 읽기 {r} · 쓰기 {w} · 위험 {d}', { n: x.tools.length, r: counts.read, w: counts.write, d: counts.danger })} {tools ? '▴' : '▾'}</button>
           {tools && <div className="mc-tool-list">{x.tools.map((tl) => <span key={tl.name} className={`mc-tool ${tl.cls}`} title={t(CLS_LABEL[tl.cls])}>{tl.name}</span>)}</div>}
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Slack MCP 서버가 OAuth 메타데이터로 알리는 사용자 토큰 권한(2026-12-03 확인) */
+const SLACK_SCOPES = ['canvases:read', 'canvases:write', 'channels:history', 'channels:read', 'channels:write', 'chat:write', 'emoji:read', 'files:read', 'files:write', 'groups:history', 'groups:read', 'groups:write', 'im:history', 'im:read', 'im:write', 'lists:read', 'lists:write', 'mpim:history', 'mpim:read', 'mpim:write', 'reactions:read', 'reactions:write', 'search:read.files', 'search:read.im', 'search:read.mpim', 'search:read.private', 'search:read.public', 'search:read.users', 'users:read', 'users:read.email'];
+
+/** Slack 처럼 앱을 먼저 등록해야 하는 서비스: 단계별 안내 + Client ID·Secret(키체인) */
+function AppRegistration({ c, x }: { c: McpCatalogView; x: McpConnectionView }) {
+  const cb = cache?.callback ?? '';
+  const [open, setOpen] = useState(!x.client_id);
+  const [id, setId] = useState(x.client_id ?? '');
+  const [secret, setSecret] = useState('');
+  const save = () => act(async () => { await api(`/api/mcp/connections/${x.id}/app`, 'PUT', { client_id: id.trim(), client_secret: secret.trim() || null }); setSecret(''); await loadMcp(); }, t('앱 정보를 저장했습니다(Secret 은 키체인)'));
+  const copy = () => void navigator.clipboard?.writeText(cb).then(() => toast(t('복사했습니다'), 'good'));
+  return (
+    <div className="mc-app">
+      <button type="button" className="linkish small" onClick={() => setOpen((v) => !v)}>{x.client_id ? t('앱 등록됨 · Client ID {id}', { id: x.client_id }) : t('{name} 앱 등록 안내', { name: c.name })} {open ? '▴' : '▾'}</button>
+      {open && (
+        <ol className="mc-steps small">
+          <li>{t('아래 리디렉트 주소를 복사합니다')} <code className="mono">{cb}</code> <button className="btn" type="button" onClick={copy}>{t('복사')}</button></li>
+          <li>{t('https://api.slack.com/apps 에서 「Create New App」 → 「From scratch」 → 앱 이름(예: Hivelane-조직 이름)과 워크스페이스를 고릅니다')}</li>
+          <li>{t('「OAuth & Permissions」 → Redirect URLs 에 1번 주소를 붙여 넣고 저장합니다')}</li>
+          <li>{t('같은 화면의 「User Token Scopes」에 아래 권한을 추가합니다(Slack MCP 가 요구하는 목록)')} <a href={c.docs} target="_blank" rel="noreferrer">{t('문서')}</a>
+            <div className="mono mc-scopes">{SLACK_SCOPES.join(' ')}</div> <button className="btn" type="button" onClick={() => void navigator.clipboard?.writeText(SLACK_SCOPES.join(' ')).then(() => toast(t('복사했습니다'), 'good'))}>{t('복사')}</button></li>
+          <li>{t('「Basic Information」의 Client ID·Client Secret 을 아래에 넣고 저장합니다(Secret 은 맥 키체인에만)')}</li>
+          <li>{t('「로그인」 → 브라우저에서 허용 · 관리자 승인이 필요한 워크스페이스면 승인 뒤 다시 「로그인」')}</li>
+          <li>{t('「연결 시험」으로 도구 목록을 확인하고, 쓸 조직을 켭니다')}</li>
+          <li className="mc-app-f">
+            <input className="txt" value={id} placeholder="Client ID" onChange={(e) => setId(e.target.value)} aria-label="Client ID" />
+            <input className="txt" type="password" autoComplete="off" value={secret} placeholder="Client Secret" onChange={(e) => setSecret(e.target.value)} aria-label="Client Secret" />
+            <button className="btn" type="button" disabled={id.trim().length < 3} onClick={() => void save()}>{t('저장')}</button>
+          </li>
+        </ol>
       )}
     </div>
   );

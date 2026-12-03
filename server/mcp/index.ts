@@ -14,6 +14,7 @@ import type { Store } from '../store.ts';
 import { newId, nowIso, parseJson, truncate } from '../util.ts';
 import type { McpAccess, McpApprovalView, McpCatalogView, McpConnectionView, McpGrantView, McpToolClass, TemplateRole } from '../../shared/types.ts';
 import { CATALOG, catalogOf, classifyTool } from './catalog.ts';
+import { ensureFresh, finishLogin, startLogin } from './oauth.ts';
 
 const log = logger('mcp');
 
@@ -42,7 +43,38 @@ export function roleAccess(role: Pick<TemplateRole, 'key' | 'connections'> | nul
 }
 
 export class McpRegistry {
-  constructor(private store: Store, private secrets: SecretStore) {}
+  /** redirect: 로그인 콜백 주소(맥 로컬) */
+  constructor(private store: Store, private secrets: SecretStore, private redirect = 'http://127.0.0.1:4310/api/mcp/oauth/callback') {}
+  get callbackUrl(): string { return this.redirect; }
+
+  /* ---------- 로그인(OAuth) ---------- */
+  private appClient(r: ConnRow): boolean { return r.auth === 'oauth-app'; }
+  /** Slack 처럼 사용자가 등록한 앱: client id(공개값은 DB 에도 표시용) · secret 은 키체인 */
+  async setAppClient(id: string, clientId: string, clientSecret: string | null): Promise<void> {
+    const r = this.row(id);
+    if (!r) throw new Error(st('연결이 없습니다'));
+    await this.secrets.set(`${id}:client`, JSON.stringify({ client_id: clientId.trim(), ...(clientSecret?.trim() ? { client_secret: clientSecret.trim() } : {}) }));
+    this.store.db.prepare('UPDATE mcp_connections SET oauth_meta = ?, updated_at = ? WHERE id = ?').run(JSON.stringify({ ...parseJson<Record<string, unknown>>(r.oauth_meta, {}), client_id: clientId.trim(), app_client: true }), nowIso(), id);
+    bus.changed('mcp');
+  }
+  /** 로그인 시작 → 브라우저로 열 주소(이미 로그인돼 있으면 null) */
+  async login(id: string): Promise<string | null> {
+    const r = this.row(id);
+    if (!r || !r.url) throw new Error(st('연결이 없습니다'));
+    if (this.appClient(r) && !(await this.secrets.get(`${id}:client`))) throw new Error(st('먼저 앱의 Client ID·Secret 을 넣으세요(등록 안내 참고)'));
+    const { url } = await startLogin(this.secrets, { connId: id, serverUrl: r.url, redirect: this.redirect, appClient: this.appClient(r) });
+    if (!url) this.markLoggedIn(id);
+    return url;
+  }
+  async loginCallback(state: string, code: string): Promise<McpConnectionView | null> {
+    const id = await finishLogin(this.secrets, { state, code, redirect: this.redirect, appClientOf: (cid) => { const r = this.row(cid); return !!r && this.appClient(r); } });
+    this.markLoggedIn(id);
+    return this.get(id);
+  }
+  private markLoggedIn(id: string): void {
+    this.store.db.prepare("UPDATE mcp_connections SET secret_set = 1, status = 'new', status_note = NULL, updated_at = ? WHERE id = ?").run(nowIso(), id);
+    bus.changed('mcp');
+  }
 
   /* ---------- 카탈로그·연결 ---------- */
   catalog(): McpCatalogView[] {
@@ -55,6 +87,7 @@ export class McpRegistry {
       id: r.id, service: r.service, label: r.label, transport: r.transport as 'http' | 'stdio', url: r.url, command: r.command, args: parseJson<string[]>(r.args, []),
       auth: r.auth as McpConnectionView['auth'], account_name: r.account_name, secret_set: !!r.secret_set, status: r.status as McpConnectionView['status'], status_note: r.status_note,
       tools: parseJson<{ name: string; cls: McpToolClass }[]>(r.tools, []), checked_at: r.checked_at, created_at: r.created_at, orgs,
+      client_id: parseJson<{ client_id?: string }>(r.oauth_meta, {}).client_id ?? null,
     };
   }
   list(): McpConnectionView[] { return (this.store.db.prepare('SELECT * FROM mcp_connections ORDER BY service, label').all() as ConnRow[]).map((r) => this.view(r)); }
@@ -85,7 +118,7 @@ export class McpRegistry {
   async remove(id: string): Promise<boolean> {
     if (!this.row(id)) return false;
     await this.secrets.del(id).catch(() => {});
-    await this.secrets.del(`${id}:refresh`).catch(() => {});
+    await this.secrets.del(`${id}:oauth`).catch(() => {});
     await this.secrets.del(`${id}:client`).catch(() => {});
     this.store.db.prepare('DELETE FROM org_connections WHERE connection_id = ?').run(id);
     this.store.db.prepare('DELETE FROM mcp_connections WHERE id = ?').run(id);
@@ -109,6 +142,11 @@ export class McpRegistry {
   async config(id: string): Promise<McpServerConfig | null> {
     const r = this.row(id);
     if (!r) return null;
+    // 로그인 연결은 만료가 가까우면 refresh token 으로 갱신(못 하면 「만료」 · 세션에 넣지 않음)
+    if ((r.auth === 'oauth' || r.auth === 'oauth-app') && r.url && r.secret_set) {
+      const fresh = await ensureFresh(this.secrets, { connId: id, serverUrl: r.url, redirect: this.redirect, appClient: this.appClient(r) });
+      if (!fresh) { if (r.status !== 'expired') this.setStatus(id, 'expired', st('로그인이 만료됐습니다. 설정 › 연결에서 다시 로그인하세요.')); return null; }
+    }
     const secret = r.auth === 'none' ? null : await this.secrets.get(id);
     if (r.transport === 'stdio') {
       return { type: 'stdio', command: r.command!, args: parseJson<string[]>(r.args, []), env: secret ? { MCP_TOKEN: secret } : {} };

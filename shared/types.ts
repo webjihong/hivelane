@@ -39,6 +39,8 @@ export interface McpConnectionView {
   /** new 처음 · ok 연결됨 · expired 만료 · error 실패 · needs-login 로그인 필요 */
   status: 'new' | 'ok' | 'expired' | 'error' | 'needs-login'; status_note: string | null;
   tools: { name: string; cls: McpToolClass }[]; checked_at: string | null; created_at: string;
+  /** 사용자가 등록한 앱(Slack 등)의 Client ID — 공개값 */
+  client_id?: string | null;
   /** 이 연결을 켠 조직 */
   orgs: { org_id: string; enabled: boolean; po_enabled: boolean }[];
 }
