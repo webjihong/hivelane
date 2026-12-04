@@ -191,4 +191,5 @@ export default {
   "이번만": "once",
   "총괄이 5분 안에 판단하지 못함": "The Lead did not decide within 5 minutes",
   "총괄이 시간 안에 판단하지 못해 사람에게 넘김": "The Lead did not decide in time; handed to a person",
+  "지울 메시지가 없습니다": "No messages to delete",
 } as Record<string, string>;

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { QuoteButton, QuoteKey, QuoteSelect, QuotedText, makeQuote, qAttrs } from './Quote.tsx';
+import { PurgeBar, PurgeButton, PurgeScope } from './Purge.tsx';
+import { MsgActions, QuoteButton, QuoteKey, QuoteSelect, QuotedText, makeQuote, qAttrs } from './Quote.tsx';
 import { TeamProgress } from './Progress.tsx';
 import { ApprovalBatch } from './Connections.tsx';
 import { NewBelow, useStickToBottom } from './stick.tsx';
@@ -21,14 +22,14 @@ function Fold({ m }: { m: Msg }) {
   return (
     <details className="tc-fold">
       <summary><span className="mono muted">{hhmm(m.created_at)}</span> <b>{whoLabel(m.from_label)}</b> → {whoLabel(m.to_label)} · {m.kind === 'handoff' ? t('맡김') : t('보고')}: <span className="muted">{head}{m.body.length > 90 ? '…' : ''}</span></summary>
-      <div className="tc-fold-b tc-qable" {...qAttrs(`#m${m.id}`, m.created_at, m.from_label)}><QuotedText text={m.body} /><QuoteButton q={makeQuote(`#m${m.id}`, m.created_at, m.from_label, m.body)} /></div>
+      <div className="tc-fold-b tc-qable" {...qAttrs(`#m${m.id}`, m.created_at, m.from_label)}><QuotedText text={m.body} /><MsgActions><QuoteButton q={makeQuote(`#m${m.id}`, m.created_at, m.from_label, m.body)} /><PurgeButton id={m.id} /></MsgActions></div>
     </details>
   );
 }
 
 function Line({ m }: { m: Msg }) {
   if (m.from_label === '사용자') return (
-    <div className="tc-me"><div className="tc-bub me tc-qable" {...qAttrs(`#m${m.id}`, m.created_at, '사용자')}><QuotedText text={m.body} /><QuoteButton q={makeQuote(`#m${m.id}`, m.created_at, '사용자', m.body)} /></div><span className="tc-t">{hhmm(m.created_at)}</span></div>
+    <div className="tc-me"><div className="tc-bub me tc-qable" {...qAttrs(`#m${m.id}`, m.created_at, '사용자')}><QuotedText text={m.body} /><MsgActions><QuoteButton q={makeQuote(`#m${m.id}`, m.created_at, '사용자', m.body)} /><PurgeButton id={m.id} /></MsgActions></div><span className="tc-t">{hhmm(m.created_at)}</span></div>
   );
   if (m.from_label === 'PO 엔진') return <div className="tc-sys"><span className="mono">{hhmm(m.created_at)}</span> {m.body.split('\n')[0]}</div>;
   if (m.from_label === 'PM' && (m.kind === 'report' || m.kind === 'question')) return (
@@ -36,7 +37,7 @@ function Line({ m }: { m: Msg }) {
       <span className="tc-av" aria-hidden="true">PM</span>
       <div className="tc-col">
         <div className="tc-who"><b>PM</b> {m.kind === 'question' ? t('질문') : m.to_label === '사용자' ? t('답변') : t('총괄에게 보고')} · <span className="mono">{hhmm(m.created_at)}</span></div>
-        <div className={`tc-bub tc-qable${m.kind === 'question' ? ' q' : ''}`} {...qAttrs(`#m${m.id}`, m.created_at, 'PM')}><QuotedText text={m.body} /><QuoteButton q={makeQuote(`#m${m.id}`, m.created_at, 'PM', m.body)} /></div>
+        <div className={`tc-bub tc-qable${m.kind === 'question' ? ' q' : ''}`} {...qAttrs(`#m${m.id}`, m.created_at, 'PM')}><QuotedText text={m.body} /><MsgActions><QuoteButton q={makeQuote(`#m${m.id}`, m.created_at, 'PM', m.body)} /><PurgeButton id={m.id} /></MsgActions></div>
       </div>
     </div>
   );
@@ -45,7 +46,7 @@ function Line({ m }: { m: Msg }) {
       <span className="tc-av po" aria-hidden="true">{t('총괄')}</span>
       <div className="tc-col">
         <div className="tc-who">{tn('{who} 지시', { who: <b>{t('총괄')}</b> })} · <span className="mono">{hhmm(m.created_at)}</span></div>
-        <div className="tc-bub po tc-qable" {...qAttrs(`#m${m.id}`, m.created_at, '총괄')}><QuotedText text={m.body} /><QuoteButton q={makeQuote(`#m${m.id}`, m.created_at, '총괄', m.body)} /></div>
+        <div className="tc-bub po tc-qable" {...qAttrs(`#m${m.id}`, m.created_at, '총괄')}><QuotedText text={m.body} /><MsgActions><QuoteButton q={makeQuote(`#m${m.id}`, m.created_at, '총괄', m.body)} /><PurgeButton id={m.id} /></MsgActions></div>
       </div>
     </div>
   );
@@ -121,10 +122,12 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
 
   return (
     <QuoteKey.Provider value={`team:${tm.id}`}>
+    <PurgeScope src="team" done={() => { reload(); void refreshState(); }}>
     <div className={`tc${detail ? ' with-detail' : ''}`}>
       <section className="tc-main">
         <Head tm={tm} snap={snap} detail={detail} />
         <TeamProgress tm={tm} />
+        <PurgeBar />
         <ApprovalBatch list={(snap.mcpApprovals ?? []).filter((a) => a.team_id === tm.id)} />
         <div className="tc-scroll">
         <div className="tc-body" ref={bodyRef} onScroll={sb.onScroll}>
@@ -167,6 +170,7 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
         </aside>
       )}
     </div>
+    </PurgeScope>
     </QuoteKey.Provider>
   );
 }

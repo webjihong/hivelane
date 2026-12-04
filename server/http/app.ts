@@ -1,4 +1,5 @@
 import { VERSION } from '../version.ts';
+import { expandFrom, purgeMessages } from '../purge.ts';
 import { setSuper, superView } from '../teams/superPerm.ts';
 import { permitLogs } from '../teams/permits.ts';
 import { CHOICE_LABEL, type McpApprovals, type McpRegistry } from '../mcp/index.ts';
@@ -828,6 +829,23 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.post('/api/terminals', async (c) => { const b = await body(c, z.object({ groupId: z.string().max(40), presetId: z.string().max(50).optional(), name: z.string().max(60).optional(), cols: z.number().int().optional(), rows: z.number().int().optional() })); return c.json(await term().create(b)); });
   app.put('/api/terminals/:id', async (c) => { const b = await body(c, z.object({ name: z.string().min(1).max(60) })); return c.json(term().rename(c.req.param('id'), b.name)); });
   app.delete('/api/terminals/:id', (c) => { term().close(c.req.param('id')); return c.json({ ok: true }); });
+
+  /* ---------- 채팅 메시지 완전 삭제(휴대폰에서도 · 원격은 주인 계정만 — gate 가 확인) ---------- */
+  const agentBusy = (agentId: string): boolean => {
+    const a = store.getAgent(agentId);
+    if (!a) return false;
+    const org = (store.db.prepare('SELECT org_id FROM agents WHERE id = ?').get(agentId) as { org_id: string | null } | undefined)?.org_id ?? DEFAULT_ORG;
+    return a.team_id ? orch.isRunning(a.team_id) : po.busyOf(org);
+  };
+  const purgeItemZ = z.object({ src: z.enum(['po', 'team']), id: z.number().int().positive() });
+  app.post('/api/messages/purge', async (c) => {
+    const b = await body(c, z.object({ items: z.array(purgeItemZ).max(500).default([]), from: purgeItemZ.optional() }));
+    const items = [...b.items, ...(b.from ? expandFrom(store, b.from) : [])];
+    if (!items.length) throw new HttpError(400, st('지울 메시지가 없습니다'));
+    const by = c.get('access') === 'remote' ? (c.req.header('tailscale-user-login') ?? '원격') : '사용자';
+    return c.json(purgeMessages(store, cfg, items, { by, busy: agentBusy }));
+  });
+  app.get('/api/messages/purge-log', (c) => c.json(store.getKv('purge:log', [])));
 
   /* ---------- 외부 MCP 로컬 프록시 ---------- */
   // 세션 → Hivelane → MCP 서버. 요청마다 지금 토큰을 넣고(재로그인·갱신이 떠 있는 세션에도 바로 반영), 401 이면 한 번 갱신해 다시 보낸다.

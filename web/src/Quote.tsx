@@ -23,6 +23,9 @@ export function useQuote(key: string | undefined): QuoteRef | null { useBox(rev)
 const stamp = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 export const makeQuote = (ref: string, createdAt: string, who: string, text: string): QuoteRef => ({ ref, at: stamp(createdAt), who, text: trimQuote(text) });
 
+/** 메시지 오른쪽 아래 단추 묶음(↩ 인용 · 🗑 지우기) */
+export function MsgActions({ children }: { children: ReactNode }) { return <span className="msg-acts">{children}</span>; }
+
 /** 메시지 오른쪽 아래 ↩(데스크톱은 올리면 보이고, 휴대폰은 늘 흐리게) */
 export function QuoteButton({ q }: { q: QuoteRef }) {
   const key = useContext(QuoteKey);

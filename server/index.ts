@@ -31,6 +31,7 @@ import { applyPendingRestore, BackupManager } from './backup/index.ts';
 import { installKind, UpdateChecker } from './updates.ts';
 import { flushPendingDeploys, headOf } from './xorg.ts';
 import { restartClocks } from './progress.ts';
+import { claudeDirs, flushRotations } from './purge.ts';
 import { McpApprovals, McpRegistry } from './mcp/index.ts';
 import { mcpKeychain, memorySecrets } from './mcp/secrets.ts';
 import { BrowserHub } from './mcp/browser.ts';
@@ -81,6 +82,17 @@ try { flushPendingDeploys(store, runningSha); } catch (e) { log.warn('반영됨 
 // 서버가 꺼져 있던 시간은 「일한 시간」이 아니다
 try { restartClocks(store); } catch (e) { log.warn('진행률 시계 정리 실패', e); }
 const po = new PoHub({ cfg, store, runner, orch, search, notifier, onGitCleaned: () => void gitClean.refresh(), accounts, mcp });
+// 완전 삭제 뒤 일하는 중이라 미뤄 둔 AI 세션 비우기(그 턴이 끝나면)
+setInterval(() => {
+  try {
+    flushRotations(store, claudeDirs(cfg), (id) => {
+      const a = store.getAgent(id);
+      if (!a) return false;
+      const org = (store.db.prepare('SELECT org_id FROM agents WHERE id = ?').get(id) as { org_id: string | null } | undefined)?.org_id ?? 'o-default';
+      return a.team_id ? orch.isRunning(a.team_id) : po.busyOf(org);
+    });
+  } catch (e) { log.warn('세션 비우기 실패', e); }
+}, 15_000).unref();
 
 orch.recover();
 engine.start();

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { QuoteButton, QuoteKey, QuoteSelect, QuotedText, makeQuote, qAttrs } from './Quote.tsx';
+import { PurgeBar, PurgeButton, PurgeScope } from './Purge.tsx';
+import { MsgActions, QuoteButton, QuoteKey, QuoteSelect, QuotedText, makeQuote, qAttrs } from './Quote.tsx';
 import { poDraftKey } from './drafts.ts';
 import { ApprovalBatch, McpActionButton } from './Connections.tsx';
 import { ProgressStrip } from './Progress.tsx';
 import { FinishTeamButton } from './Reopen.tsx';
 import type { ChatView, Model, Priority, ProposalView, RunMode, StateSnapshot, TemplateRole } from '../../shared/types.ts';
 import { MODEL_LABEL } from './art.ts';
-import { act, api, chat, currentOrg, proposalOutcome, refreshState, useBox } from './store.ts';
+import { act, api, chat, currentOrg, proposalOutcome, refreshChat, refreshState, useBox } from './store.ts';
 import { MODE_LABEL, RichText, hhmm, safeHref } from './ui.tsx';
 import { KnowledgeDrawer } from './Knowledge.tsx';
 import { ChatInput } from './ChatInput.tsx';
@@ -113,14 +114,14 @@ function Links({ links }: { links: ChatView['links'] }) {
 
 function Row({ c, snap, outcome }: { c: ChatView; snap: StateSnapshot; outcome: Record<string, 'approved' | 'rejected'> }) {
   if (c.role === 'event') return <div className={`c ev ${c.tone ?? ''}`}><span className="mono c-t">{hhmm(c.created_at)}</span> {c.body}<Links links={c.links} /></div>;
-  if (c.role === 'user') return <div className="c user tc-qable" {...qAttrs(`#c${c.id}`, c.created_at, '사용자')}><QuotedText text={c.body} /><QuoteButton q={makeQuote(`#c${c.id}`, c.created_at, '사용자', c.body)} /></div>;
+  if (c.role === 'user') return <div className="c user tc-qable" {...qAttrs(`#c${c.id}`, c.created_at, '사용자')}><QuotedText text={c.body} /><MsgActions><QuoteButton q={makeQuote(`#c${c.id}`, c.created_at, '사용자', c.body)} /><PurgeButton id={c.id} /></MsgActions></div>;
   const prop = c.proposal_id ? snap.proposals.find((p) => p.id === c.proposal_id) : undefined;
   const pending = prop?.status === 'pending' ? prop : undefined;
   const done = c.proposal_id && !pending ? (outcome[c.proposal_id] ?? (prop && prop.status !== 'pending' ? prop.status : undefined)) : undefined;
   return (
     <div className="c po tc-qable" {...qAttrs(`#c${c.id}`, c.created_at, '총괄')}>
       <QuotedText text={c.body} />
-      <QuoteButton q={makeQuote(`#c${c.id}`, c.created_at, '총괄', c.body)} />
+      <MsgActions><QuoteButton q={makeQuote(`#c${c.id}`, c.created_at, '총괄', c.body)} /><PurgeButton id={c.id} /></MsgActions>
       {pending && <ProposalCard p={pending} snap={snap} />}
       {c.proposal_id && !pending && <div className={`pr-done ${done ?? ''}`}>{done === 'approved' ? t('승인됨') : done === 'rejected' ? t('거절됨') : t('처리됨 (승인 또는 거절)')}</div>}
       <Links links={c.links} />
@@ -161,6 +162,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
 
   return (
     <QuoteKey.Provider value={poDraftKey(org)}>
+    <PurgeScope src="po" done={() => void refreshChat()}>
     <section className="chat po-chan" aria-label={t('총괄 대화')}>
       <div className="chat-h">
         <a href="#list" className="tc-back" aria-label={t('채널 목록')}>←</a>
@@ -170,6 +172,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
       </div>
       <ProgressStrip teams={snap.teams} />
       <ApprovalBatch list={(snap.mcpApprovals ?? []).filter((a) => a.who === 'po' && a.org_id === org)} />
+      <PurgeBar />
       {kn && <KnowledgeDrawer onClose={() => setKn(false)} />}
       <div className="tc-scroll">
       <div className="chat-body" ref={bodyRef} onScroll={sb.onScroll}>
@@ -184,6 +187,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
         <ChatInput draftKey={poDraftKey(org)} placeholder={t('총괄에게 지시하거나 질문하기')} label={t('총괄에게 보낼 메시지')} onSend={sendText} working={snap.poBusy} onCancel={() => act(() => api('/api/po/cancel', 'POST', {}), t('PO 응답을 취소했습니다'))} />
       </div>
     </section>
+    </PurgeScope>
     </QuoteKey.Provider>
   );
 }

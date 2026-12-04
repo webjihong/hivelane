@@ -1480,3 +1480,17 @@ pre.mc-scopes { white-space: pre-wrap; max-height: 160px; overflow: auto; }
 .c.user .q-box, .tc-bub.me .q-box { background: rgba(255,255,255,.16); border-left-color: rgba(255,255,255,.85); }
 .c.user .q-box-h, .tc-bub.me .q-box-h { color: inherit; opacity: .8; }
 .c.user > .q-btn, .tc-bub.me > .q-btn { background: rgba(255,255,255,.9); }
+
+/* 메시지 단추 묶음(↩·🗑) · 완전 삭제 */
+.msg-acts { position: absolute; right: 4px; bottom: 2px; display: inline-flex; gap: 4px; }
+.msg-acts .q-btn { position: static; }
+.tc-qable:hover > .msg-acts .q-btn { opacity: 1; }
+.del-wrap { position: relative; display: inline-flex; }
+.del-wrap.on .q-btn { opacity: 1; background: var(--crit); color: #fff; border-color: var(--crit); }
+.del-btn { font-size: 11px; }
+.del-menu { position: absolute; right: 0; bottom: 26px; z-index: 40; display: flex; flex-direction: column; min-width: 170px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18); overflow: hidden; }
+.del-menu button { text-align: left; background: none; border: 0; padding: 8px 12px; font: inherit; font-size: 13px; color: var(--fg); cursor: pointer; }
+.del-menu button:hover { background: var(--surface-2); }
+.del-menu button:first-child, .del-menu button:nth-child(2) { color: var(--crit); }
+.pg-del-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 7px 14px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--crit) 8%, var(--surface)); font-size: 13px; }
+.btn.danger { background: var(--crit); border-color: var(--crit); color: #fff; }
