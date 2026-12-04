@@ -12,7 +12,7 @@ const until = async (f: () => boolean, ms = 5000) => { const t0 = Date.now(); wh
 // 명령 예시는 조각으로(가드에 걸리지 않게)
 const push = (...a: string[]) => ['git', 'push', ...a].join(' ');
 
-function world(on: boolean, first: (t: TeamTools) => void) {
+function world(on: boolean, first: (t: TeamTools) => void, vis: string | null = 'PRIVATE') {
   const { cfg, store } = testEnv();
   const repo = makeRepo();
   const project = store.insertProject({ name: 'game', path: repo, base_ref: 'main', deps_strategy: 'none', heavy_patterns: DEFAULT_HEAVY, blocked_patterns: DEFAULT_BLOCKED, memory_paths: [], default_template_id: 'tpl-ops' });
@@ -28,7 +28,7 @@ function world(on: boolean, first: (t: TeamTools) => void) {
     },
   };
   const notifier = new NullNotifier();
-  const orch = new Orchestrator({ cfg, store, runner, slots: new HeavySlots(2), notifier });
+  const orch = new Orchestrator({ cfg, store, runner, slots: new HeavySlots(2), notifier, permitVisibility: async () => vis });
   const team = orch.createStanding({ org_id: DEFAULT_ORG, name: 'dev', project_id: project.id, template_id: 'tpl-ops', brief: 'x' });
   return { store, orch, notifier, team, prompts };
 }
@@ -42,8 +42,8 @@ describe('총괄이 권한 요청 판단(조직 옵션)', () => {
     expect(q.po_review).toBe(true);
     expect(w.store.pendingPoEvents().some((e) => e.type === 'permit_request' && e.team_id === w.team.id)).toBe(true);
     expect(w.notifier.sent.some((n) => n.title === '사람 확인 필요')).toBe(false); // 사람에겐 아직
-    expect(w.orch.poPermit(w.team.id, true, '')).toContain('근거');
-    expect(w.orch.poPermit(w.team.id, true, '빌드 지시 범위 · 막힌 명령 규칙 그대로', 'task')).toContain('승인했다');
+    expect(await w.orch.poPermit(w.team.id, true, '')).toContain('근거');
+    expect(await w.orch.poPermit(w.team.id, true, '빌드 지시 범위 · 막힌 명령 규칙 그대로', 'task')).toContain('승인했다');
     await until(() => w.store.teamDetail(w.team.id)!.messages.some((m) => m.from_label === 'PM' && m.kind === 'report'));
     await w.orch.idle();
     expect(w.prompts[1]).toContain('임시 권한(Bash)');
@@ -60,11 +60,11 @@ describe('총괄이 권한 요청 판단(조직 옵션)', () => {
     await ask(w);
     expect(JSON.parse(w.store.getTeam(w.team.id)!.question!).po_review).toBeUndefined();
     expect(w.notifier.sent.some((n) => n.title === '사람 확인 필요')).toBe(true);
-    expect(w.orch.poPermit(w.team.id, true, '근거 있음 · 테스트')).toContain('사람에게 넘어갔다');
+    expect(await w.orch.poPermit(w.team.id, true, '근거 있음 · 테스트')).toContain('사람에게 넘어간 이유');
   });
 
-  it('(c) 위험 명령은 켜도 사람에게', () => {
-    expect(hardReason('approval', push('--force', 'origin', 'dev'), [], ['main'])).toBe('강제 push');
+  it('(c) 위험 명령은 켜도 사람에게', async () => {
+    expect(hardReason('approval', push('--force', 'origin', 'dev'), [], ['main'])).toBe('하드 차단: 강제 push');
     expect(hardReason('approval', push('origin', 'main'), [], ['main'])).toContain('브랜치');
     expect(hardReason('approval', ['rm', '-rf', 'build'].join(' '), [], [])).toContain('지우기');
     expect(hardReason('approval', 'npm run db:prod migrate', [], [])).toContain('운영');
@@ -80,7 +80,7 @@ describe('총괄이 권한 요청 판단(조직 옵션)', () => {
     expect(w.orch.permitTimeouts(until0 - 1000)).toBe(0);
     expect(w.orch.permitTimeouts(until0 + 1000)).toBe(1);
     expect(w.notifier.sent.some((n) => n.title === '사람 확인 필요')).toBe(true);
-    expect(w.orch.poPermit(w.team.id, true, '늦은 승인 시도')).toContain('사람에게 넘어갔다');
+    expect(await w.orch.poPermit(w.team.id, true, '늦은 승인 시도')).toContain('사람에게 넘어간 이유');
     w.orch.answer(w.team.id, '승인');
     await w.orch.idle();
     expect(permitLogs(w.store, DEFAULT_ORG)[0]!.decision).toBe('handoff');
@@ -92,6 +92,83 @@ describe('총괄이 권한 요청 판단(조직 옵션)', () => {
     w.orch.answer(w.team.id, '거절');
     await w.orch.idle();
     expect(permitLogs(w.store, DEFAULT_ORG)[0]).toMatchObject({ by: '사용자', decision: 'deny' });
-    expect(w.orch.poPermit(w.team.id, true, '뒤늦은 승인')).not.toContain('승인했다');
+    expect(await w.orch.poPermit(w.team.id, true, '뒤늦은 승인')).not.toContain('승인했다');
+  });
+});
+
+// 실제로 쓰인 꼴(gh 계정 토큰을 gh 에서 바로 받는 앞붙이)
+const REL = (extra: string, repo = 'webjihong/Planet-Driller', tag = 'test-20261204-3bfaab0') =>
+  `GH_TOKEN=$(gh auth token -u webjihong) gh release create ${tag} /Users/x/planetdriller-${tag}.apk --repo ${repo} ${extra} --target 3bfaab0caaf0493d50b78461581d5587f7fc1482 --title "테스트 빌드 6 (2026-12-04)" --notes-file /tmp/README.txt`;
+
+describe('비공개 저장소의 테스트용 프리릴리스는 총괄이 판단', () => {
+  it('파싱: 인자 순서·따옴표·= 꼴 · 명령 연결이 섞이면 사람에게', async () => {
+    const { parseTestPrerelease } = await import('../server/teams/permits.ts');
+    expect(parseTestPrerelease(REL('--prerelease'))).toMatchObject({ ok: true, repo: 'webjihong/Planet-Driller', tag: 'test-20261204-3bfaab0', account: 'webjihong' });
+    expect(parseTestPrerelease("gh release create 'test-1' a.apk --prerelease --draft --repo=o/r")).toMatchObject({ ok: true, repo: 'o/r' });
+    expect(parseTestPrerelease('gh release create test-1 a.apk -p -R o/r')).toMatchObject({ ok: true });
+    expect(parseTestPrerelease(`${REL('--prerelease')} && rm x`)!.ok).toBe(false);
+    expect(parseTestPrerelease(`${REL('--prerelease')}; echo hi`)!.ok).toBe(false);
+    expect(parseTestPrerelease('gh release create test-1 $(cat list) --prerelease --repo o/r')!.ok).toBe(false);
+    expect(parseTestPrerelease('gh release create test-1 a.apk --prerelease --repo o/r --unknown')!.ok).toBe(false);
+    expect(parseTestPrerelease('git status')).toBeNull();
+  });
+
+  it('(a) 조건을 모두 만족(비공개·--prerelease·test- 태그) → 총괄 승인 → 팀 계속', async () => {
+    const w = world(true, (t) => t.requestApproval(REL('--prerelease'), '테스트 빌드 6'), 'PRIVATE');
+    const proj = w.store.listProjects()[0]!;
+    w.store.updateProject(proj.id, { blocked_patterns: [...proj.blocked_patterns.filter((p) => !p.includes('release')), '\\bgh\\s+release\\s+(create|upload|edit)\\b'] } as never);
+    w.store.updateTeam(w.team.id, { env_mode: 'mine' });
+    await ask(w);
+    const q = JSON.parse(w.store.getTeam(w.team.id)!.question!);
+    expect(q.kind).toBe('approval');
+    expect(q.po_review).toBe(true);
+    expect(await w.orch.poPermit(w.team.id, true, '비공개 저장소 테스트 프리릴리스 · 지시 범위')).toContain('승인했다');
+    await until(() => w.store.teamDetail(w.team.id)!.messages.some((m) => m.from_label === 'PM' && m.kind === 'report'));
+    expect(w.prompts.at(-1)).toContain('승인됨');
+  });
+
+  it('(b) 공개 저장소·--prerelease 없음·태그 불일치·공개 여부 확인 실패 → 사람에게(이유와 함께)', async () => {
+    const { hardReason, hardReasonAsync } = await import('../server/teams/permits.ts');
+    expect(await hardReasonAsync('approval', REL('--prerelease'), [], [], async () => 'PUBLIC')).toContain('비공개가 아님');
+    expect(await hardReasonAsync('approval', REL('--prerelease'), [], [], async () => null)).toContain('확인하지 못함');
+    expect(hardReason('approval', REL(''), [], [])).toContain('--prerelease 없음');
+    expect(hardReason('approval', REL('--prerelease', 'webjihong/Planet-Driller', 'v1.0.0'), [], [])).toContain('test-');
+    expect(hardReason('approval', 'gh release create test-1 a.apk --prerelease', [], [])).toContain('--repo');
+    // 다른 명령에 같은 토큰 앞붙이는 여전히 비밀값
+    expect(hardReason('approval', 'GH_TOKEN=$(gh auth token -u webjihong) gh repo delete x', [], [])).toContain('비밀값');
+    expect(await hardReasonAsync('approval', REL('--prerelease'), [], [], async () => 'PRIVATE')).toBeNull();
+  });
+
+  it('(c) WebSearch·WebFetch 임시 권한은 총괄이 승인 가능', async () => {
+    const w = world(true, (t) => t.requestTools(['WebSearch', 'WebFetch'], '벤치마크 20개 조사'));
+    await ask(w);
+    expect(JSON.parse(w.store.getTeam(w.team.id)!.question!).po_review).toBe(true);
+    expect(await w.orch.poPermit(w.team.id, true, '조사 지시 범위 · 읽기 전용 웹 도구')).toContain('승인했다');
+  });
+
+  it('(d) 넘어간 이유가 응답·사건에 나온다: 옵션 꺼짐 / 하드 차단(규칙) / 시간 초과 / 이미 사람이 답함 · 꺼짐에서 켜짐으로 바뀌면 총괄이 다시 판단', async () => {
+    // 옵션 꺼짐 → 사건에 이유, 나중에 켜면 총괄이 처리 가능(실제 원인: 품질 검수 팀 요청 01:08 은 옵션을 켜기 전)
+    const w = world(false, (t) => t.requestTools(['WebSearch'], '조사'));
+    await ask(w);
+    const ev = w.store.pendingPoEvents().find((e) => e.type === 'ask_human' && e.team_id === w.team.id)!;
+    expect(JSON.parse(ev.payload).human_why).toContain('옵션 꺼짐');
+    expect(await w.orch.poPermit(w.team.id, true, '조사 지시 범위')).toContain('옵션 꺼짐');
+    w.store.updateOrg(DEFAULT_ORG, { po_permits: true });
+    expect(await w.orch.poPermit(w.team.id, true, '조사 지시 범위')).toContain('승인했다');
+    await w.orch.idle();
+    // 이미 답함
+    expect(await w.orch.poPermit(w.team.id, true, '또')).toContain('이미 사람이 답했거나');
+    // 하드 차단
+    const h = world(true, (t) => t.requestApproval(REL(''), 'x'));
+    const hp = h.store.listProjects()[0]!;
+    h.store.updateProject(hp.id, { blocked_patterns: [...hp.blocked_patterns.filter((p) => !p.includes('release')), '\\bgh\\s+release\\s+(create|upload|edit)\\b'] } as never);
+    h.store.updateTeam(h.team.id, { env_mode: 'mine' });
+    await ask(h);
+    expect(await h.orch.poPermit(h.team.id, true, '시도')).toContain('--prerelease 없음');
+    // 시간 초과
+    const tmo = world(true, (t) => t.requestTools(['Bash'], 'x'));
+    await ask(tmo);
+    tmo.orch.permitTimeouts(Date.now() + 10 * 60_000);
+    expect(await tmo.orch.poPermit(tmo.team.id, true, '시도')).toContain('시간 초과');
   });
 });

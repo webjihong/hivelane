@@ -8,7 +8,7 @@ import { bus } from '../bus.ts';
 import { logger } from '../log.ts';
 import type { Notice, Notifier } from '../notify/index.ts';
 import { leadNotify, leadOwned, queueFallback } from '../notify/route.ts';
-import { hardReason, logPermit, PERMIT_WINDOW_MS } from './permits.ts';
+import { hardReasonAsync, logPermit, PERMIT_WINDOW_MS, type VisibilityFn } from './permits.ts';
 import { CHOICE_LABEL, choicesFor, roleAccess, type ApprovalChoice, type GateResult, type McpApprovals, type McpRegistry, type SessionMcp, type Who } from '../mcp/index.ts';
 import { beginJob, endJob, estimateNudge, markCurrent, planEstimates, planJob, reportProgress } from '../progress.ts';
 import { addWorktree, collectChanges, isGoneWorktreeError, prepareDeps, pruneWorktrees, removeWorktree, slug } from '../projects/git.ts';
@@ -68,7 +68,7 @@ const MAX_ERROR_RETRY = 2;
 
 export class Orchestrator {
   private live = new Map<string, Live>();
-  constructor(private deps: { cfg: AppConfig; store: Store; runner: TurnRunner; slots: HeavySlots; notifier: Notifier; accounts?: AccountManager; imageGen?: ImageGen; selfRepo?: SelfRepo | null; mcp?: { reg: McpRegistry; approvals: McpApprovals } }) {}
+  constructor(private deps: { cfg: AppConfig; store: Store; runner: TurnRunner; slots: HeavySlots; notifier: Notifier; accounts?: AccountManager; imageGen?: ImageGen; selfRepo?: SelfRepo | null; mcp?: { reg: McpRegistry; approvals: McpApprovals }; permitVisibility?: VisibilityFn }) {}
 
   /** 이 팀에 이미지 생성 도구를 줄까(설정에서 켜졌고 허용 범위이고 작업 폴더가 있으면) */
   private imageOn(team: TeamRow): boolean {
@@ -451,11 +451,12 @@ export class Orchestrator {
       if (l.asked) {
         // 「총괄이 권한 요청 판단」을 켠 조직: 명령 승인·임시 권한은 먼저 총괄에게(위험 명령은 늘 사람 · 5분 안에 못 하면 사람)
         const a = l.asked;
-        const project = store.getProject(after.project_id);
-        const hard = a.kind ? hardReason(a.kind, a.command, a.tools, [...(project?.protected_branches ?? []), project?.base_ref ?? '', 'main', 'master', 'prod', 'production']) : null;
         const permitsOn = !!store.getOrg(after.org_id ?? 'o-default')?.po_permits;
+        const hard = a.kind && permitsOn ? await this.permitHard(after, a.kind, a.command, a.tools) : null;
         const poReview = !!a.kind && !hard && permitsOn;
-        const q = { text: a.question, options: a.options, asked_at: nowIso(), ...(a.kind ? { kind: a.kind, command: a.command, tools: a.tools, reason: a.reason } : {}), ...(poReview ? { po_review: true, po_until: new Date(Date.now() + PERMIT_WINDOW_MS).toISOString() } : {}) };
+        // 사람에게 가는 이유(총괄 도구·사건에 그대로 보인다)
+        const block = !a.kind || poReview ? null : !permitsOn ? { code: 'off', detail: '옵션 꺼짐(조직 설정 「총괄이 권한 요청 판단」)' } : { code: 'hard', detail: hard! };
+        const q = { text: a.question, options: a.options, asked_at: nowIso(), ...(a.kind ? { kind: a.kind, command: a.command, tools: a.tools, reason: a.reason } : {}), ...(poReview ? { po_review: true, po_until: new Date(Date.now() + PERMIT_WINDOW_MS).toISOString() } : {}), ...(block ? { po_block: block } : {}) };
         store.updateTeam(teamId, { state: after.lifetime === 'standing' ? 'idle' : 'waiting_human', question: JSON.stringify(q) });
         store.addMessage({ team_id: teamId, from_label: 'PM', to_label: '사용자', kind: 'question', body: a.question + (a.options.length ? `\n${st('선택지: {options}', { options: a.options.join(' / ') })}` : '') });
         const subject = a.kind === 'tools' ? (a.tools ?? []).join(', ') : a.command ?? '';
@@ -466,7 +467,7 @@ export class Orchestrator {
           return;
         }
         if (a.kind && hard && permitsOn) logPermit(store, { team_id: teamId, kind: a.kind, subject, decision: 'hard', by: '엔진', reason: hard, scope: null });
-        store.addPoEvent('ask_human', teamId, { question: a.question, ...(a.kind ? { kind: a.kind } : {}) });
+        store.addPoEvent('ask_human', teamId, { question: a.question, ...(a.kind ? { kind: a.kind } : {}), ...(block ? { human_why: block.detail } : {}) });
         this.deps.notifier.send({ title: st('사람 확인 필요'), body: `${after.name}: ${a.question}`, level: 'crit', url: `/#team-${teamId}`, tag: `ask-${teamId}`, scope: `team:${teamId}` });
         return;
       }
@@ -911,13 +912,27 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
    * 총괄의 권한 판단(approve_permission / deny_permission) — 「총괄이 권한 요청 판단」을 켠 조직에서 총괄에게 넘어온 요청만.
    * 근거 필수 · 범위: once 이번만 / task 이 작업 동안(같은 명령을 이 작업이 끝날 때까지). 승인하면 팀은 바로 이어서 일한다.
    */
-  poPermit(teamId: string, approve: boolean, reason: string, scope: 'once' | 'task' = 'once'): string {
+  /** 총괄이 판단하면 안 되는 이유(하드 차단) — 프리릴리스 예외는 저장소 공개 여부를 실제로 확인 */
+  private permitHard(team: TeamRow, kind: 'approval' | 'tools', command: string | undefined, tools: string[] | undefined): Promise<string | null> {
+    const project = this.deps.store.getProject(team.project_id);
+    return hardReasonAsync(kind, command, tools, [...(project?.protected_branches ?? []), project?.base_ref ?? '', 'main', 'master', 'prod', 'production'], this.deps.permitVisibility);
+  }
+
+  async poPermit(teamId: string, approve: boolean, reason: string, scope: 'once' | 'task' = 'once'): Promise<string> {
     const { store } = this.deps;
     const team = store.getTeam(teamId);
     if (!team) return '팀이 없다.';
-    const q = parseJson<{ kind?: string; command?: string; tools?: string[]; po_review?: boolean; po_until?: string } | null>(team.question, null);
-    if (!q || (q.kind !== 'approval' && q.kind !== 'tools')) return '이 팀에 기다리는 권한 요청이 없다(이미 사용자가 답했거나 끝났다).';
-    if (!q.po_review) return '이 요청은 사람에게 넘어갔다(위험 항목이거나 판단 시간이 지남). 총괄이 처리할 수 없다 — 사용자에게 팀 채널에서 답해 달라고 말한다.';
+    const q = parseJson<{ kind?: 'approval' | 'tools'; command?: string; tools?: string[]; po_review?: boolean; po_until?: string; po_block?: { code: string; detail: string } } | null>(team.question, null);
+    if (!q || (q.kind !== 'approval' && q.kind !== 'tools')) return '처리할 수 없다 — 이미 사람이 답했거나 끝났다(이 팀에 기다리는 권한 요청이 없다).';
+    if (!q.po_review) {
+      // 요청 때 옵션이 꺼져 있었는데 지금은 켜졌으면 다시 판정해 총괄이 처리한다
+      const nowOn = !!store.getOrg(team.org_id ?? 'o-default')?.po_permits;
+      const again = q.po_block?.code === 'off' && nowOn ? await this.permitHard(team, q.kind, q.command, q.tools) : 'x';
+      if (again !== null) {
+        const why = q.po_block?.code === 'off' ? (nowOn ? `하드 차단 — ${again}` : '옵션 꺼짐(조직 설정 「총괄이 권한 요청 판단」)') : q.po_block?.code === 'timeout' ? '시간 초과(총괄이 5분 안에 판단하지 못해 사람에게 넘어감)' : q.po_block?.detail ?? '사람에게 넘어감';
+        return `처리할 수 없다 — 사람에게 넘어간 이유: ${why}. 사용자에게 팀 채널에서 답해 달라고 한 줄로 알린다.`;
+      }
+    }
     if (!reason.trim()) return '근거를 적어야 한다.';
     const subject = q.kind === 'tools' ? (q.tools ?? []).join(', ') : q.command ?? '';
     logPermit(store, { team_id: teamId, kind: q.kind, subject, decision: approve ? 'approve' : 'deny', by: '총괄', reason, scope });
@@ -933,7 +948,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     for (const t of store.listTeams("question IS NOT NULL AND state IN ('waiting_human','idle','paused','down')")) {
       const q = parseJson<Record<string, unknown> | null>(t.question, null);
       if (!q?.po_review || !q.po_until || Date.parse(String(q.po_until)) > now) continue;
-      store.updateTeam(t.id, { question: JSON.stringify({ ...q, po_review: false }) });
+      store.updateTeam(t.id, { question: JSON.stringify({ ...q, po_review: false, po_block: { code: 'timeout', detail: '시간 초과(총괄이 5분 안에 판단하지 못함)' } }) });
       logPermit(store, { team_id: t.id, kind: String(q.kind), subject: q.kind === 'tools' ? ((q.tools as string[]) ?? []).join(', ') : String(q.command ?? ''), decision: 'handoff', by: '엔진', reason: st('총괄이 5분 안에 판단하지 못함'), scope: null });
       store.addDecision(t.id, 'engine', 'permit', st('총괄이 시간 안에 판단하지 못해 사람에게 넘김'));
       this.deps.notifier.send({ title: st('사람 확인 필요'), body: `${t.name}: ${String(q.text ?? '')}`, level: 'crit', url: `/#team-${t.id}`, tag: `ask-${t.id}`, scope: `team:${t.id}` });
