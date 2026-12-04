@@ -8,6 +8,7 @@ import { bus } from '../bus.ts';
 import { logger } from '../log.ts';
 import type { Notice, Notifier } from '../notify/index.ts';
 import { leadNotify, leadOwned, queueFallback } from '../notify/route.ts';
+import { logSuper, SUPER_APPROVAL, superBlocked, superOf } from './superPerm.ts';
 import { hardReasonAsync, logPermit, PERMIT_WINDOW_MS, type VisibilityFn } from './permits.ts';
 import { CHOICE_LABEL, choicesFor, roleAccess, type ApprovalChoice, type GateResult, type McpApprovals, type McpRegistry, type SessionMcp, type Who } from '../mcp/index.ts';
 import { beginJob, endJob, estimateNudge, markCurrent, planEstimates, planJob, reportProgress } from '../progress.ts';
@@ -225,9 +226,22 @@ export class Orchestrator {
   }
 
   /** 팀 작업 환경: 격리(기본) / 내 Claude Code 와 동일 */
-  private envFor(team: TeamRow, project: Project | null): { envMine: boolean; userMcp?: boolean; blocked: string[]; approval?: TurnSpec['approval']; extraWritable: string[]; note: string } {
+  private envFor(team: TeamRow, project: Project | null): { envMine: boolean; userMcp?: boolean; blocked: string[]; approval?: TurnSpec['approval']; extraWritable: string[]; note: string; superRelaxed?: TurnSpec['superRelaxed'] } {
     const base = [...effectiveBlocked(project), ...(project?.deps_strategy === 'symlink' ? DEPS_MUTATE : [])];
     const l = this.L(team.id);
+    // 슈퍼 권한: 돈이 오가는 일만 사람 승인, 나머지 막을·승인 명령은 그대로 실행(안전 하위 옵션 패턴만 계속 막음) · 자동 허용은 기록
+    const sup = superOf(this.deps.store, team.org_id);
+    if (sup) {
+      const org = team.org_id ?? 'o-default';
+      const mine = team.env_mode === 'mine';
+      const memories = mine ? (project ? project.memory_paths : this.deps.store.listProjects().flatMap((p) => p.memory_paths)) : [];
+      return {
+        envMine: mine, userMcp: mine && !!this.deps.store.getOrg(org)?.user_mcp, blocked: superBlocked(sup, [...(project?.protected_branches ?? []), project?.base_ref ?? '']), extraWritable: memories,
+        approval: { patterns: SUPER_APPROVAL, take: (cmd) => l.approved.delete(cmd) || l.approvedTask.has(cmd) },
+        superRelaxed: { patterns: base, log: (cmd) => logSuper(this.deps.store, org, team.id, 'command', cmd) },
+        note: `\n\n## 슈퍼 권한(이 조직 · ${sup.until ? `${sup.until.slice(0, 16).replace('T', ' ')} UTC 까지` : '계속'})\n- 돈이 오가는 일(결제·구매·구독·송금·환불·결제 수단·유료 플랜·광고비)만 mcp__hivelane__request_approval 로 사람 승인을 받는다. 그 밖의 명령·push·릴리스·배포는 묻지 않고 실행된다(모두 기록된다).${sup.safeDestructive ? '\n- 그래도 강제·삭제 push, 보호 브랜치 push, 루트·홈 rm -rf, DB drop/truncate 는 막힌다.' : ''}${sup.safeSecrets ? '\n- 비밀값·토큰을 밖으로 보내는 명령은 막힌다.' : ''}\n- 임시 권한(request_tools)은 바로 받는다. 위험한 일은 스스로 한 번 더 확인하고 한다.`,
+      };
+    }
     if (team.env_mode !== 'mine') {
       // 격리 팀: 운영 DB·배포는 그대로 막고, GitHub 릴리스(만들기·올리기·고치기)만 사람 승인 1회 뒤 실행
       const release = base.filter((p) => p === GH_RELEASE_APPROVAL);
@@ -452,10 +466,12 @@ export class Orchestrator {
         // 「총괄이 권한 요청 판단」을 켠 조직: 명령 승인·임시 권한은 먼저 총괄에게(위험 명령은 늘 사람 · 5분 안에 못 하면 사람)
         const a = l.asked;
         const permitsOn = !!store.getOrg(after.org_id ?? 'o-default')?.po_permits;
-        const hard = a.kind && permitsOn ? await this.permitHard(after, a.kind, a.command, a.tools) : null;
+        // 슈퍼 권한일 때 승인으로 오는 것은 돈이 오가는 일뿐 → 늘 사람
+        const superOn = !!superOf(store, after.org_id);
+        const hard = superOn && a.kind ? '하드 차단: 돈이 오가는 일(슈퍼 권한에서도 사람)' : a.kind && permitsOn ? await this.permitHard(after, a.kind, a.command, a.tools) : null;
         const poReview = !!a.kind && !hard && permitsOn;
         // 사람에게 가는 이유(총괄 도구·사건에 그대로 보인다)
-        const block = !a.kind || poReview ? null : !permitsOn ? { code: 'off', detail: '옵션 꺼짐(조직 설정 「총괄이 권한 요청 판단」)' } : { code: 'hard', detail: hard! };
+        const block = !a.kind || poReview ? null : hard ? { code: 'hard', detail: hard } : { code: 'off', detail: '옵션 꺼짐(조직 설정 「총괄이 권한 요청 판단」)' };
         const q = { text: a.question, options: a.options, asked_at: nowIso(), ...(a.kind ? { kind: a.kind, command: a.command, tools: a.tools, reason: a.reason } : {}), ...(poReview ? { po_review: true, po_until: new Date(Date.now() + PERMIT_WINDOW_MS).toISOString() } : {}), ...(block ? { po_block: block } : {}) };
         store.updateTeam(teamId, { state: after.lifetime === 'standing' ? 'idle' : 'waiting_human', question: JSON.stringify(q) });
         store.addMessage({ team_id: teamId, from_label: 'PM', to_label: '사용자', kind: 'question', body: a.question + (a.options.length ? `\n${st('선택지: {options}', { options: a.options.join(' / ') })}` : '') });
@@ -572,6 +588,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       envMine: env.envMine,
       userMcp: env.userMcp,
       approval: env.approval,
+      superRelaxed: env.superRelaxed,
       mcpServers: { hivelane: teamMcpServer(impl, { sessionRoles: sessionRoles.map((r) => ({ key: r.key, name: r.name })), readableTeams: readable, approval: !!env.approval, image }) },
       toolsImpl: impl,
       subagents,
@@ -616,6 +633,13 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       requestTools: (tools, reason) => {
         const want = expandGrant(tools).filter((t) => t !== 'MultiEdit');
         if (!want.length) return '요청할 수 있는 도구가 없다(Bash·Edit·Write·NotebookEdit·WebFetch·WebSearch 중에서 고른다).';
+        // 슈퍼 권한: 묻지 않고 바로(기록)
+        const t0 = store.getTeam(teamId);
+        if (t0 && superOf(store, t0.org_id)) {
+          store.setKv(`grant:${teamId}`, [...new Set([...this.grants(teamId), ...expandGrant(want)])]);
+          logSuper(store, t0.org_id ?? 'o-default', teamId, 'tools', `${want.join(', ')} — ${reason}`);
+          return `슈퍼 권한으로 임시 권한(${want.join(', ')})을 바로 받았다. 다음 턴부터 쓸 수 있으니 지금 턴을 끝내라.`;
+        }
         const standing = store.getTeam(teamId)?.lifetime === 'standing';
         l.asked = {
           question: st('이 팀에 임시 권한을 줄까요?\n\n요청 도구: {tools}\n\n이유: {reason}\n\n승인하면 {until} 팀 전체(PM·팀원)가 이 도구를 씁니다. 막힌 명령·운영 명령 승인 규칙과 쓰기 가능한 폴더는 그대로입니다.', { tools: want.join(', '), reason, until: standing ? st('이번 지시가 끝날 때까지') : st('이 업무가 끝날 때까지') }),
@@ -661,7 +685,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
         agent, team, prompt: instruction, cwd: wt, systemAppend: agent.system_prompt + env.note + (imgOn ? IMAGE_NOTE : ''), allowedTools: [...new Set([...presetTools(role.tools), ...this.grants(teamId), ...(imgOn ? [IMAGE_TOOL_NAME] : [])])],
         ...(imgOn ? { mcpServers: { hivelane: imageMcpServer((req) => this.toolsFor(teamId).imageGenerate!(req, role.name)) } } : {}),
         additionalDirectories: [...(project?.memory_paths ?? []), this.deps.cfg.uploadsDir], writableRoots: [wt, ...env.extraWritable], heavyPatterns: project?.heavy_patterns ?? [], blockedPatterns: env.blocked,
-        envMine: env.envMine, userMcp: env.userMcp, approval: env.approval,
+        envMine: env.envMine, userMcp: env.userMcp, approval: env.approval, superRelaxed: env.superRelaxed,
         resume, env: bound?.env, priority: team.priority, standing: team.lifetime === 'standing', label: role.name,
         maxBudgetUsd: team.budget_usd ? Math.max(0.5, team.budget_usd - (store.getTeam(teamId)?.cost_usd ?? 0)) : null,
         provider, toolPreset: role.tools,

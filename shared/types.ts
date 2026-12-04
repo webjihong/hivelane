@@ -541,6 +541,8 @@ export interface StateSnapshot {
   prErrors: Record<string, string>;
   /** 기다리는 외부 연결 허락 카드(묶어서 답하기용) */
   mcpApprovals?: McpApprovalView[];
+  /** 조직별 슈퍼 권한(켜져 있을 때만) */
+  superByOrg?: Record<string, { on: boolean; until: string | null; safeSecrets: boolean; safeDestructive: boolean; by: string; at: string } | null>;
   vapidPublicKey: string | null;
 }
 

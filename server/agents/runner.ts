@@ -6,7 +6,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import { logger } from '../log.ts';
 import type { AgentRow, Store, TeamRow } from '../store.ts';
-import { truncate } from '../util.ts';
+import { matchesAny, truncate } from '../util.ts';
 import { checkBash, checkWritePath, describeTool, isHeavy, WRITE_TOOLS } from './guard.ts';
 import type { HeavySlots } from '../po/slots.ts';
 import type { Priority, Provider, ToolPreset } from '../../shared/types.ts';
@@ -41,6 +41,8 @@ export interface TurnSpec {
   envMine?: boolean;
   /** 외부 MCP 도구(mcp__<연결>__…) 호출 전 확인 — 승인 카드를 기다릴 수 있다(hivelane 자체 도구는 제외) */
   mcpGate?: (tool: string, input: unknown, signal: AbortSignal) => Promise<{ allow: true } | { allow: false; reason: string }>;
+  /** 슈퍼 권한: 원래라면 막히거나 승인이 필요했던 명령(패턴)이 실행되면 기록 */
+  superRelaxed?: { patterns: string[]; log: (cmd: string) => void };
   /** 외부 MCP 도구 결과 확인(인증 실패면 갱신·만료 표시) → 모델에게 덧붙일 글 */
   mcpAfter?: (tool: string, response: unknown) => Promise<string | null>;
   /** envMine 팀이 사용자 Claude Code 의 MCP 서버(설정·플러그인)를 쓸지 — 조직 옵션. 끄면 Hivelane 이 넘긴 서버만 */
@@ -182,6 +184,7 @@ export class AgentRunner {
         const cmd = String((input.tool_input as { command?: unknown })?.command ?? '');
         const r = checkBash(cmd, input.cwd || spec.cwd, writable, spec.blockedPatterns ?? []);
         if (r) return deny(r);
+        if (spec.superRelaxed && matchesAny(cmd, spec.superRelaxed.patterns)) spec.superRelaxed.log(cmd);
         const needs = spec.approval?.patterns.find((p) => { try { return new RegExp(p).test(cmd); } catch { return false; } });
         if (needs) {
           if (!spec.approval!.take(cmd.trim())) return deny(`사람 승인이 필요한 명령입니다(패턴: ${needs}). mcp__hivelane__request_approval(command=이 명령 그대로, reason=이유) 로 승인을 요청하고 턴을 끝내라. 승인되면 같은 명령을 그대로 다시 실행한다.`);

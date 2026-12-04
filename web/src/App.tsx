@@ -13,7 +13,7 @@ import { TeamChannel } from './TeamChannel.tsx';
 import { Templates } from './Templates.tsx';
 import { lastTerminalHash, TermMain, TermSidebar } from './Terminals.tsx';
 import { api, conn, currentOrg, openAgent, route, scopeSnap, setOrg, snapshot, toasts, useBox, type Route } from './store.ts';
-import { OrgRail, OrgSettings, OrgsOverview, OtherOrgsNote } from './Orgs.tsx';
+import { SuperBanner, OrgRail, OrgSettings, OrgsOverview, OtherOrgsNote } from './Orgs.tsx';
 import { t } from './i18n.ts';
 
 const MOBILE = '(max-width: 760px)';
@@ -158,7 +158,7 @@ export function App() {
       <div className={`app${mobile ? ' m' : ' has-rail'}${showList ? ' m-list' : ''}${term ? ' is-term' : ''}`}>
         {!mobile && <Rail snap={snap} full={full} r={r} />}
         {(!mobile || showList) && (term ? <TermSidebar snap={snap} cur={r.id} /> : <Sidebar snap={snap} />)}
-        {!showList && <main className="app-main">{mobile && r.name !== 'po' && r.name !== 'team' && !term && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
+        {!showList && <main className="app-main"><SuperBanner full={full} org={org} />{mobile && r.name !== 'po' && r.name !== 'team' && !term && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
       </div>
       {mobile && <BottomNav snap={snap} r={r} />}
       {agent && <AgentDrawer key={agent} id={agent} snap={snap} />}

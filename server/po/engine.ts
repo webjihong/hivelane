@@ -10,6 +10,7 @@ import { CpuMeter, descendants, listProcs, load1, memPercent, signalTree, sumUsa
 import type { HeavySlots } from './slots.ts';
 import type { Notifier } from '../notify/index.ts';
 import { flushFallbacks } from '../notify/route.ts';
+import { expireSupers } from '../teams/superPerm.ts';
 import type { Zone } from '../../shared/types.ts';
 
 const log = logger('engine');
@@ -108,6 +109,7 @@ export class Engine {
     this.remindUnread(now);
     flushFallbacks(this.deps.store, this.deps.notifier, now);
     this.deps.orch.permitTimeouts(now);
+    expireSupers(this.deps.store, now);
 
     const ss = slots.stats;
     this.last = { cpu: Math.round(cpu), mem: Math.round(mem), zone: z.zone, heavyRunning: ss.running, heavyWaiting: ss.waiting, takenAt: nowIso() };

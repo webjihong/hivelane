@@ -133,7 +133,7 @@ export async function hardReasonAsync(kind: 'approval' | 'tools', command: strin
   return v ? `하드 차단: 릴리스(저장소가 비공개가 아님: ${v})` : '하드 차단: 릴리스(저장소 공개 여부를 확인하지 못함)';
 }
 
-export interface PermitLog { id: number; org_id: string | null; team_id: string; team_name: string; kind: string; subject: string; decision: 'po_review' | 'approve' | 'deny' | 'handoff' | 'hard'; by: string; reason: string; scope: string | null; created_at: string }
+export interface PermitLog { id: number; org_id: string | null; team_id: string; team_name: string; kind: string; subject: string; decision: 'po_review' | 'approve' | 'deny' | 'handoff' | 'hard' | 'super' | 'on' | 'off'; by: string; reason: string; scope: string | null; created_at: string }
 
 export function logPermit(store: Store, p: Omit<PermitLog, 'id' | 'created_at' | 'team_name' | 'org_id'>): void {
   const t = store.getTeam(p.team_id);

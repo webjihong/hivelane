@@ -14,6 +14,7 @@ import type { Store } from '../store.ts';
 import { newId, nowIso, parseJson, truncate } from '../util.ts';
 import type { McpAccess, McpApprovalView, McpCatalogView, McpConnectionView, McpGrantView, McpToolClass, TemplateRole } from '../../shared/types.ts';
 import { CATALOG, catalogOf, classifyTool } from './catalog.ts';
+import { isMoneyBrowser, isMoneyTool, logSuper, superOf } from '../teams/superPerm.ts';
 import { detectAuth, ensureFresh, finishLogin, refreshNow, startLogin } from './oauth.ts';
 
 /** 도구 결과의 인증 실패 표시 */
@@ -303,10 +304,20 @@ export class McpRegistry {
    * 쓰기 판정(연결·브라우저 공통): 항상 거절 → 거절 · 읽기 → 허락 · 이 도구 항상 허락 → 허락(위험 포함) ·
    * 위험이 아니면 — 이번 작업 안에서 허락함 / 이 연결 전체 항상 허락 / (팀) 처음 1회 허락 → 허락 · 그 밖엔 카드
    */
-  private decide(w: Who, connId: string, item: string, cls: McpToolClass, session: SessionAllow): { r: 'allow' | 'deny' | 'ask'; why: string } {
+  private decide(w: Who, connId: string, item: string, cls: McpToolClass, session: SessionAllow, what?: { service: string; tool: string; input: unknown; label: string; kind?: string }): { r: 'allow' | 'deny' | 'ask'; why: string } {
     const g = this.grantOf(w.orgId, item);
     if (g === 'deny') return { r: 'deny', why: 'denied-item' };
     if (cls === 'read') return { r: 'allow', why: 'auto' };
+    // 슈퍼 권한(조직): 돈이 오가는 일·(하위 옵션) 비밀값 외부 전송만 사람에게, 나머지 쓰기·위험은 묻지 않고 허용(기록)
+    const sup = what ? superOf(this.store, w.orgId) : null;
+    if (sup && what) {
+      const money = what.service === 'browser' ? isMoneyBrowser(what.kind ?? '', what.input) : isMoneyTool(what.service, what.tool, what.input);
+      const raw = JSON.stringify(what.input ?? {});
+      const secret = sup.safeSecrets && redact(raw) !== raw;
+      if (money || secret) return { r: 'ask', why: '' };
+      logSuper(this.store, w.orgId, w.teamId, what.service === 'browser' ? 'browser' : 'mcp', `${what.label} · ${what.tool}${what.kind ? ` (${what.kind})` : ''}`);
+      return { r: 'allow', why: 'super' };
+    }
     if (g === 'auto') return { r: 'allow', why: 'auto-item' };
     if (cls !== 'danger') {
       if (session.items.has(item) || session.conns.has(connId)) return { r: 'allow', why: 'auto-session' };
@@ -396,7 +407,7 @@ export class McpRegistry {
     if (access === 'read') { this.record(w, 'browser', name, a.cls, 'denied-role', input); return { allow: false, reason: st('이 역할은 「{label}」 연결을 읽기만 할 수 있습니다. 쓰기는 쓰기 권한이 있는 역할에 맡기거나 사람에게 부탁하세요.', { label: st('브라우저') }) }; }
     const host = hostOf(lastUrl.v) ?? '-';
     const grantKey = `browser:${host}:${a.kind}`;
-    const d = this.decide(w, 'browser', grantKey, a.cls, session);
+    const d = this.decide(w, 'browser', grantKey, a.cls, session, { service: 'browser', tool: name, input, label: `${st('브라우저')} · ${host}`, kind: a.kind });
     if (d.r !== 'ask') { this.record(w, 'browser', name, a.cls, d.why, input); return d.r === 'allow' ? { allow: true } : { allow: false, reason: st('사람이 이 항목을 「항상 거절」로 정했습니다: {item}', { item: `${host} · ${a.kind}` }) }; }
     const hub = this.browser;
     const preview = truncate(redact(`${host} · ${a.kind}\n${JSON.stringify(input ?? {})}`), 600);
@@ -418,7 +429,7 @@ export class McpRegistry {
     const preview = truncate(redact(JSON.stringify(input ?? {})), 600);
     if (cls === 'read') { this.record(w, hit.row.id, name, cls, 'auto', input); return { allow: true }; }
     if (hit.access === 'read') { this.record(w, hit.row.id, name, cls, 'denied-role', input); return { allow: false, reason: st('이 역할은 「{label}」 연결을 읽기만 할 수 있습니다. 쓰기는 쓰기 권한이 있는 역할에 맡기거나 사람에게 부탁하세요.', { label: hit.row.label }) }; }
-    const d = this.decide(w, hit.row.id, grantKey, cls, session);
+    const d = this.decide(w, hit.row.id, grantKey, cls, session, { service: hit.row.service, tool: name, input, label: hit.row.label });
     if (d.r !== 'ask') { this.record(w, hit.row.id, name, cls, d.why, input); return d.r === 'allow' ? { allow: true } : { allow: false, reason: st('사람이 이 항목을 「항상 거절」로 정했습니다: {item}', { item: `${hit.row.label} · ${name}` }) }; }
     return { ask: { service: hit.row.service, label: hit.row.label, connId: hit.row.id, tool: name, cls, grantKey, preview, session } };
   }

@@ -1,4 +1,5 @@
 import { VERSION } from '../version.ts';
+import { setSuper, superView } from '../teams/superPerm.ts';
 import { permitLogs } from '../teams/permits.ts';
 import { CHOICE_LABEL, type McpApprovals, type McpRegistry } from '../mcp/index.ts';
 import { probe } from '../mcp/probe.ts';
@@ -154,7 +155,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.get('/api/state', (c) => {
     const snap: StateSnapshot = {
       version: VERSION, update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings: store.getSettings(), resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(),
-      teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id) })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, mcpApprovals: d.mcp?.approvals.list() ?? [], vapidPublicKey: notifier.vapidPublicKey(),
+      teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id) })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, mcpApprovals: d.mcp?.approvals.list() ?? [], superByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, superView(store, o.id)])), vapidPublicKey: notifier.vapidPublicKey(),
     };
     return c.json(snap);
   });
@@ -627,6 +628,14 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.get('/api/orgs', (c) => c.json(store.listOrgs(!!c.req.query('all'))));
   // 「총괄이 권한 요청 판단」 최근 기록(누가·근거·명령)
   app.get('/api/orgs/:id/permits', (c) => c.json(permitLogs(store, c.req.param('id'))));
+  // 슈퍼 권한: 켜기·끄기·기간·안전 하위 옵션은 맥에서만(원격 불가)
+  app.put('/api/orgs/:id/super', async (c) => {
+    localOnly(c);
+    const id = c.req.param('id');
+    if (!store.getOrg(id)) throw new HttpError(404, st('조직이 없습니다'));
+    const b = await body(c, z.object({ on: z.boolean(), duration: z.enum(['1h', 'today', '7d', 'forever']).optional(), safeSecrets: z.boolean().optional(), safeDestructive: z.boolean().optional() }));
+    return c.json(setSuper(store, id, { ...b, by: '사용자' }));
+  });
   app.post('/api/orgs', async (c) => { localOnly(c); const b = await body(c, orgZ.required({ name: true })); const o = store.insertOrg({ name: b.name, color: b.color, icon: b.icon ?? null }); return c.json(store.updateOrg(o.id, { ...b, name: undefined, color: undefined, icon: undefined })); });
   app.patch('/api/orgs/:id', async (c) => { localOnly(c); const b = await body(c, orgZ); const o = store.updateOrg(c.req.param('id'), b); if (!o) throw new HttpError(404, st('조직이 없습니다')); return c.json(o); });
   app.post('/api/orgs/:id/archive', async (c) => {

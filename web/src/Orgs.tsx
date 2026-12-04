@@ -45,7 +45,7 @@ export function OrgRail({ full }: { full: StateSnapshot }) {
         const working = running > 0 || !!full.poByOrg?.[o.id]?.busy;
         const tip = `${o.name}${i < 9 ? ` (⌘${i + 1})` : ''}${working ? ` · ${running ? t('일하는 팀 {n}', { n: running }) : t('총괄이 일하는 중')}` : ''}`;
         return (
-          <button key={o.id} type="button" role="tab" aria-selected={cur === o.id} className={`org-dot${cur === o.id ? ' on' : ''}${working ? ' working' : ''}`} style={{ background: o.color }} title={tip} aria-label={tip} onClick={() => switchOrg(o.id)}>
+          <button key={o.id} type="button" role="tab" aria-selected={cur === o.id} className={`org-dot${cur === o.id ? ' on' : ''}${working ? ' working' : ''}${full.superByOrg?.[o.id]?.on ? ' super' : ''}`} style={{ background: o.color }} title={tip} aria-label={tip} onClick={() => switchOrg(o.id)}>
             {o.icon || initial(o.name)}
             {working && <span className="org-work" aria-hidden="true" />}
             {need > 0 && <span className="rail-badge">{need}</span>}
@@ -171,6 +171,7 @@ function OrgEditor({ o, ro, snap }: { o: OrgView; ro: boolean; snap: StateSnapsh
         <span className="set-v"><input className="switch" type="checkbox" disabled={ro} checked={!!f.user_mcp} onChange={(e) => { setF({ ...f, user_mcp: e.target.checked }); void save({ user_mcp: e.target.checked }); }} /></span></div>
       <div className="set-row"><label>{t('총괄이 권한 요청 판단')}<small>{t('켜면 팀의 명령 승인·임시 권한 요청을 이 조직 총괄이 근거와 함께 처리합니다(5분 안에 못 하면 사람에게 · 팀 채널에서 직접 답하면 그게 우선) · 비밀값·강제 push·보호 브랜치·결제·운영 배포·지우기 명령은 늘 사람에게')}</small></label>
         <span className="set-v"><input className="switch" type="checkbox" disabled={ro} checked={!!f.po_permits} onChange={(e) => { setF({ ...f, po_permits: e.target.checked }); void save({ po_permits: e.target.checked }); }} /></span></div>
+      <SuperCard o={o} s={snap.superByOrg?.[o.id]} ro={ro} />
       <PermitLog orgId={o.id} />
       <label className="org-brief">{t('총괄 지시서(이 조직)')}<small className="muted">{t('이 조직 총괄이 늘 지킬 것 · 기획 문서 경로 등')}</small>
         <textarea rows={4} disabled={ro} value={f.po_brief} onChange={(e) => setF({ ...f, po_brief: e.target.value })} onBlur={blur('po_brief')} /></label>
@@ -293,7 +294,7 @@ export function OtherOrgsNote({ full }: { full: StateSnapshot }) {
 }
 
 interface PermitRow { id: number; team_name: string; kind: string; subject: string; decision: string; by: string; reason: string; scope: string | null; created_at: string }
-const DECISION: Record<string, string> = { po_review: '총괄에게 넘김', approve: '승인', deny: '거절', handoff: '사람에게 넘김', hard: '위험 — 사람에게' };
+const DECISION: Record<string, string> = { po_review: '총괄에게 넘김', approve: '승인', deny: '거절', handoff: '사람에게 넘김', hard: '위험 — 사람에게', super: '슈퍼 권한 자동 허용', on: '슈퍼 권한 켬', off: '슈퍼 권한 끔' };
 /** 권한 판단 최근 기록 */
 function PermitLog({ orgId }: { orgId: string }) {
   const [open, setOpen] = useState(false);
@@ -308,5 +309,51 @@ function PermitLog({ orgId }: { orgId: string }) {
         ))}</tbody></table>
       )}
     </details>
+  );
+}
+
+type SuperS = NonNullable<NonNullable<StateSnapshot['superByOrg']>[string]>;
+const untilText = (u: string | null) => (u ? new Date(u).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : t('계속'));
+const putSuper = (orgId: string, body: Record<string, unknown>, msg?: string) => act(async () => { await api(`/api/orgs/${orgId}/super`, 'PUT', body); await refreshState(); }, msg);
+
+/** 화면 맨 위: 지금 조직의 슈퍼 권한이 켜져 있으면 눈에 띄게 + 한 번에 끄기 */
+export function SuperBanner({ full, org }: { full: StateSnapshot; org: string }) {
+  const s = full.superByOrg?.[org];
+  if (!s?.on) return null;
+  const ro = full.access === 'remote';
+  return (
+    <div className="super-bar" role="status">
+      <b>⚡ {t('슈퍼 권한 ON')}</b>
+      <span>{t('만료 {t}', { t: untilText(s.until) })} · {t('돈이 오가는 일만 사람에게 · 그 밖의 권한 요청은 자동 허용')}{!s.safeSecrets || !s.safeDestructive ? ` · ${t('안전 하위 옵션 일부 꺼짐')}` : ''}</span>
+      {!ro && <button className="btn" type="button" onClick={() => void putSuper(org, { on: false }, t('슈퍼 권한을 껐습니다'))}>{t('끄기')}</button>}
+    </div>
+  );
+}
+
+/** 설정 › 조직: 슈퍼 권한(맥에서만 켬 · 확인 창 · 기간 · 안전 하위 옵션) */
+function SuperCard({ o, s, ro }: { o: OrgView; s: SuperS | null | undefined; ro: boolean }) {
+  const [dur, setDur] = useState<'1h' | 'today' | '7d' | 'forever'>('1h');
+  const [secrets, setSecrets] = useState(s?.safeSecrets ?? true);
+  const [destr, setDestr] = useState(s?.safeDestructive ?? true);
+  const on = !!s?.on;
+  const turnOn = () => {
+    if (!confirm(t('「{org}」에 슈퍼 권한을 켤까요?\n\n돈이 오가는 일(결제·구매·구독·송금·환불·결제 수단·유료 플랜·광고비)만 빼고, 팀·총괄의 모든 권한 요청(명령 승인·임시 권한·외부 연결 쓰기·브라우저 행동·push·릴리스·배포)을 묻지 않고 허용합니다. 모든 자동 허용은 기록됩니다.', { org: o.name }))) return;
+    void putSuper(o.id, { on: true, duration: dur, safeSecrets: secrets, safeDestructive: destr }, t('슈퍼 권한을 켰습니다'));
+  };
+  return (
+    <div className={`super-card${on ? ' on' : ''}`}>
+      <div className="set-row"><label>⚡ {t('슈퍼 권한')}<small>{t('돈이 오가는 일만 빼고 모든 권한 요청을 묻지 않고 허용(기존 하드 차단 포함) · 우선순위: 슈퍼 권한 > 총괄 판단 > 사람 · 켜고 끄기는 맥에서만')}</small></label>
+        <span className="set-v">{on ? <><b className="crit-t">{t('켜짐 · 만료 {t}', { t: untilText(s!.until) })}</b> {!ro && <button className="btn" type="button" onClick={() => void putSuper(o.id, { on: false }, t('슈퍼 권한을 껐습니다'))}>{t('끄기')}</button>}</> : !ro ? (
+          <>
+            <select value={dur} onChange={(e) => setDur(e.target.value as typeof dur)} aria-label={t('기간')}><option value="1h">{t('1시간')}</option><option value="today">{t('오늘')}</option><option value="7d">{t('7일')}</option><option value="forever">{t('계속')}</option></select>
+            <button className="btn" type="button" onClick={turnOn}>{t('켜기')}</button>
+          </>
+        ) : <span className="muted small">{t('맥에서만 켤 수 있습니다')}</span>}</span></div>
+      <div className="super-sub small">
+        <label className="chk"><input type="checkbox" disabled={ro} checked={on ? s!.safeSecrets : secrets} onChange={(e) => (on ? void putSuper(o.id, { on: true, safeSecrets: e.target.checked }) : setSecrets(e.target.checked))} />{t('비밀값·토큰을 밖으로 보내는 행동은 계속 막기')}</label>
+        <label className="chk"><input type="checkbox" disabled={ro} checked={on ? s!.safeDestructive : destr} onChange={(e) => (on ? void putSuper(o.id, { on: true, safeDestructive: e.target.checked }) : setDestr(e.target.checked))} />{t('강제·삭제 push, 보호 브랜치 push, 되돌리기 어려운 삭제(루트 rm -rf·DB drop)는 계속 막기')}</label>
+        <span className="muted">{t('「돈 빼고 전부」를 원하면 두 칸을 끄세요. 끄면 그 행동도 묻지 않고 실행됩니다.')}</span>
+      </div>
+    </div>
   );
 }
