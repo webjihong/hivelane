@@ -105,4 +105,8 @@ export default {
   "슈퍼 권한 자동 허용": "Auto-allowed (super)",
   "슈퍼 권한 켬": "Super permission on",
   "슈퍼 권한 끔": "Super permission off",
+  "눌러서 전체 보기": "Click to see all",
+  "더 보기": "More",
+  "접기": "Collapse",
+  "복사": "Copy",
 } as Record<string, string>;

@@ -33,7 +33,8 @@ export const serverKey = (c: { id: string; service: string }) => (c.service === 
 export function redact(s: string): string {
   return s
     .replace(/("?(?:password|passwd|pwd|secret|token|api[_-]?key|authorization)"?\s*[:=]\s*)"[^"]*"/gi, '$1"***"')
-    .replace(/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9]{20,}|secret_[A-Za-z0-9]{20,})\b/g, '***');
+    .replace(/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|sk-(?:ant-|proj-|live_|test_)?[A-Za-z0-9_-]{20,}|[rs]k_(?:live|test)_[A-Za-z0-9]{16,}|secret_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})\b/g, '***')
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]{20,}=*/gi, '$1***');
 }
 
 export interface Who { orgId: string; teamId: string | null; who: 'po' | 'team' }

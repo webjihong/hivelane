@@ -295,7 +295,7 @@ export function OtherOrgsNote({ full }: { full: StateSnapshot }) {
 
 interface PermitRow { id: number; team_name: string; kind: string; subject: string; decision: string; by: string; reason: string; scope: string | null; created_at: string }
 const DECISION: Record<string, string> = { po_review: '총괄에게 넘김', approve: '승인', deny: '거절', handoff: '사람에게 넘김', hard: '위험 — 사람에게', super: '슈퍼 권한 자동 허용', on: '슈퍼 권한 켬', off: '슈퍼 권한 끔' };
-/** 권한 판단 최근 기록 */
+/** 권한 판단 기록 — 카드형 목록(긴 명령은 말줄임 + 누르면 펼침·복사, 근거도 길면 접기). 카드 폭 안에서만 · 휴대폰도 같은 카드 */
 function PermitLog({ orgId }: { orgId: string }) {
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<PermitRow[] | null>(null);
@@ -304,11 +304,46 @@ function PermitLog({ orgId }: { orgId: string }) {
     <details className="org-permits" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
       <summary className="small muted">{t('권한 판단 기록')}</summary>
       {!rows ? <div className="small muted">{t('불러오는 중…')}</div> : !rows.length ? <div className="small muted">{t('기록이 없습니다')}</div> : (
-        <table className="tbl small"><tbody>{rows.map((r) => (
-          <tr key={r.id}><td className="mono nowrap">{r.created_at.slice(5, 16).replace('T', ' ')}</td><td>{r.team_name}</td><td className="mono">{r.kind === 'tools' ? `${t('권한')}: ${r.subject}` : r.subject}</td><td className="nowrap"><b>{t(DECISION[r.decision] ?? r.decision)}</b>{r.scope === 'task' ? ` · ${t('이 작업 동안')}` : ''}</td><td>{r.by}</td><td>{r.reason}</td></tr>
-        ))}</tbody></table>
+        <ul className="pl-list">{rows.map((r) => <PermitItem key={r.id} r={r} />)}</ul>
       )}
     </details>
+  );
+}
+
+function PermitItem({ r }: { r: PermitRow }) {
+  const [cmd, setCmd] = useState(false);
+  const [why, setWhy] = useState(false);
+  const subject = r.kind === 'tools' ? `${t('권한')}: ${r.subject}` : r.subject;
+  const long = subject.length > 90;
+  const longWhy = r.reason.length > 120;
+  const tone = r.decision === 'approve' || r.decision === 'super' ? 'ok' : r.decision === 'deny' ? 'no' : r.decision === 'hard' || r.decision === 'handoff' ? 'human' : '';
+  const copy = (el: Element | null | undefined) => void import('./copy.ts').then((m) => m.copyWithToast(subject, { select: el }));
+  return (
+    <li className={`pl-item ${tone}`}>
+      <div className="pl-h">
+        <span className="mono muted">{r.created_at.slice(5, 16).replace('T', ' ')}</span>
+        <span className="pl-team">{r.team_name}</span>
+        <b className="pl-dec">{t(DECISION[r.decision] ?? r.decision)}{r.scope === 'task' ? ` · ${t('이 작업 동안')}` : ''}</b>
+        <span className="muted">{r.by}</span>
+      </div>
+      {subject && (cmd || !long
+        ? (
+          <div className="pl-cmd-full">
+            <pre className="mono">{subject}</pre>
+            <span className="pl-acts">
+              {long && <button type="button" className="linkish small" onClick={() => setCmd(false)}>{t('접기')}</button>}
+              <button type="button" className="linkish small" onClick={(e) => copy(e.currentTarget.closest('.pl-cmd-full')?.querySelector('pre'))}>{t('복사')}</button>
+            </span>
+          </div>
+        )
+        : <button type="button" className="pl-cmd mono" title={t('눌러서 전체 보기')} onClick={() => setCmd(true)}>{subject}</button>)}
+      {r.reason && (
+        <div className="pl-why">
+          <span className={longWhy && !why ? 'clamp' : ''}>{r.reason}</span>
+          {longWhy && <button type="button" className="linkish small" onClick={() => setWhy((v) => !v)}>{why ? t('접기') : t('더 보기')}</button>}
+        </div>
+      )}
+    </li>
   );
 }
 

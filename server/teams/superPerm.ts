@@ -11,6 +11,7 @@
 import { bus } from '../bus.ts';
 import type { Store } from '../store.ts';
 import { nowIso, truncate } from '../util.ts';
+import { redact } from '../mcp/index.ts';
 
 export type SuperDuration = '1h' | 'today' | '7d' | 'forever';
 export interface SuperState { on: boolean; until: string | null; safeSecrets: boolean; safeDestructive: boolean; by: string; at: string }
@@ -97,6 +98,6 @@ export const SUPER_APPROVAL = [MONEY.source];
 /** 감사 기록(permit_log, decision 'super' 등) + 팀 채널 한 줄 */
 export function logSuper(store: Store, orgId: string, teamId: string | null, kind: string, subject: string, decision = 'super', by = '슈퍼 권한'): void {
   store.db.prepare('INSERT INTO permit_log (org_id, team_id, kind, subject, decision, by, reason, scope, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)')
-    .run(orgId, teamId ?? '-', kind, truncate(subject, 500), decision, by, decision === 'super' ? '슈퍼 권한으로 자동 허용' : '', nowIso());
-  if (teamId && decision === 'super') store.addMessage({ team_id: teamId, from_label: '슈퍼 권한', to_label: 'PM', kind: 'approval', body: `슈퍼 권한으로 자동 허용 · ${truncate(subject, 300)}` });
+    .run(orgId, teamId ?? '-', kind, truncate(redact(subject), 500), decision, by, decision === 'super' ? '슈퍼 권한으로 자동 허용' : '', nowIso());
+  if (teamId && decision === 'super') store.addMessage({ team_id: teamId, from_label: '슈퍼 권한', to_label: 'PM', kind: 'approval', body: `슈퍼 권한으로 자동 허용 · ${truncate(redact(subject), 300)}` });
 }

@@ -8,6 +8,7 @@
  */
 import type { Store } from '../store.ts';
 import { nowIso, truncate } from '../util.ts';
+import { redact } from '../mcp/index.ts';
 
 export const PERMIT_WINDOW_MS = 5 * 60_000;
 
@@ -138,9 +139,10 @@ export interface PermitLog { id: number; org_id: string | null; team_id: string;
 export function logPermit(store: Store, p: Omit<PermitLog, 'id' | 'created_at' | 'team_name' | 'org_id'>): void {
   const t = store.getTeam(p.team_id);
   store.db.prepare('INSERT INTO permit_log (org_id, team_id, kind, subject, decision, by, reason, scope, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(t?.org_id ?? null, p.team_id, p.kind, truncate(p.subject, 500), p.decision, p.by, truncate(p.reason, 1000), p.scope, nowIso());
+    .run(t?.org_id ?? null, p.team_id, p.kind, truncate(redact(p.subject), 500), p.decision, p.by, truncate(redact(p.reason), 1000), p.scope, nowIso());
 }
 
 export function permitLogs(store: Store, orgId: string, limit = 50): PermitLog[] {
-  return store.db.prepare('SELECT l.*, coalesce(t.name, l.team_id) team_name FROM permit_log l LEFT JOIN teams t ON t.id = l.team_id WHERE l.org_id = ? ORDER BY l.id DESC LIMIT ?').all(orgId, limit) as PermitLog[];
+  // 예전 기록에 남은 토큰 문자열도 보여 줄 때 가린다
+  return (store.db.prepare('SELECT l.*, coalesce(t.name, l.team_id) team_name FROM permit_log l LEFT JOIN teams t ON t.id = l.team_id WHERE l.org_id = ? ORDER BY l.id DESC LIMIT ?').all(orgId, limit) as PermitLog[]).map((r) => ({ ...r, subject: redact(r.subject), reason: redact(r.reason) }));
 }

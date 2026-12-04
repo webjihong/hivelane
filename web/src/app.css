@@ -1437,3 +1437,26 @@ pre.mc-scopes { white-space: pre-wrap; max-height: 160px; overflow: auto; }
 .super-card { border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; }
 .super-card.on { border: 2px solid var(--crit); }
 .super-sub { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
+
+/* 권한 판단 기록(카드형) */
+.org-permits { min-width: 0; max-width: 100%; }
+.pl-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pl-item { border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 6px; padding: 6px 10px; font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; min-width: 0; background: var(--surface); }
+.pl-item.ok { border-left-color: var(--good); }
+.pl-item.no { border-left-color: var(--crit); }
+.pl-item.human { border-left-color: var(--warn); }
+.pl-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.pl-team { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.pl-dec { white-space: nowrap; }
+.pl-cmd { display: block; width: 100%; text-align: left; background: var(--surface-2); border: 0; border-radius: 4px; padding: 3px 6px; color: inherit; font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-cmd-full { min-width: 0; }
+.pl-cmd-full pre { margin: 0; background: var(--surface-2); border-radius: 4px; padding: 4px 6px; font-size: 12px; overflow-x: auto; white-space: pre; max-width: 100%; }
+.pl-acts { display: flex; gap: 10px; justify-content: flex-end; }
+.pl-why { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
+.pl-why .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pl-why .linkish, .pl-acts .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+/* 외부 연결 「허락·자동 승인한 항목」 긴 이름이 줄을 밀지 않게 */
+.mc-grant { min-width: 0; }
+.mc-grant .mono { overflow-wrap: anywhere; min-width: 0; flex: 1 1 200px; }
+.mc-ap .small { overflow-wrap: anywhere; }
+.org-ed { min-width: 0; max-width: 100%; box-sizing: border-box; }

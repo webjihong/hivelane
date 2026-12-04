@@ -172,3 +172,17 @@ describe('비공개 저장소의 테스트용 프리릴리스는 총괄이 판�
     expect(await tmo.orch.poPermit(tmo.team.id, true, '시도')).toContain('시간 초과');
   });
 });
+
+describe('기록의 토큰 가리기', () => {
+  it('명령·근거에 실제 토큰 문자열이 있으면 저장·표시 때 *** 로', async () => {
+    const { logPermit } = await import('../server/teams/permits.ts');
+    const w = world(false, (t) => t.report('done', 'x'));
+    const tok = 'ghp_' + 'A'.repeat(36);
+    logPermit(w.store, { team_id: w.team.id, kind: 'approval', subject: `GH_TOKEN=${tok} gh api user`, decision: 'deny', by: '총괄', reason: `Bearer ${'b'.repeat(40)}`, scope: null });
+    const r = permitLogs(w.store, DEFAULT_ORG)[0]!;
+    expect(r.subject).not.toContain(tok);
+    expect(r.subject).toContain('***');
+    expect(r.reason).toBe('Bearer ***');
+    expect(JSON.stringify(w.store.db.prepare('SELECT * FROM permit_log').all())).not.toContain(tok);
+  });
+});
