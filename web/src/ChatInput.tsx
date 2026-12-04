@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type 
 import { act, api, toast } from './store.ts';
 import { t } from './i18n.ts';
 import { addAttTo, loadDraft, saveDraft, switchDraft, type Att, type DraftState } from './drafts.ts';
+import { QuoteChip, setQuote, useQuote } from './Quote.tsx';
+import { saveQuote, withQuote } from './quotes.ts';
 
 const MAX = 10 * 1024 * 1024;
 
@@ -36,6 +38,13 @@ export function ChatInput({ placeholder, label, button = t('보내기'), working
   useEffect(() => { if (d.key === draftKey) saveDraft(d.key, d); }, [d, draftKey]);
   useEffect(() => { requestAnimationFrame(grow); }, [draftKey]);
   useEffect(() => { requestAnimationFrame(grow); }, []);
+  // 「이 답변에 이어서 질문」: 인용 칩(입력창별) · 인용을 고르면 입력창에 포커스
+  const quote = useQuote(draftKey);
+  useEffect(() => {
+    const on = (e: Event) => { if ((e as CustomEvent<string>).detail === keyRef.current) ta.current?.focus(); };
+    window.addEventListener('hl-quote-focus', on);
+    return () => window.removeEventListener('hl-quote-focus', on);
+  }, []);
   const upload = async (files: File[]) => {
     const imgs = files.filter((f) => f.type.startsWith('image/'));
     if (!imgs.length) return;
@@ -55,7 +64,7 @@ export function ChatInput({ placeholder, label, button = t('보내기'), working
   const send = async () => {
     const v = text.trim();
     if ((!v && !atts.length) || sending || uploading) return;
-    const body = [v, ...atts.map((a) => `![${a.name}](${a.url})`)].filter(Boolean).join('\n\n');
+    const body = withQuote(quote, [v, ...atts.map((a) => `![${a.name}](${a.url})`)].filter(Boolean).join('\n\n'));
     // 서버 한도(MSG_MAX)를 넘으면 보내기 전에 알려 준다(입력한 글은 그대로 남김)
     if (body.length > 100_000) { toast(t('글이 너무 깁니다({n}자). 한 번에 10만 자까지 보낼 수 있습니다. 나눠 보내거나 파일로 첨부하세요.', { n: body.length.toLocaleString() }), 'crit'); return; }
     const k = keyRef.current;
@@ -63,7 +72,7 @@ export function ChatInput({ placeholder, label, button = t('보내기'), working
     const ok = await onSend(body);
     setSending(false);
     // 보낸 입력창의 초안만 지운다(보내는 사이 다른 입력창으로 갔으면 그쪽 글은 그대로)
-    if (ok) { if (k === keyRef.current) { setD((x) => ({ ...x, text: '', atts: [] })); requestAnimationFrame(grow); } else saveDraft(k, { text: '', atts: [] }); }
+    if (ok) { if (k === keyRef.current) { setD((x) => ({ ...x, text: '', atts: [] })); setQuote(k, null); requestAnimationFrame(grow); } else { saveDraft(k, { text: '', atts: [] }); saveQuote(k, null); } }
   };
   const cancel = async () => { if (onCancel && working) await onCancel(); };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -82,6 +91,7 @@ export function ChatInput({ placeholder, label, button = t('보내기'), working
 
   return (
     <div className={`ci${drag ? ' drag' : ''}`} onDragOver={(e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); setDrag(true); } }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
+      {quote && <QuoteChip q={quote} onClear={() => setQuote(draftKey, null)} />}
       {(atts.length > 0 || uploading > 0) && (
         <div className="ci-atts">
           {atts.map((a) => (

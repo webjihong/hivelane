@@ -1460,3 +1460,23 @@ pre.mc-scopes { white-space: pre-wrap; max-height: 160px; overflow: auto; }
 .mc-grant .mono { overflow-wrap: anywhere; min-width: 0; flex: 1 1 200px; }
 .mc-ap .small { overflow-wrap: anywhere; }
 .org-ed { min-width: 0; max-width: 100%; box-sizing: border-box; }
+
+/* 이 답변에 이어서 질문(인용) */
+.tc-qable { position: relative; }
+.q-btn { position: absolute; right: 4px; bottom: 2px; width: 22px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--muted); font-size: 12px; line-height: 20px; cursor: pointer; opacity: 0; transition: opacity .15s; }
+.tc-qable:hover > .q-btn, .q-btn:focus-visible { opacity: 1; }
+@media (hover: none) { .q-btn { opacity: .45; } }
+.q-btn:hover { color: var(--accent); border-color: var(--accent); }
+.q-sel-wrap { position: relative; display: flex; flex-direction: column; gap: inherit; }
+.q-sel { position: absolute; z-index: 30; font-size: 12px; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.15); white-space: nowrap; }
+.q-chip { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; padding: 4px 8px; border-left: 3px solid var(--accent); background: var(--surface-2); border-radius: 4px; font-size: 12.5px; min-width: 0; }
+.q-chip-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-chip-x { position: static; }
+.q-box { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; margin: 0 0 6px; padding: 4px 8px; border: 0; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 4px; color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.q-box-h { color: var(--muted); font-size: 11.5px; }
+.q-box-t { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; }
+.q-flash { animation: qflash 1.6s ease; }
+@keyframes qflash { 0%, 60% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.c.user .q-box, .tc-bub.me .q-box { background: rgba(255,255,255,.16); border-left-color: rgba(255,255,255,.85); }
+.c.user .q-box-h, .tc-bub.me .q-box-h { color: inherit; opacity: .8; }
+.c.user > .q-btn, .tc-bub.me > .q-btn { background: rgba(255,255,255,.9); }

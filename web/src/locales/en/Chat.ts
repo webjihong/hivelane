@@ -42,4 +42,8 @@ export default {
   '총괄에게 지시하거나 질문하기': 'Instruct or ask the Lead',
   '총괄에게 보낼 메시지': 'Message to the Lead',
   'PO 응답을 취소했습니다': 'Canceled the Lead response',
+  "이 답변에 이어서 질문": "Ask a follow-up about this",
+  "이 부분 질문": "Ask about this part",
+  "원문으로": "Go to original",
+  "인용 빼기": "Remove quote",
 } as Record<string, string>;

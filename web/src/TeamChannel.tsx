@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { QuoteButton, QuoteKey, QuoteSelect, QuotedText, makeQuote, qAttrs } from './Quote.tsx';
 import { TeamProgress } from './Progress.tsx';
 import { ApprovalBatch } from './Connections.tsx';
 import { NewBelow, useStickToBottom } from './stick.tsx';
@@ -20,14 +21,14 @@ function Fold({ m }: { m: Msg }) {
   return (
     <details className="tc-fold">
       <summary><span className="mono muted">{hhmm(m.created_at)}</span> <b>{whoLabel(m.from_label)}</b> → {whoLabel(m.to_label)} · {m.kind === 'handoff' ? t('맡김') : t('보고')}: <span className="muted">{head}{m.body.length > 90 ? '…' : ''}</span></summary>
-      <div className="tc-fold-b"><RichText text={m.body} /></div>
+      <div className="tc-fold-b tc-qable" {...qAttrs(`#m${m.id}`, m.created_at, m.from_label)}><QuotedText text={m.body} /><QuoteButton q={makeQuote(`#m${m.id}`, m.created_at, m.from_label, m.body)} /></div>
     </details>
   );
 }
 
 function Line({ m }: { m: Msg }) {
   if (m.from_label === '사용자') return (
-    <div className="tc-me"><div className="tc-bub me"><RichText text={m.body} /></div><span className="tc-t">{hhmm(m.created_at)}</span></div>
+    <div className="tc-me"><div className="tc-bub me tc-qable" {...qAttrs(`#m${m.id}`, m.created_at, '사용자')}><QuotedText text={m.body} /><QuoteButton q={makeQuote(`#m${m.id}`, m.created_at, '사용자', m.body)} /></div><span className="tc-t">{hhmm(m.created_at)}</span></div>
   );
   if (m.from_label === 'PO 엔진') return <div className="tc-sys"><span className="mono">{hhmm(m.created_at)}</span> {m.body.split('\n')[0]}</div>;
   if (m.from_label === 'PM' && (m.kind === 'report' || m.kind === 'question')) return (
@@ -35,7 +36,7 @@ function Line({ m }: { m: Msg }) {
       <span className="tc-av" aria-hidden="true">PM</span>
       <div className="tc-col">
         <div className="tc-who"><b>PM</b> {m.kind === 'question' ? t('질문') : m.to_label === '사용자' ? t('답변') : t('총괄에게 보고')} · <span className="mono">{hhmm(m.created_at)}</span></div>
-        <div className={`tc-bub${m.kind === 'question' ? ' q' : ''}`}><RichText text={m.body} /></div>
+        <div className={`tc-bub tc-qable${m.kind === 'question' ? ' q' : ''}`} {...qAttrs(`#m${m.id}`, m.created_at, 'PM')}><QuotedText text={m.body} /><QuoteButton q={makeQuote(`#m${m.id}`, m.created_at, 'PM', m.body)} /></div>
       </div>
     </div>
   );
@@ -44,7 +45,7 @@ function Line({ m }: { m: Msg }) {
       <span className="tc-av po" aria-hidden="true">{t('총괄')}</span>
       <div className="tc-col">
         <div className="tc-who">{tn('{who} 지시', { who: <b>{t('총괄')}</b> })} · <span className="mono">{hhmm(m.created_at)}</span></div>
-        <div className="tc-bub po"><RichText text={m.body} /></div>
+        <div className="tc-bub po tc-qable" {...qAttrs(`#m${m.id}`, m.created_at, '총괄')}><QuotedText text={m.body} /><QuoteButton q={makeQuote(`#m${m.id}`, m.created_at, '총괄', m.body)} /></div>
       </div>
     </div>
   );
@@ -119,6 +120,7 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
   };
 
   return (
+    <QuoteKey.Provider value={`team:${tm.id}`}>
     <div className={`tc${detail ? ' with-detail' : ''}`}>
       <section className="tc-main">
         <Head tm={tm} snap={snap} detail={detail} />
@@ -127,7 +129,7 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
         <div className="tc-scroll">
         <div className="tc-body" ref={bodyRef} onScroll={sb.onScroll}>
           {tm.lifetime === 'standing' && msgs.length === 0 && <div className="tc-sys">{t('상시 지시서에 따라 대기 중입니다. 아래에 바로 지시하세요.')}</div>}
-          {msgs.map((m) => <Line key={m.id} m={m} />)}
+          <QuoteSelect>{msgs.map((m) => <Line key={m.id} m={m} />)}</QuoteSelect>
           {tm.state === 'running' && <div className="tc-typing"><span className="typing"><span /><span /><span /></span> {tm.busy_note ?? t('PM 일하는 중')}</div>}
           {tm.state === 'paused' && <div className="tc-sys warn">{t('멈춤 · {reason}', { reason: tm.paused_reason ?? '' })}</div>}
           {tm.state === 'failed' && <div className="tc-sys crit">{t('실패')} · {tm.error ?? t('이유 없음')}</div>}
@@ -165,5 +167,6 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
         </aside>
       )}
     </div>
+    </QuoteKey.Provider>
   );
 }

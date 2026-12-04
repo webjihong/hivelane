@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { QuoteButton, QuoteKey, QuoteSelect, QuotedText, makeQuote, qAttrs } from './Quote.tsx';
 import { poDraftKey } from './drafts.ts';
 import { ApprovalBatch, McpActionButton } from './Connections.tsx';
 import { ProgressStrip } from './Progress.tsx';
@@ -112,13 +113,14 @@ function Links({ links }: { links: ChatView['links'] }) {
 
 function Row({ c, snap, outcome }: { c: ChatView; snap: StateSnapshot; outcome: Record<string, 'approved' | 'rejected'> }) {
   if (c.role === 'event') return <div className={`c ev ${c.tone ?? ''}`}><span className="mono c-t">{hhmm(c.created_at)}</span> {c.body}<Links links={c.links} /></div>;
-  if (c.role === 'user') return <div className="c user"><RichText text={c.body} /></div>;
+  if (c.role === 'user') return <div className="c user tc-qable" {...qAttrs(`#c${c.id}`, c.created_at, '사용자')}><QuotedText text={c.body} /><QuoteButton q={makeQuote(`#c${c.id}`, c.created_at, '사용자', c.body)} /></div>;
   const prop = c.proposal_id ? snap.proposals.find((p) => p.id === c.proposal_id) : undefined;
   const pending = prop?.status === 'pending' ? prop : undefined;
   const done = c.proposal_id && !pending ? (outcome[c.proposal_id] ?? (prop && prop.status !== 'pending' ? prop.status : undefined)) : undefined;
   return (
-    <div className="c po">
-      <RichText text={c.body} />
+    <div className="c po tc-qable" {...qAttrs(`#c${c.id}`, c.created_at, '총괄')}>
+      <QuotedText text={c.body} />
+      <QuoteButton q={makeQuote(`#c${c.id}`, c.created_at, '총괄', c.body)} />
       {pending && <ProposalCard p={pending} snap={snap} />}
       {c.proposal_id && !pending && <div className={`pr-done ${done ?? ''}`}>{done === 'approved' ? t('승인됨') : done === 'rejected' ? t('거절됨') : t('처리됨 (승인 또는 거절)')}</div>}
       <Links links={c.links} />
@@ -158,6 +160,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
   const sendText = async (v: string) => { const r = await act(() => api('/api/chat', 'POST', { text: v })); sb.stickNow(); return r !== undefined; };
 
   return (
+    <QuoteKey.Provider value={poDraftKey(org)}>
     <section className="chat po-chan" aria-label={t('총괄 대화')}>
       <div className="chat-h">
         <a href="#list" className="tc-back" aria-label={t('채널 목록')}>←</a>
@@ -171,7 +174,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
       <div className="tc-scroll">
       <div className="chat-body" ref={bodyRef} onScroll={sb.onScroll}>
         {rows.length === 0 && <div className="c ev">{t('총괄에게 할 일을 지시하거나 진행 상황을 물어보세요. 총괄이 팀 구성을 제안하면 여기서 승인합니다.')}</div>}
-        {rows.map((c) => <Row key={c.id} c={c} snap={snap} outcome={outcome} />)}
+        <QuoteSelect>{rows.map((c) => <Row key={c.id} c={c} snap={snap} outcome={outcome} />)}</QuoteSelect>
         {snap.poBusy && <div className="c po thinking">{t('생각 중')} <span className="typing"><span /><span /><span /></span></div>}
       </div>
       <NewBelow show={sb.newBelow} onClick={sb.jump} />
@@ -181,5 +184,6 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
         <ChatInput draftKey={poDraftKey(org)} placeholder={t('총괄에게 지시하거나 질문하기')} label={t('총괄에게 보낼 메시지')} onSend={sendText} working={snap.poBusy} onCancel={() => act(() => api('/api/po/cancel', 'POST', {}), t('PO 응답을 취소했습니다'))} />
       </div>
     </section>
+    </QuoteKey.Provider>
   );
 }
