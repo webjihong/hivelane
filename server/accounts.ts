@@ -7,7 +7,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { AccountSwitchView, AiAccount, AiAccountView, AuthLoginView, Provider, UsageView } from '../shared/types.ts';
+import type { AccountSwitchView, AcctUsageSnap, AiAccount, AiAccountView, AuthLoginView, Provider, UsageView } from '../shared/types.ts';
 import type { AppConfig } from './config.ts';
 import { AuthLogin } from './po/auth.ts';
 import { CodexLogin, CodexUsage } from './agents/codex.ts';
@@ -230,6 +230,29 @@ export class AccountManager {
     }
     if (prev !== acc.id) this.deps.store.setKv(key, acc.id);
     return { env: this.env(acc), account: acc, reset, changed };
+  }
+
+  /** 부작용 없이: 이 선택이 지금 실제로 쓰는 계정(자동·수동 전환 중이면 바뀐 계정). 화면 표시용 */
+  current(id: string | null | undefined): AiAccount {
+    const acc = this.resolve(id);
+    const o = this.overrides()[acc.id];
+    return (o && this.get(o.to)) || acc;
+  }
+
+  /**
+   * 화면 상단 토큰 게이지용: 계정별 사용량 + 조직 총괄·팀(PM)이 지금 쓰는 계정 id.
+   * 화면은 보고 있는 곳(총괄 → 그 조직 총괄 계정, 팀 → 그 팀 계정)의 계정을 고른다.
+   */
+  usageSnap(orgs: { id: string; po_account: string | null }[], teams: { id: string; account: string | null | undefined }[]): AcctUsageSnap {
+    const poDefault = this.deps.store.getSettings().poAccount;
+    return {
+      accounts: this.list().map((a) => {
+        const u = this.usages.get(a.id)?.last as UsageView | undefined;
+        return { id: a.id, name: a.name, provider: a.provider, plan: u?.plan ?? null, windows: u?.windows ?? [], takenAt: u?.takenAt ?? null, available: !!u?.available };
+      }),
+      lead: Object.fromEntries(orgs.map((o) => [o.id, this.current(o.po_account ?? poDefault).id])),
+      team: Object.fromEntries(teams.map((t) => [t.id, this.current(t.account).id])),
+    };
   }
 
   /* ---------- 사용량 기준 전환 ---------- */

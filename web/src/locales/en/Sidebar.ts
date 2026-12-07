@@ -1,5 +1,12 @@
 /** Sidebar.tsx */
 export default {
+  '사용량 모름': 'Usage unknown',
+  '이 팀': 'This team',
+  '{n}분 전 기준': 'as of {n} min ago',
+  '총괄({org})': 'Lead ({org})',
+  '쓰는 곳: {where}': 'Used by: {where}',
+  '지금 보는 곳의 AI 계정: {name}': 'AI account for this view: {name}',
+  '5분마다 갱신 · 한도를 넘어 자동 전환되면 바뀐 계정으로 표시': 'Refreshed every 5 min · shows the new account after an automatic switch',
   ' (원격 연결 없음)': ' (no upstream)',
   '#{n} 을(를) 병합했습니다': 'Merged #{n}',
   '10분 안에 끝내지 않으면 저절로 멈춥니다': 'Stops automatically if not finished within 10 minutes',

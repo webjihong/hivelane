@@ -330,6 +330,12 @@ export interface UsageView { available: boolean; plan: string | null; windows: U
 /** AI 계정. claude 는 계정마다 로그인 폴더(CLAUDE_CONFIG_DIR)를 따로 둔다. id 'default' = 이 맥의 기본 로그인(~/.claude) */
 export type Provider = 'claude' | 'codex';
 export interface AiAccount { id: string; provider: Provider; name: string; configDir: string | null; created_at: string }
+/** 상단 토큰 게이지: 계정별 사용량 + 조직 총괄(lead)·팀(team)이 지금 쓰는 계정 id(자동 전환 반영) */
+export interface AcctUsageSnap {
+  accounts: { id: string; name: string; provider: Provider; plan: string | null; windows: UsageWindow[]; takenAt: string | null; available: boolean }[];
+  lead: Record<string, string>;
+  team: Record<string, string>;
+}
 export interface AiAccountView extends AiAccount { usage: UsageView | null; loginFlow: AuthLoginView; isDefault: boolean; usedBy: string[]; /** 가장 많이 쓴 한도 창의 % (없으면 null) */ peakPct: number | null }
 /** 사용량 기준 전환 상태: 지금 다른 계정으로 돌려 쓰는 중인 것 · 전환을 권하는 것 */
 export interface AccountSwitchView { overrides: { from: string; to: string; at: string; auto: boolean }[]; suggestions: { from: string; to: string; pct: number }[] }
@@ -524,6 +530,8 @@ export interface StateSnapshot {
   settings: Settings;
   resource: ResourceView;
   usage: UsageView;
+  /** 계정별 사용량·지금 쓰는 계정(없으면 옛 서버 → usage 로 표시) */
+  acctUsage?: AcctUsageSnap;
   gitClean: GitCleanSummary;
   /** 끝난 팀 전체 수(스냅샷엔 최근 것만 실림) */
   finishedCount: { done: number; failed: number; archived: number };

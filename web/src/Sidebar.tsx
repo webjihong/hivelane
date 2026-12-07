@@ -4,7 +4,8 @@ import { createPortal } from 'react-dom';
 import type { AuthLoginView, PrView, RepoView, StateSnapshot, TeamView } from '../../shared/types.ts';
 import { GitCleanPanel } from './GitClean.tsx';
 import { DOT_LABEL, dotOf, isActiveTask, isDoneTask, isStandingCh, nowCount, sideNote } from './chan.ts';
-import { act, api, clock, conn, refreshState, route, useBox, type Route } from './store.ts';
+import { act, api, clock, conn, currentOrg, refreshState, route, useBox, type Route } from './store.ts';
+import { pickAccount, shortName, staleMinutes, usedWhere } from './acctUsage.ts';
 import { OrgPicker } from './Orgs.tsx';
 import { locale, t, tn } from './i18n.ts';
 
@@ -228,8 +229,25 @@ export function Sidebar({ snap }: { snap: StateSnapshot }) {
   const { need, news } = nowCount(snap);
   const res = snap.resource;
   const e = snap.settings.engine;
-  const usage = snap.usage;
-  const usageTip = `${t('Claude 플랜 사용량')}${usage.plan ? ` (${usage.plan})` : ''} · ${usage.windows.map((w) => `${w.label} ${Math.round(w.pct)}%${w.resets_at ? ` · ${t('{when} 초기화', { when: new Date(w.resets_at).toLocaleString(locale(), { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) })}` : ''}`).join(' / ')}${usage.takenAt ? ` · ${t('{time} 기준, 5분마다 갱신', { time: new Date(usage.takenAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) })}` : ''}`;
+  const org = useBox(currentOrg);
+  // 지금 보고 있는 화면 기준 현재 사용 계정(팀 화면 → 그 팀, 그 밖 → 이 조직 총괄). 옛 서버면 기본 계정 값
+  const pick = pickAccount(snap.acctUsage, r, org);
+  const usage = pick ? { ...snap.usage, available: pick.acc.available, plan: pick.acc.plan, windows: pick.acc.windows, takenAt: pick.acc.takenAt } : snap.usage;
+  const stale = staleMinutes(usage.takenAt, now);
+  const whenOf = (iso: string) => new Date(iso).toLocaleString(locale(), { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+  const winText = (ws: typeof usage.windows) => ws.map((w) => `${w.label} ${Math.round(w.pct)}%${w.resets_at ? ` (${t('{when} 초기화', { when: whenOf(w.resets_at) })})` : ''}`).join(' / ');
+  const usageTip = (() => {
+    const u = snap.acctUsage;
+    if (!u || !pick) return `${t('Claude 플랜 사용량')}${usage.plan ? ` (${usage.plan})` : ''} · ${winText(usage.windows)}${usage.takenAt ? ` · ${t('{time} 기준, 5분마다 갱신', { time: new Date(usage.takenAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) })}` : ''}`;
+    const where = usedWhere(u, snap.orgs ?? [], snap.teams.map((x) => ({ id: x.id, name: x.title || x.name })));
+    const lines = u.accounts.filter((a) => a.available || where[a.id]).map((a) => {
+      const w = where[a.id];
+      const uses = w ? [...w.leads.map((n) => t('총괄({org})', { org: n })), ...w.teams].join(', ') : '';
+      const old = staleMinutes(a.takenAt, now);
+      return `${a.id === pick.acc.id ? '▶' : '·'} ${a.name}${a.plan ? ` (${a.plan})` : ''}: ${a.available ? winText(a.windows) : t('사용량 모름')}${old != null ? ` · ${t('{n}분 전 기준', { n: old })}` : ''}${uses ? `\n    ${t('쓰는 곳: {where}', { where: uses })}` : ''}`;
+    });
+    return `${t('지금 보는 곳의 AI 계정: {name}', { name: pick.acc.name })}\n\n${lines.join('\n')}\n\n${t('5분마다 갱신 · 한도를 넘어 자동 전환되면 바뀐 계정으로 표시')}`;
+  })();
   const nowOn = r.name === 'now' || r.name === 'home';
   const prFocus = r.name === 'prs' ? r.focus : undefined;
   const poPending = snap.proposals.filter((p) => p.status === 'pending').length;
@@ -308,10 +326,19 @@ export function Sidebar({ snap }: { snap: StateSnapshot }) {
           <span className="sb-k">{t('메모리')}</span><Bar v={res.mem} y={e.memY} r={e.memR} /><span className="mono">{Math.round(res.mem)}%</span>
           {c === 'down' && <span className="sb-down" aria-label={t('서버 연결 끊김')}>●</span>}
         </span>
+        {pick && (
+          <span className="sb-row" title={usageTip}>
+            <span className="sb-zone tok">{t('토큰')}</span>
+            <span className="sb-acct">{shortName(pick.acc.name)}</span>
+            <span className="sb-k">{pick.scope === 'team' ? t('이 팀') : t('총괄')}</span>
+            {stale != null && <span className="sb-stale">{t('{n}분 전 기준', { n: stale })}</span>}
+            {!usage.available && <span className="sb-k">{t('사용량 모름')}</span>}
+          </span>
+        )}
         {usage.available && (
           usage.windows.slice(0, 2).map((w, i) => (
             <span key={w.key} className="sb-row" title={usageTip}>
-              <span className={`sb-zone tok${i ? ' ghost' : ''}`}>{i ? '' : t('토큰')}</span>
+              <span className={`sb-zone tok${i || pick ? ' ghost' : ''}`}>{i || pick ? '' : t('토큰')}</span>
               {usage.windows.length > 1 && <span className="sb-k">{w.label}</span>}
               <Bar v={w.pct} y={80} r={95} />
               <span>{tn('{pct} 사용 중', { pct: <span className="mono">{Math.round(w.pct)}%</span> })}{w.resets_at && <span className="sb-k"> ({t('{when} 초기화', { when: resetLabel(w.resets_at) })})</span>}</span>
