@@ -39,3 +39,14 @@ export function usedWhere(u: AcctUsageSnap, orgs: { id: string; name: string }[]
 
 /** 짧은 계정 표시(긴 이름은 자름) */
 export const shortName = (name: string, max = 12): string => (name.length > max ? `${name.slice(0, max - 1)}…` : name);
+
+/** 사용량을 못 읽는 이유(읽었으면 null) — 화면은 「모름」 대신 이 이유를 보인다 */
+export type UsageReason = 'loading' | 'login' | 'apikey' | 'nodata' | 'error';
+export function usageReason(a: AcctEntry): UsageReason | null {
+  if (a.available) return null;
+  if (a.loggedIn === false) return 'login';
+  if (a.method && /api|key|console/i.test(a.method)) return 'apikey';
+  if (a.error) return 'error';
+  if (!a.takenAt) return 'loading';
+  return 'nodata';
+}

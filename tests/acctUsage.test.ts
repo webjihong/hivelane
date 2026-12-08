@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AccountManager } from '../server/accounts.ts';
 import type { PlanUsage } from '../server/po/usage.ts';
-import { pickAccount, staleMinutes, usedWhere } from '../web/src/acctUsage.ts';
+import { pickAccount, staleMinutes, usageReason, usedWhere } from '../web/src/acctUsage.ts';
 import { testEnv } from './helpers.ts';
 
 const NOW = Date.parse('2026-12-08T10:00:00Z');
@@ -51,5 +51,23 @@ describe('상단 토큰 게이지: 지금 보는 곳의 현재 사용 계정', (
     expect(staleMinutes(new Date(NOW - 3 * 60_000).toISOString(), NOW)).toBeNull();
     expect(staleMinutes(new Date(NOW - 25 * 60_000).toISOString(), NOW)).toBe(25);
     expect(staleMinutes(null, NOW)).toBeNull();
+  });
+
+  it('못 읽는 계정은 「모름」 대신 이유: 로그인 필요 · API 키 계정 · 조회 실패 · 확인 중 · 사용 기록 없음', () => {
+    const base = { id: 'A', name: 'x', provider: 'claude' as const, plan: null, windows: [], takenAt: null, available: false };
+    expect(usageReason({ ...base, available: true })).toBeNull();
+    expect(usageReason({ ...base, loggedIn: false })).toBe('login');
+    expect(usageReason({ ...base, loggedIn: true, method: 'api_key' })).toBe('apikey');
+    expect(usageReason({ ...base, loggedIn: true, method: 'claude.ai', error: 'timeout' })).toBe('error');
+    expect(usageReason(base)).toBe('loading');
+    expect(usageReason({ ...base, loggedIn: true, method: 'claude.ai', takenAt: new Date(NOW).toISOString() })).toBe('nodata');
+  });
+
+  it('계정 상태에 조회 실패 이유·로그인 방식이 실린다', async () => {
+    const { cfg, store } = testEnv();
+    const accounts = new AccountManager({ cfg, store, onChange: () => {}, makeUsage: () => ({ last: { available: false, plan: null, windows: [], takenAt: null, error: '인증 거절', login: { loggedIn: true, method: 'claude.ai', expiresAt: null, email: null } }, refresh: async () => {} }) as unknown as PlanUsage });
+    const a = accounts.add('회사');
+    accounts.usage(a.id);
+    expect(accounts.usageSnap([], []).accounts.find((x) => x.id === a.id)).toMatchObject({ error: '인증 거절', loggedIn: true, method: 'claude.ai' });
   });
 });

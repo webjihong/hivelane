@@ -1,7 +1,9 @@
 /** Sidebar.tsx */
 export default {
-  '사용량 모름': 'Usage unknown',
-  '이 팀': 'This team',
+  '구독 사용량 조회 불가 — API 키 계정': 'Plan usage unavailable — API key account',
+  '조회 실패: {msg}': 'Lookup failed: {msg}',
+  '사용량 확인 중…': 'Checking usage…',
+  '아직 사용 기록 없음': 'No usage yet',
   '{n}분 전 기준': 'as of {n} min ago',
   '총괄({org})': 'Lead ({org})',
   '쓰는 곳: {where}': 'Used by: {where}',

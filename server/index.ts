@@ -61,7 +61,8 @@ const accounts = new AccountManager({ cfg, store, defaultUsage: usage, defaultLo
 // 기본 계정 말고 추가한 계정들도 5분마다 사용량을 읽는다
 const accountsTimer = setInterval(() => { for (const a of accounts.list()) if (a.id !== 'default') void accounts.usage(a.id).refresh(); }, 300_000);
 accountsTimer.unref();
-setTimeout(() => { for (const a of accounts.list()) if (a.id !== 'default') void accounts.usage(a.id).refresh(); }, 15_000).unref();
+// 시작하자마자 한 번(예전엔 15초 뒤라 그동안 화면이 「사용량 모름」)
+for (const a of accounts.list()) if (a.id !== 'default') void accounts.usage(a.id).refresh();
 const runner = new AgentRunner({ store, slots, onRateLimit: () => usage.poke() });
 const imageGen = new ImageGen({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'image' }) });
 // 저장소에서 직접 도는 서버면 지금 커밋(조직 간 회신의 「반영됨」 판단용)

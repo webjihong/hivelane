@@ -5,7 +5,19 @@ import type { AuthLoginView, PrView, RepoView, StateSnapshot, TeamView } from '.
 import { GitCleanPanel } from './GitClean.tsx';
 import { DOT_LABEL, dotOf, isActiveTask, isDoneTask, isStandingCh, nowCount, sideNote } from './chan.ts';
 import { act, api, clock, conn, currentOrg, refreshState, route, useBox, type Route } from './store.ts';
-import { pickAccount, shortName, staleMinutes, usedWhere } from './acctUsage.ts';
+import { pickAccount, shortName, staleMinutes, usageReason, usedWhere, type AcctEntry } from './acctUsage.ts';
+
+/** 사용량을 못 읽는 이유 문구 */
+function reasonText(a: AcctEntry): string {
+  switch (usageReason(a)) {
+    case 'login': return t('로그인 필요');
+    case 'apikey': return t('구독 사용량 조회 불가 — API 키 계정');
+    case 'error': return t('조회 실패: {msg}', { msg: (a.error ?? '').slice(0, 80) });
+    case 'loading': return t('사용량 확인 중…');
+    case 'nodata': return t('아직 사용 기록 없음');
+    default: return '';
+  }
+}
 import { OrgPicker } from './Orgs.tsx';
 import { locale, t, tn } from './i18n.ts';
 
@@ -240,11 +252,11 @@ export function Sidebar({ snap }: { snap: StateSnapshot }) {
     const u = snap.acctUsage;
     if (!u || !pick) return `${t('Claude 플랜 사용량')}${usage.plan ? ` (${usage.plan})` : ''} · ${winText(usage.windows)}${usage.takenAt ? ` · ${t('{time} 기준, 5분마다 갱신', { time: new Date(usage.takenAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) })}` : ''}`;
     const where = usedWhere(u, snap.orgs ?? [], snap.teams.map((x) => ({ id: x.id, name: x.title || x.name })));
-    const lines = u.accounts.filter((a) => a.available || where[a.id]).map((a) => {
+    const lines = u.accounts.filter((a) => a.available || where[a.id] || a.provider === 'claude').map((a) => {
       const w = where[a.id];
       const uses = w ? [...w.leads.map((n) => t('총괄({org})', { org: n })), ...w.teams].join(', ') : '';
       const old = staleMinutes(a.takenAt, now);
-      return `${a.id === pick.acc.id ? '▶' : '·'} ${a.name}${a.plan ? ` (${a.plan})` : ''}: ${a.available ? winText(a.windows) : t('사용량 모름')}${old != null ? ` · ${t('{n}분 전 기준', { n: old })}` : ''}${uses ? `\n    ${t('쓰는 곳: {where}', { where: uses })}` : ''}`;
+      return `${a.id === pick.acc.id ? '▶' : '·'} ${a.name}${a.plan ? ` (${a.plan})` : ''}: ${a.available ? winText(a.windows) : reasonText(a)}${old != null ? ` · ${t('{n}분 전 기준', { n: old })}` : ''}${uses ? `\n    ${t('쓰는 곳: {where}', { where: uses })}` : ''}`;
     });
     return `${t('지금 보는 곳의 AI 계정: {name}', { name: pick.acc.name })}\n\n${lines.join('\n')}\n\n${t('5분마다 갱신 · 한도를 넘어 자동 전환되면 바뀐 계정으로 표시')}`;
   })();
@@ -326,22 +338,22 @@ export function Sidebar({ snap }: { snap: StateSnapshot }) {
           <span className="sb-k">{t('메모리')}</span><Bar v={res.mem} y={e.memY} r={e.memR} /><span className="mono">{Math.round(res.mem)}%</span>
           {c === 'down' && <span className="sb-down" aria-label={t('서버 연결 끊김')}>●</span>}
         </span>
-        {pick && (
+        {pick && !usage.available && (
           <span className="sb-row" title={usageTip}>
             <span className="sb-zone tok">{t('토큰')}</span>
             <span className="sb-acct">{shortName(pick.acc.name)}</span>
-            <span className="sb-k">{pick.scope === 'team' ? t('이 팀') : t('총괄')}</span>
-            {stale != null && <span className="sb-stale">{t('{n}분 전 기준', { n: stale })}</span>}
-            {!usage.available && <span className="sb-k">{t('사용량 모름')}</span>}
+            <span className="sb-k sb-reason">{reasonText(pick.acc)}</span>
           </span>
         )}
         {usage.available && (
           usage.windows.slice(0, 2).map((w, i) => (
             <span key={w.key} className="sb-row" title={usageTip}>
-              <span className={`sb-zone tok${i || pick ? ' ghost' : ''}`}>{i || pick ? '' : t('토큰')}</span>
+              <span className={`sb-zone tok${i ? ' ghost' : ''}`}>{i ? '' : t('토큰')}</span>
+              {pick && !i && <span className="sb-acct">{shortName(pick.acc.name)}</span>}
               {usage.windows.length > 1 && <span className="sb-k">{w.label}</span>}
               <Bar v={w.pct} y={80} r={95} />
-              <span>{tn('{pct} 사용 중', { pct: <span className="mono">{Math.round(w.pct)}%</span> })}{w.resets_at && <span className="sb-k"> ({t('{when} 초기화', { when: resetLabel(w.resets_at) })})</span>}</span>
+              <span>{pick ? <span className="mono">{Math.round(w.pct)}%</span> : tn('{pct} 사용 중', { pct: <span className="mono">{Math.round(w.pct)}%</span> })}{w.resets_at && <span className="sb-k"> ({t('{when} 초기화', { when: resetLabel(w.resets_at) })})</span>}</span>
+              {!i && stale != null && <span className="sb-stale">{t('{n}분 전 기준', { n: stale })}</span>}
             </span>
           ))
         )}

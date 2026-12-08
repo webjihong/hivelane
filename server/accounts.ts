@@ -248,7 +248,7 @@ export class AccountManager {
     return {
       accounts: this.list().map((a) => {
         const u = this.usages.get(a.id)?.last as UsageView | undefined;
-        return { id: a.id, name: a.name, provider: a.provider, plan: u?.plan ?? null, windows: u?.windows ?? [], takenAt: u?.takenAt ?? null, available: !!u?.available };
+        return { id: a.id, name: a.name, provider: a.provider, plan: u?.plan ?? null, windows: u?.windows ?? [], takenAt: u?.takenAt ?? null, available: !!u?.available, error: u?.error ?? null, loggedIn: u?.login ? u.login.loggedIn : null, method: u?.login?.method ?? null };
       }),
       lead: Object.fromEntries(orgs.map((o) => [o.id, this.current(o.po_account ?? poDefault).id])),
       team: Object.fromEntries(teams.map((t) => [t.id, this.current(t.account).id])),

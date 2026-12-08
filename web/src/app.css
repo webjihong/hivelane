@@ -325,6 +325,7 @@ details.gc-g > summary { cursor: pointer; }
 .sb-zone.tok { background: var(--sb-line); color: var(--sb-dim); }
 .sb-zone.tok.ghost { background: none; }
 .sb-acct { color: var(--sb-strong); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-reason { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-stale { margin-left: auto; font-size: 10px; color: #E0B040; white-space: nowrap; }
 .sb-auth { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--sb-fg); padding: 0 16px calc(10px + env(safe-area-inset-bottom, 0px)); }
 .sb-res:has(+ .sb-auth) { padding-bottom: 6px; }

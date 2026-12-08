@@ -332,7 +332,7 @@ export type Provider = 'claude' | 'codex';
 export interface AiAccount { id: string; provider: Provider; name: string; configDir: string | null; created_at: string }
 /** 상단 토큰 게이지: 계정별 사용량 + 조직 총괄(lead)·팀(team)이 지금 쓰는 계정 id(자동 전환 반영) */
 export interface AcctUsageSnap {
-  accounts: { id: string; name: string; provider: Provider; plan: string | null; windows: UsageWindow[]; takenAt: string | null; available: boolean }[];
+  accounts: { id: string; name: string; provider: Provider; plan: string | null; windows: UsageWindow[]; takenAt: string | null; available: boolean; /** 조회 실패 이유(있으면) */ error?: string | null; /** 로그인 상태(모르면 null) */ loggedIn?: boolean | null; /** 로그인 방식(claude.ai · API 키 등) */ method?: string | null }[];
   lead: Record<string, string>;
   team: Record<string, string>;
 }
