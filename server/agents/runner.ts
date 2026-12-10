@@ -12,6 +12,8 @@ import type { HeavySlots } from '../po/slots.ts';
 import type { Priority, Provider, ToolPreset } from '../../shared/types.ts';
 import { runCodexTurn } from './codex.ts';
 
+import { localClaudeBin } from '../mcp/claudeai.ts';
+
 const log = logger('runner');
 
 /**
@@ -19,7 +21,10 @@ const log = logger('runner');
  * claude.ai 계정 연결(Drive·Gmail 등)은 조직과 무관하게 붙으므로 늘 차단하고, 사용자 Claude Code 의 MCP(설정·플러그인)는
  * 조직이 허용한 「내 환경 그대로」 팀만 쓴다.
  */
-export function mcpIsolation(spec: { envMine?: boolean; userMcp?: boolean }): { options: { strictMcpConfig: boolean }; env: Record<string, string> } {
+export function mcpIsolation(spec: { envMine?: boolean; userMcp?: boolean; claudeArtifacts?: boolean }): { options: { strictMcpConfig: boolean }; env: Record<string, string> } {
+  // claude-artifacts(조직이 켠 claude.ai 계정 연결)는 CLI 내장 항목이라 strict 면 붙지 않는다 → 그 세션만 strict 를 끄고 CLAUDE_CODE_ARTIFACT=1.
+  // claude.ai 연결 자동 목록(env=false)은 그대로 막고, 켠 claude.ai 연결은 mcpServers 로 하나씩 넘긴다. 세션에 없는 연결의 도구는 게이트·허용 목록이 거절한다.
+  if (spec.claudeArtifacts) return { options: { strictMcpConfig: false }, env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false', CLAUDE_CODE_ARTIFACT: '1' } };
   return { options: { strictMcpConfig: !(spec.envMine && spec.userMcp) }, env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } };
 }
 
@@ -47,6 +52,8 @@ export interface TurnSpec {
   mcpAfter?: (tool: string, response: unknown) => Promise<string | null>;
   /** envMine 팀이 사용자 Claude Code 의 MCP 서버(설정·플러그인)를 쓸지 — 조직 옵션. 끄면 Hivelane 이 넘긴 서버만 */
   userMcp?: boolean;
+  /** 조직이 claude.ai 계정 연결 「claude-artifacts」를 켬(맥의 claude 실행 파일 · CLAUDE_CODE_ARTIFACT=1) */
+  claudeArtifacts?: boolean;
   /** 사람 승인 뒤에만 실행하는 명령 패턴과 승인된 명령 확인(한 번 쓰면 소진) */
   approval?: { patterns: string[]; take(command: string): boolean };
   resume?: string | null;
@@ -158,6 +165,9 @@ export class AgentRunner {
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
       };
       if (handle.pauseRequested) return deny('팀이 일시정지되었습니다. 지금 하던 일을 멈추고 기다려라.');
+      // 내장 Artifact 도구는 승인 카드를 거치지 않는다 → 늘 거절(아티팩트 읽기·고치기·게시는 mcp__claude-artifacts__* 로 · 쓰기는 승인 카드).
+      // 도구 목록·거절 규칙에서 빼면 CLI 가 claude-artifacts 연결까지 붙이지 않아(artifact_tool_denied) 여기서 막는다.
+      if (tool === 'Artifact') return deny('내장 Artifact 도구는 쓰지 않는다. 아티팩트는 mcp__claude-artifacts__* 도구로 읽고 고친다(고치기·게시는 사람 승인 카드를 거친다).');
       if (spec.mcpGate && tool.startsWith('mcp__') && !tool.startsWith('mcp__hivelane__')) {
         store.updateAgent(owner, { state: 'busy', current_step: describeTool(tool, input.tool_input) });
         const g = await spec.mcpGate(tool, input.tool_input, AbortSignal.any([signal, handle.abort.signal])).catch((e: unknown) => ({ allow: false as const, reason: e instanceof Error ? e.message : String(e) }));
@@ -253,7 +263,8 @@ export class AgentRunner {
       settingSources: spec.settingSources ?? (spec.envMine ? ['user', 'project', 'local'] : ['project', 'local']),
       permissionMode: 'dontAsk',
       allowedTools: [...union],
-      tools: spec.envMine ? undefined : [...union].filter((t) => !t.startsWith('mcp__')),
+      // claude-artifacts 는 내장 Artifact 도구가 목록에 있어야 붙는다(실제 호출은 위 훅이 거절)
+      tools: spec.envMine ? undefined : [...union, ...(spec.claudeArtifacts ? ['Artifact'] : [])].filter((t) => !t.startsWith('mcp__')),
       additionalDirectories: spec.additionalDirectories,
       mcpServers: spec.mcpServers,
       // 0단계: Hivelane 이 넘긴 MCP 서버만 쓴다(claude.ai 계정 연결·사용자 MCP 차단). 사용자 MCP 는 조직이 허용한 「내 환경」 팀만
@@ -273,6 +284,8 @@ export class AgentRunner {
       },
     };
     if (this.deps.pathToClaude) options.pathToClaudeCodeExecutable = this.deps.pathToClaude;
+    // claude-artifacts: SDK 에 든 CLI 는 이 연결이 404 → 맥에 설치된 claude 로
+    if (spec.claudeArtifacts) { const bin = localClaudeBin(); if (bin) options.pathToClaudeCodeExecutable = bin; }
 
     store.updateAgent(spec.agent.id, { state: 'busy', current_step: st('생각 중') });
     const result: TurnResult = { ok: false, subtype: 'unknown', text: '', costUsd: 0, sessionId: spec.resume ?? null, interrupted: false, error: null, contextTokens: 0 };

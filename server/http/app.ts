@@ -1,3 +1,4 @@
+import { localClaudeBin } from '../mcp/claudeai.ts';
 import { VERSION } from '../version.ts';
 import { expandFrom, purgeMessages } from '../purge.ts';
 import { setSuper, superView } from '../teams/superPerm.ts';
@@ -45,7 +46,7 @@ import { diffText, initRepo, inspectRepo } from '../projects/git.ts';
 import type { Search } from '../search/index.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG, type Store } from '../store.ts';
 import { ConflictError, type Orchestrator } from '../teams/orchestrator.ts';
-import type { Priority, StateSnapshot, TemplateRole } from '../../shared/types.ts';
+import type { ClaudeAiState, Priority, StateSnapshot, TemplateRole } from '../../shared/types.ts';
 
 const log = logger('http');
 
@@ -594,6 +595,36 @@ export function createApp(d: AppDeps): Hono<Env> {
     return c.body(new Uint8Array(readFileSync(p)), 200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=3600' });
   });
   app.put('/api/mcp/orgs/:org/:conn', async (c) => { localOnly(c); const b = await body(c, z.object({ enabled: z.boolean().optional(), po_enabled: z.boolean().optional() })); if (!store.getOrg(c.req.param('org'))) throw new HttpError(404, st('조직이 없습니다')); mcp().reg.setOrg(c.req.param('org'), c.req.param('conn'), b); return c.json({ ok: true }); });
+  /* claude.ai 계정 연결: AI 계정마다 목록(다시 읽기) · 조직마다 연결별 켜기·총괄도 */
+  const cai = () => { const x = mcp().reg.cai; if (!x || !d.accounts) throw new HttpError(409, st('claude.ai 계정 연결을 쓸 수 없습니다')); return x; };
+  app.get('/api/mcp/claudeai', (c) => {
+    const x = cai();
+    const ac = d.accounts!;
+    const orgs = store.listOrgs();
+    const poDefault = store.getSettings().poAccount;
+    const orgAccounts = Object.fromEntries(orgs.map((o) => {
+      const teams = [...new Set(store.listTeams().filter((t) => (t.org_id ?? 'o-default') === o.id && (t.lifetime === 'standing' || !['done', 'failed', 'archived'].includes(t.state))).map((t) => ac.current(orch.rolesOf(t.id).find((r) => r.key === 'pm')?.account).id))];
+      return [o.id, { lead: ac.current(o.po_account ?? poDefault).id, teams }];
+    }));
+    const views = ac.views(() => []).filter((a) => a.provider === 'claude');
+    const out: ClaudeAiState = {
+      accounts: views.map((a) => ({ ...x.cached(a.id), name: a.name, loggedIn: a.usage?.login ? a.usage.login.loggedIn : null })),
+      orgs: Object.fromEntries(orgs.map((o) => [o.id, x.org(o.id)])),
+      orgAccounts,
+      localCli: !!localClaudeBin(),
+    };
+    return c.json(out);
+  });
+  app.post('/api/mcp/claudeai/:account/refresh', async (c) => { localOnly(c); return c.json(await cai().refresh(c.req.param('account'))); });
+  app.put('/api/mcp/claudeai/orgs/:org/:key', async (c) => {
+    localOnly(c);
+    const b = await body(c, z.object({ enabled: z.boolean().optional(), po: z.boolean().optional() }));
+    if (!store.getOrg(c.req.param('org'))) throw new HttpError(404, st('조직이 없습니다'));
+    const key = c.req.param('key');
+    if (!/^[a-z0-9_-]{1,60}$/.test(key)) throw new HttpError(400, st('잘못된 연결 이름입니다'));
+    cai().setOrg(c.req.param('org'), key, b);
+    return c.json({ ok: true });
+  });
   app.delete('/api/mcp/grants', async (c) => { localOnly(c); const b = await body(c, z.object({ org_id: z.string(), grant_key: z.string() })); return c.json({ ok: mcp().reg.revoke(b.org_id, b.grant_key) }); });
   // 승인 답은 휴대폰에서도(사람의 결정)
   const choiceZ = z.object({ choice: z.enum(['once', 'session', 'tool', 'conn', 'deny', 'deny_tool', 'allow', 'auto']) });

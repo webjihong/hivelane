@@ -33,6 +33,7 @@ import { flushPendingDeploys, headOf } from './xorg.ts';
 import { restartClocks } from './progress.ts';
 import { claudeDirs, flushRotations } from './purge.ts';
 import { McpApprovals, McpRegistry } from './mcp/index.ts';
+import { ClaudeAiDirectory } from './mcp/claudeai.ts';
 import { mcpKeychain, memorySecrets } from './mcp/secrets.ts';
 import { BrowserHub } from './mcp/browser.ts';
 import { ImageGen } from './imagegen.ts';
@@ -73,6 +74,8 @@ const browserHub = new BrowserHub(store, cfg.home);
 mcpReg.browser = browserHub;
 mcpReg.proxy = { base: `http://127.0.0.1:${cfg.port}`, secret: randomBytes(24).toString('hex') };
 mcpReg.onExpired = (c) => void notifier.send({ title: st('외부 연결 만료'), body: st('「{label}」 — 설정 › 연결에서 다시 로그인하세요', { label: c.label }), level: 'warn', url: '/#settings/connections', tag: `mcp-expired-${c.id}` });
+// claude.ai 계정 연결(조직별 연결마다 켜기 · 기본 모두 끔) — 목록은 계정마다 설정 › 연결에서 「다시 읽기」
+mcpReg.cai = new ClaudeAiDirectory({ store, envOf: (id) => { const a = accounts.get(id) ?? (id === 'default' ? accounts.resolve(null) : null); return a && a.provider === 'claude' ? accounts.env(a) : null; } });
 const mcp = { reg: mcpReg, approvals: new McpApprovals(mcpReg), browser: browserHub };
 const orch = new Orchestrator({ cfg, store, runner, slots, notifier, accounts, imageGen, selfRepo: runningSha ? { root: selfRoot, runningSha } : null, mcp });
 const search = new Search(store);

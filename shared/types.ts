@@ -330,6 +330,20 @@ export interface UsageView { available: boolean; plan: string | null; windows: U
 /** AI 계정. claude 는 계정마다 로그인 폴더(CLAUDE_CONFIG_DIR)를 따로 둔다. id 'default' = 이 맥의 기본 로그인(~/.claude) */
 export type Provider = 'claude' | 'codex';
 export interface AiAccount { id: string; provider: Provider; name: string; configDir: string | null; created_at: string }
+/** claude.ai 계정 연결 하나(그 AI 계정의 claude.ai 로그인에 딸림) · key 는 조직 설정·세션 서버 이름에 쓰는 이름 */
+export interface ClaudeAiConnector { key: string; name: string; url: string; id: string | null; status: 'ok' | 'needs-auth' | 'error' | 'builtin'; tools: number | null; builtin?: boolean }
+/** 계정 하나의 claude.ai 연결 목록(마지막으로 읽은 것) */
+export interface ClaudeAiListView { account_id: string; at: string | null; error: string | null; items: ClaudeAiConnector[] }
+/** 설정 › 연결 「claude.ai 계정 연결」 */
+export interface ClaudeAiState {
+  accounts: (ClaudeAiListView & { name: string; loggedIn: boolean | null })[];
+  /** 조직 → 연결 키 → 켬·총괄도 */
+  orgs: Record<string, Record<string, { enabled: boolean; po: boolean }>>;
+  /** 조직 → 총괄 계정 id · 그 조직 팀들이 쓰는 계정 id(중복 없음) */
+  orgAccounts: Record<string, { lead: string; teams: string[] }>;
+  /** 아티팩트 연결에 쓸 맥의 claude 실행 파일이 있는지 */
+  localCli: boolean;
+}
 /** 상단 토큰 게이지: 계정별 사용량 + 조직 총괄(lead)·팀(team)이 지금 쓰는 계정 id(자동 전환 반영) */
 export interface AcctUsageSnap {
   accounts: { id: string; name: string; provider: Provider; plan: string | null; windows: UsageWindow[]; takenAt: string | null; available: boolean; /** 조회 실패 이유(있으면) */ error?: string | null; /** 로그인 상태(모르면 null) */ loggedIn?: boolean | null; /** 로그인 방식(claude.ai · API 키 등) */ method?: string | null }[];

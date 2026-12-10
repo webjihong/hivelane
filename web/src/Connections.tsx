@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { copyWithToast } from './copy.ts';
-import type { BrowserConfig, McpAccess, McpApprovalView, McpCatalogView, McpCategory, McpConnectionView, McpGrantView, StateSnapshot } from '../../shared/types.ts';
+import type { BrowserConfig, ClaudeAiState, McpAccess, McpApprovalView, McpCatalogView, McpCategory, McpConnectionView, McpGrantView, StateSnapshot } from '../../shared/types.ts';
 import { t } from './i18n.ts';
 import { act, api, snapshot, toast, useBox } from './store.ts';
 import { Section } from './ui.tsx';
@@ -60,6 +60,7 @@ export function ConnectionsSection({ snap: scoped, ro }: { snap: StateSnapshot; 
       <div className="mc-grid">
         {shown.map((c) => (c.service === 'browser' ? <BrowserCard key={c.service} c={c} s={s} orgs={orgs} ro={ro} /> : <ServiceCard key={c.service} c={c} conns={s.connections.filter((x) => x.service === c.service)} orgs={orgs} ro={ro} />))}
       </div>
+      <ClaudeAiCard orgs={orgs} ro={ro} />
       <Grants grants={s.grants} conns={s.connections} orgs={orgs} ro={ro} />
     </Section>
   );
@@ -268,6 +269,68 @@ function BrowserOrg({ org, b, ro }: { org: NonNullable<StateSnapshot['orgs']>[nu
           )}
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * claude.ai 계정 연결 — AI 계정의 claude.ai 로그인에 딸린 연결(claude-artifacts·Gmail·Drive·Notion …)을 조직마다 연결별로 켠다.
+ * 기본은 모두 끔. 조직이 쓰는 AI 계정(총괄·팀)에 그 연결이 없거나 claude.ai 에서 연결 로그인이 필요하면 켜도 붙지 않는다.
+ */
+function ClaudeAiCard({ orgs, ro }: { orgs: NonNullable<StateSnapshot['orgs']>; ro: boolean }) {
+  const [s, setS] = useState<ClaudeAiState | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const load = async () => { try { setS(await api<ClaudeAiState>('/api/mcp/claudeai')); } catch { /* 옛 서버 */ } };
+  useEffect(() => { void load(); }, []);
+  if (!s) return null;
+  const refresh = async (id: string) => { setBusy(id); await act(async () => { const r = await api<{ error: string | null }>(`/api/mcp/claudeai/${id}/refresh`, 'POST', {}); await load(); if (r.error) throw new Error(r.error); }, t('연결 목록을 다시 읽었습니다')); setBusy(null); };
+  const setOrg = (org: string, key: string, patch: { enabled?: boolean; po?: boolean }) => act(async () => { await api(`/api/mcp/claudeai/orgs/${org}/${encodeURIComponent(key)}`, 'PUT', patch); await load(); });
+  const accName = (id: string) => s.accounts.find((a) => a.account_id === id)?.name ?? id;
+  // 모든 계정의 연결(이름 기준으로 묶음)
+  const keys = new Map<string, { name: string; builtin: boolean }>();
+  for (const a of s.accounts) for (const it of a.items) if (!keys.has(it.key)) keys.set(it.key, { name: it.name, builtin: !!it.builtin });
+  const has = (accId: string, key: string) => { const it = s.accounts.find((a) => a.account_id === accId)?.items.find((x) => x.key === key); return it ? (it.builtin ? (s.localCli ? 'ok' : 'nocli') : it.status) : 'none'; };
+  const ST: Record<string, string> = { ok: '연결됨', 'needs-auth': 'claude.ai 에서 연결 로그인 필요', error: '연결 실패', builtin: '내장', none: '이 계정엔 없음', nocli: '맥에 claude CLI 없음' };
+  return (
+    <div className="panel mc-card mc-cai">
+      <div className="mc-h">
+        <b>{t('claude.ai 계정 연결')}</b><span className="chip">{t('AI 계정의 claude.ai 로그인에 딸림')}</span><span className="chip">{t('조직마다 · 연결마다')}</span>
+      </div>
+      <div className="small muted">{t('총괄·팀이 쓰는 AI 계정의 claude.ai 로그인에 붙은 연결입니다(기본은 모두 끔). 조직에서 켜도 그 조직이 쓰는 AI 계정에 연결이 없거나 연결 로그인이 필요하면 붙지 않습니다. 읽기는 바로, 쓰기는 승인 카드(다른 연결과 같은 규칙).')}</div>
+      {s.accounts.map((a) => (
+        <div key={a.account_id} className="mc-conn">
+          <div className="mc-conn-h">
+            <span className={`mc-st ${a.loggedIn === false ? 'expired' : a.error ? 'error' : a.at ? 'ok' : 'new'}`}>● {a.loggedIn === false ? t('로그인 필요') : a.error ? t('실패') : a.at ? t('읽음') : t('아직 안 읽음')}</span>
+            <b>{a.name}</b>
+            <span className="small muted">{a.at ? t('{time} 확인', { time: new Date(a.at).toLocaleString() }) : t('「연결 다시 읽기」로 이 계정의 claude.ai 연결을 확인하세요')}</span>
+            {a.error && <span className="small muted" title={a.error}>· {a.error.slice(0, 80)}</span>}
+            {!ro && <button className="btn" type="button" disabled={busy === a.account_id} onClick={() => void refresh(a.account_id)}>{busy === a.account_id ? t('읽는 중…') : t('연결 다시 읽기')}</button>}
+          </div>
+          <div className="mc-tool-list">{a.items.map((it) => <span key={it.key} className={`mc-tool ${it.status === 'ok' || (it.builtin && s.localCli) ? 'read' : 'danger'}`} title={t(ST[it.builtin ? (s.localCli ? 'builtin' : 'nocli') : it.status] ?? '')}>{it.name}{it.tools ? ` · ${it.tools}` : ''}{it.status === 'needs-auth' ? ' ⚠' : ''}</span>)}</div>
+        </div>
+      ))}
+      {[...keys].map(([key, k]) => (
+        <div key={key} className="mc-conn">
+          <div className="mc-conn-h"><b>{k.name}</b>{k.builtin && <span className="chip">{t('아티팩트(내장)')}</span>}</div>
+          <div className="mc-orgs">
+            {orgs.map((o) => {
+              const m = s.orgs[o.id]?.[key];
+              const oa = s.orgAccounts[o.id];
+              const lead = oa ? has(oa.lead, key) : 'none';
+              const bad = oa ? [...new Set([oa.lead, ...oa.teams])].filter((id) => has(id, key) !== 'ok') : [];
+              return (
+                <span key={o.id} className="mc-org">
+                  <span className="org-dot sm" style={{ background: o.color }} aria-hidden="true" />
+                  <label className="chk small"><input type="checkbox" disabled={ro} checked={!!m?.enabled} onChange={(e) => void setOrg(o.id, key, { enabled: e.target.checked })} />{o.name}</label>
+                  {m?.enabled && <label className="chk small muted" title={t('총괄도 이 연결을 씀(읽기 · 쓰기는 매번 허락)')}><input type="checkbox" disabled={ro} checked={m.po} onChange={(e) => void setOrg(o.id, key, { po: e.target.checked })} />{t('총괄도')}</label>}
+                  {m?.enabled && bad.length > 0 && <span className="small mc-warn" title={bad.map((id) => `${accName(id)}: ${t(ST[has(id, key)] ?? '')}`).join('\n')}>⚠ {bad.map((id) => `${accName(id)} ${t(ST[has(id, key)] ?? '')}`).join(' · ')}</span>}
+                  {m?.enabled && !bad.length && lead === 'ok' && <span className="small muted">{t('계정: {name}', { name: accName(oa!.lead) })}</span>}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

@@ -1,5 +1,7 @@
 /** server/scripts.ts · uploads.ts · remote.ts · search/* · storage.ts */
 export default {
+  'claude.ai 계정 연결을 쓸 수 없습니다': 'claude.ai account connections are unavailable',
+  '잘못된 연결 이름입니다': 'Invalid connection name',
   // scripts.ts
   '[1시간이 지나 멈춤]': '[Stopped after 1 hour]',
   '[서버 재시작으로 중단됨]': '[Stopped by server restart]',

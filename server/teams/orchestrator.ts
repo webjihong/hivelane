@@ -264,14 +264,14 @@ export class Orchestrator {
   }
 
   /** 이 팀·역할이 쓸 외부 MCP(조직이 켠 연결 ∩ 역할 권한) */
-  private async external(team: TeamRow, roleKey: string): Promise<SessionMcp | null> {
+  private async external(team: TeamRow, roleKey: string, accountId?: string | null): Promise<SessionMcp | null> {
     const m = this.deps.mcp;
     if (!m) return null;
     const roles = this.rolesOf(team.id);
     const role = roles.find((r) => r.key === roleKey) ?? null;
     const w: Who = { orgId: team.org_id ?? 'o-default', teamId: team.id, who: 'team' };
-    const s = await m.reg.forSession(w, (service) => roleAccess(role, service, isSolo(roles))).catch((e) => { log.warn('외부 연결 준비 실패', e); return null; });
-    if (!s || !Object.keys(s.servers).length) return null;
+    const s = await m.reg.forSession(w, (service) => roleAccess(role, service, isSolo(roles)), accountId).catch((e) => { log.warn('외부 연결 준비 실패', e); return null; });
+    if (!s || (!Object.keys(s.servers).length && !s.artifacts)) return null;
     return { ...s, gate: s.gate };
   }
 
@@ -284,6 +284,7 @@ export class Orchestrator {
       mcpServers: { ...(spec.mcpServers ?? {}), ...ext.servers },
       allowedTools: [...spec.allowedTools, ...ext.allowed],
       systemAppend: spec.systemAppend + ext.note,
+      ...(ext.artifacts ? { claudeArtifacts: true } : {}),
       ...(ext.after ? { mcpAfter: ext.after } : {}),
       mcpGate: async (tool, input, signal) => {
         const wait = await ext.before?.(tool, signal);
@@ -433,7 +434,7 @@ export class Orchestrator {
       const handle = new TurnHandle();
       l.handle = handle;
       const resume = pm.session_id;
-      const spec = this.withExternal({ ...this.pmSpec(team, pm, resume ? prompt : this.bootstrap(team) + prompt, resume), env: bound?.env }, await this.external(team, 'pm'));
+      const spec = this.withExternal({ ...this.pmSpec(team, pm, resume ? prompt : this.bootstrap(team) + prompt, resume), env: bound?.env }, await this.external(team, 'pm', bound?.account.id));
       const res = await this.deps.runner.runTurn(spec, handle);
       l.handle = null;
       if (res.sessionId) store.updateAgent(pm.id, { session_id: res.sessionId });
@@ -691,7 +692,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
         provider, toolPreset: role.tools,
       });
       const turn = (resume: string | null, h: TurnHandle) => this.deps.runner.runTurn(specOf(resume), h);
-      const ext = provider === 'claude' ? await this.external(team, roleKey) : null;
+      const ext = provider === 'claude' ? await this.external(team, roleKey, bound?.account.id) : null;
       const turnX = (resume: string | null, h: TurnHandle) => (ext ? this.deps.runner.runTurn(this.withExternal(specOf(resume), ext), h) : turn(resume, h));
       let res = await turnX(sessionId, handle);
       // Codex 는 이어 쓸 대화를 못 찾으면 실패한다 → 한 번만 새 대화로 다시

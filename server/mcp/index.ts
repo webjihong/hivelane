@@ -21,6 +21,7 @@ import { detectAuth, ensureFresh, finishLogin, refreshNow, startLogin } from './
 const AUTH_FAIL = /(rejected the authorization header|\b401\b|unauthori[sz]ed|invalid[_ ]token|token (has )?expired|expired token|authentication required)/i;
 import { ghToken } from './gh.ts';
 import { classifyBrowser, hostOf, type BrowserHub } from './browser.ts';
+import { caiServer, classifyCai, type ClaudeAiDirectory } from './claudeai.ts';
 
 const log = logger('mcp');
 
@@ -43,6 +44,8 @@ export interface SessionAllow { items: Set<string>; conns: Set<string> }
 export type GateResult = { allow: true } | { allow: false; reason: string } | { ask: { service: string; label: string; connId: string; tool: string; cls: McpToolClass; grantKey: string; preview: string; /** 브라우저: 승인 카드에 붙일 지금 화면 스크린샷(주소) */ shot?: () => Promise<string | null>; session?: SessionAllow } };
 export interface SessionMcp {
   servers: Record<string, McpServerConfig>; allowed: string[]; note: string; gate: (tool: string, input: unknown) => GateResult;
+  /** claude.ai 계정 연결 중 claude-artifacts 를 켬 → 러너가 CLAUDE_CODE_ARTIFACT=1 · strict 끔 · 맥의 claude 로 띄운다 */
+  artifacts?: boolean;
   /** 도구 호출 전 비동기 확인(브라우저 차례 잡기) — 거절 이유 또는 null */
   before?: (tool: string, signal: AbortSignal) => Promise<string | null>;
   /** 도구 결과 확인: 인증 실패면 바로 갱신을 시도하고, 못 하면 「만료」로 표시해 모델에게 알릴 글 */
@@ -61,6 +64,8 @@ export class McpRegistry {
   /** redirect: 로그인 콜백 주소(맥 로컬) */
   /** 조직 브라우저(1-c) — 서버가 붙여 준다 */
   browser: BrowserHub | null = null;
+  /** claude.ai 계정 연결(조직별 연결마다 켜기) — 서버가 붙여 준다 */
+  cai: ClaudeAiDirectory | null = null;
   /**
    * 로컬 프록시(서버가 붙여 준다): 세션은 Hivelane 을 거쳐 MCP 서버에 붙고, 요청마다 지금 토큰을 넣는다.
    * 세션 시작 때 헤더를 고정하면 토큰이 바뀌거나(재로그인·갱신) 짧게 만료되면(Make 299초) 그 세션이 계속 실패한다.
@@ -336,7 +341,7 @@ export class McpRegistry {
    * 세션에 넣을 외부 MCP — 조직이 켠 연결 ∩ (팀이면 역할 권한 ≠ none · 총괄이면 「총괄도 사용」).
    * 토큰은 지금 키체인에서 읽는다. gate 는 PreToolUse 에서 도구마다 부른다.
    */
-  async forSession(w: Who, access: (service: string) => McpAccess): Promise<SessionMcp> {
+  async forSession(w: Who, access: (service: string) => McpAccess, accountId?: string | null): Promise<SessionMcp> {
     const servers: Record<string, McpServerConfig> = {};
     const allowed: string[] = [];
     const byKey = new Map<string, { row: ConnRow; access: McpAccess }>();
@@ -352,7 +357,21 @@ export class McpRegistry {
       allowed.push(`mcp__${key}`);
       byKey.set(key, { row: c, access: a });
     }
-    const names = [...byKey.values()].map((v) => `${v.row.label}(${v.row.service}${v.access === 'read' ? ', 읽기만' : ''})`);
+    // claude.ai 계정 연결: 조직이 연결마다 켠 것 ∩ 이 세션 계정에 있는 것(팀이면 역할 권한 「claudeai」)
+    let artifacts = false;
+    let caiNote = '';
+    const caiAccess: McpAccess = w.who === 'po' ? 'write' : access('claudeai');
+    if (this.cai && caiAccess !== 'none') {
+      const c = this.cai.forSession(w.orgId, w.who, accountId ?? null);
+      for (const it of c.items) {
+        const key = caiServer(it.key);
+        if (it.builtin) { artifacts = true; } else servers[key] = c.servers[key]!;
+        allowed.push(`mcp__${key}`);
+        byKey.set(key, { row: { id: `cai:${it.key}`, service: 'claudeai', label: it.builtin ? it.name : `claude.ai ${it.name}`, transport: 'claudeai', url: it.url, command: null, args: '[]', auth: 'none', oauth_meta: '{}', account_name: null, secret_set: 1, status: 'ok', status_note: null, tool_count: it.tools, tools: '[]', checked_at: null, created_at: '', updated_at: '' }, access: caiAccess });
+      }
+      if (c.missing.length) caiNote = `\n- 켜져 있지만 이 AI 계정에서 쓸 수 없는 claude.ai 연결: ${c.missing.join(', ')} — 이 계정의 claude.ai 에 그 연결이 없거나 로그인이 필요하다. 필요하면 사용자에게 「설정 › 연결 › claude.ai 계정 연결」 확인을 부탁한다.`;
+    }
+    const names = [...byKey.values()].map((v) => `${v.row.label}(${v.row.service === 'claudeai' ? 'claude.ai 계정 연결' : v.row.service}${v.access === 'read' ? ', 읽기만' : ''})`);
     // 만료·로그인 필요인 연결은 넣지 않고, 사용자에게 다시 로그인을 부탁하라고 알린다
     const expired = this.orgConnections(w.orgId).filter((c) => (c.status === 'expired' || c.status === 'needs-login') && !byKey.has(serverKey(c)));
     const expiredNote = expired.length ? `\n- 만료된 연결: ${expired.map((c) => c.label).join(', ')} — 쓰지 못한다. 그 연결이 필요하면 사용자에게 「설정 › 연결에서 다시 로그인」을 부탁한다.` : '';
@@ -376,7 +395,7 @@ export class McpRegistry {
     const after = async (tool: string, response: unknown): Promise<string | null> => {
       const m = tool.match(/^mcp__(.+?)__/);
       const hit = m ? byKey.get(m[1]!) : undefined;
-      if (!hit) return null;
+      if (!hit || hit.row.service === 'claudeai') return null;
       const text = typeof response === 'string' ? response : JSON.stringify(response ?? '');
       if (!AUTH_FAIL.test(text)) return null;
       return this.authFailed(hit.row);
@@ -386,7 +405,7 @@ export class McpRegistry {
       const r = await this.browser.acquire(w.orgId, holder, signal);
       return r.ok ? null : r.reason;
     };
-    return { servers, allowed, note: note + expiredNote, gate, before, after };
+    return { servers, allowed, note: note + expiredNote + caiNote, gate, before, after, artifacts };
   }
 
   /** 도구 호출이 인증 실패로 돌아옴: 갱신 토큰이 있으면 바로 갱신, 아니면 「만료」로 표시 */
@@ -425,7 +444,7 @@ export class McpRegistry {
     const name = m[2]!;
     // 카탈로그 서비스는 늘 지금 규칙으로(예전 연결 시험 때 저장한 분류가 낡았을 수 있음) · 직접 추가만 저장한 분류(도구 annotations) 사용
     const known = hit.row.service === 'custom' ? parseJson<{ name: string; cls: McpToolClass }[]>(hit.row.tools, []).find((t) => t.name === name)?.cls : undefined;
-    const cls = known ?? classifyTool(hit.row.service, name);
+    const cls = hit.row.service === 'claudeai' ? classifyCai(name) : known ?? classifyTool(hit.row.service, name);
     const grantKey = `${hit.row.id}:${name}`;
     const preview = truncate(redact(JSON.stringify(input ?? {})), 600);
     if (cls === 'read') { this.record(w, hit.row.id, name, cls, 'auto', input); return { allow: true }; }

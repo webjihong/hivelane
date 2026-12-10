@@ -198,11 +198,13 @@ export class PoAgent {
       const bound = this.deps.accounts?.bind(agent.id, this.org()?.po_account ?? store.getSettings().poAccount);
       const resume = bound?.reset ? null : agent.session_id;
       // 외부 연결: 조직이 켜고 「총괄도 사용」인 것만. 읽기는 바로, 쓰기는 매번 사용자 허락(카드)
-      const ext = this.deps.mcp ? await this.deps.mcp.reg.forSession({ orgId: this.orgId, teamId: null, who: 'po' }, () => 'write').catch(() => null) : null;
-      const extNote = ext && Object.keys(ext.servers).length ? `${ext.note}\n- 총괄은 기본으로 읽기만 한다. 쓰기(보내기·만들기·고치기)는 할 때마다 사용자 허락 카드가 뜬다. 쓰기가 많은 일은 팀에 맡긴다.` : '';
+      const ext = this.deps.mcp ? await this.deps.mcp.reg.forSession({ orgId: this.orgId, teamId: null, who: 'po' }, () => 'write', bound?.account.id).catch(() => null) : null;
+      const hasExt = !!ext && (Object.keys(ext.servers).length > 0 || !!ext.artifacts);
+      const extNote = hasExt && ext ? `${ext.note}\n- 총괄은 기본으로 읽기만 한다. 쓰기(보내기·만들기·고치기)는 할 때마다 사용자 허락 카드가 뜬다. 쓰기가 많은 일은 팀에 맡긴다.` : '';
       const res = await this.deps.runner.runTurn({
         agent: store.poAgent(this.orgId)!, team: null, prompt: resume ? prompt : this.bootstrap() + prompt, cwd: this.workDir(), systemAppend: prompted + extNote,
-        ...(ext && Object.keys(ext.servers).length ? { mcpGate: (tool: string, input: unknown, signal: AbortSignal) => this.gateExternal(ext, tool, input, signal), ...(ext.after ? { mcpAfter: ext.after } : {}) } : {}),
+        ...(ext?.artifacts ? { claudeArtifacts: true } : {}),
+        ...(ext && hasExt ? { mcpGate: (tool: string, input: unknown, signal: AbortSignal) => this.gateExternal(ext, tool, input, signal), ...(ext.after ? { mcpAfter: ext.after } : {}) } : {}),
         allowedTools: ['Read', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', ...PO_TOOL_NAMES, ...(ext?.allowed ?? [])], additionalDirectories: [...projects.map((p) => p.path), cfg.uploadsDir], writableRoots: [this.workDir()],
         blockedPatterns: [...PO_GIT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY,
         mcpServers: { hivelane: poMcpServer(impl), ...(ext?.servers ?? {}) }, toolsImpl: impl, settingSources: [], resume, env: bound?.env, label: 'PO', priority: 'urgent', standing: true,
