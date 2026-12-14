@@ -525,11 +525,21 @@ export interface OrgMigrationDraft {
   migrated: boolean;
 }
 
+/** 일하는 중인 총괄의 지금 상태(화면 「생각 중」 옆) */
+export interface PoActivity {
+  since: string;
+  /** 총괄이 report_progress 로 알린 것 */
+  progress: { doing: string; eta_min: number | null; at: string } | null;
+  /** 지금 단계(도구 호출 기록) */
+  step: string | null;
+  /** 최근 행동(도구·중간 글·대기) */
+  recent: { at: string; kind: string; text: string }[];
+}
 export interface StateSnapshot {
   /** 조직 목록(보관 제외) · 화면은 고른 조직의 것만 보여 준다 */
   orgs?: OrgView[];
   /** 조직별 안 읽은 총괄 답 · 일하는 중 여부 */
-  poByOrg?: Record<string, { unread: number; busy: boolean }>;
+  poByOrg?: Record<string, { unread: number; busy: boolean; /** 일하는 중이면 지금 상태 */ activity?: PoActivity | null }>;
   /** 조직별 팀 CPU(%)·메모리(MB) 합계 */
   orgUsage?: Record<string, { cpu: number; rss: number }>;
   /** 조직별 끝난 팀 수 · 정리 거리 */

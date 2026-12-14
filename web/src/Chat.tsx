@@ -5,9 +5,9 @@ import { poDraftKey } from './drafts.ts';
 import { ApprovalBatch, McpActionButton } from './Connections.tsx';
 import { ProgressStrip } from './Progress.tsx';
 import { FinishTeamButton } from './Reopen.tsx';
-import type { ChatView, Model, Priority, ProposalView, RunMode, StateSnapshot, TemplateRole } from '../../shared/types.ts';
+import type { ChatView, PoActivity, Model, Priority, ProposalView, RunMode, StateSnapshot, TemplateRole } from '../../shared/types.ts';
 import { MODEL_LABEL } from './art.ts';
-import { act, api, chat, currentOrg, proposalOutcome, refreshChat, refreshState, useBox } from './store.ts';
+import { act, api, chat, clock, currentOrg, proposalOutcome, refreshChat, refreshState, useBox } from './store.ts';
 import { MODE_LABEL, RichText, hhmm, safeHref } from './ui.tsx';
 import { KnowledgeDrawer } from './Knowledge.tsx';
 import { ChatInput } from './ChatInput.tsx';
@@ -167,7 +167,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
       <div className="chat-h">
         <a href="#list" className="tc-back" aria-label={t('채널 목록')}>←</a>
         <span className={`sdot ${snap.poBusy ? 'run' : 'idle'}`} />
-        <div className="tc-title"><h1>{t('총괄')}</h1><div className="tc-sub">{snap.poBusy ? t('생각 중…') : t('대기 · 지시하면 깨어남')} · {t('팀 구성·진행 확인·맥 진단')}</div></div>
+        <div className="tc-title"><h1>{t('총괄')}</h1><div className="tc-sub">{snap.poBusy ? (snap.poByOrg?.[org]?.activity?.progress?.doing ?? t('생각 중…')) : t('대기 · 지시하면 깨어남')} · {t('팀 구성·진행 확인·맥 진단')}</div></div>
         <button className="btn kn-btn" type="button" onClick={() => setKn(true)}>{t('배운 것 {n}', { n: snap.knowledgeCount })}</button>
       </div>
       <ProgressStrip teams={snap.teams} />
@@ -178,7 +178,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
       <div className="chat-body" ref={bodyRef} onScroll={sb.onScroll}>
         {rows.length === 0 && <div className="c ev">{t('총괄에게 할 일을 지시하거나 진행 상황을 물어보세요. 총괄이 팀 구성을 제안하면 여기서 승인합니다.')}</div>}
         <QuoteSelect>{rows.map((c) => <Row key={c.id} c={c} snap={snap} outcome={outcome} />)}</QuoteSelect>
-        {snap.poBusy && <div className="c po thinking">{t('생각 중')} <span className="typing"><span /><span /><span /></span></div>}
+        {snap.poBusy && <Thinking a={snap.poByOrg?.[org]?.activity ?? null} />}
       </div>
       <NewBelow show={sb.newBelow} onClick={sb.jump} />
       </div>
@@ -189,5 +189,38 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
     </section>
     </PurgeScope>
     </QuoteKey.Provider>
+  );
+}
+
+/** 경과 시간 「3분 12초」 */
+export function elapsed(fromIso: string, now: number): string {
+  const s = Math.max(0, Math.floor((now - Date.parse(fromIso)) / 1000));
+  return s < 60 ? t('{s}초', { s }) : t('{m}분 {s}초', { m: Math.floor(s / 60), s: s % 60 });
+}
+
+/** 총괄이 일하는 중: 무엇을 하는지(총괄이 알린 진행) · 경과 · 남은 예상 · 지금 단계 · 최근 행동 */
+function Thinking({ a }: { a: PoActivity | null }) {
+  const now = useBox(clock);
+  const [open, setOpen] = useState(false);
+  if (!a) return <div className="c po thinking">{t('생각 중')} <span className="typing"><span /><span /><span /></span></div>;
+  const p = a.progress;
+  // 예상은 알린 시각부터 줄여 보여 준다(넘으면 「예상보다 늦어짐」)
+  const left = p?.eta_min != null ? p.eta_min - (now - Date.parse(p.at)) / 60_000 : null;
+  const step = a.step && a.step !== t('생각 중') ? a.step : null;
+  return (
+    <div className="c po thinking po-act" role="status" aria-live="polite">
+      <div className="po-act-h">
+        <span>{p ? p.doing : t('생각 중')}</span> <span className="typing"><span /><span /><span /></span>
+        <span className="po-act-t">{elapsed(a.since, now)}{left != null ? ` · ${left > 0.5 ? t('남은 예상 약 {n}분', { n: Math.max(1, Math.round(left)) }) : t('예상보다 늦어짐')}` : ''}</span>
+      </div>
+      {step && <div className="po-act-step">{t('지금: {step}', { step })}</div>}
+      {!p && (now - Date.parse(a.since)) > 60_000 && <div className="po-act-note">{t('총괄이 아직 진행을 알리지 않았습니다 — 아래는 최근 행동입니다')}</div>}
+      {a.recent.length > 0 && (
+        <>
+          <button type="button" className="linkish small" onClick={() => setOpen((v) => !v)}>{open ? t('최근 행동 접기') : t('최근 행동 {n}개', { n: a.recent.length })} {open ? '▴' : '▾'}</button>
+          {open && <ul className="po-act-list">{a.recent.map((r, i) => <li key={i}><span className="mono">{hhmm(r.at)}</span> {r.kind === 'text' ? '💬' : r.kind === 'wait' ? '⏳' : r.kind === 'denied' ? '⛔' : '🔧'} {r.text}</li>)}</ul>}
+        </>
+      )}
+    </div>
   );
 }

@@ -1,4 +1,12 @@
 export default {
+  '남은 예상 약 {n}분': 'about {n} min left',
+  '예상보다 늦어짐': 'taking longer than expected',
+  '총괄이 아직 진행을 알리지 않았습니다 — 아래는 최근 행동입니다': 'The Lead hasn\'t reported progress yet — recent actions below',
+  '최근 행동 접기': 'Hide recent actions',
+  '최근 행동 {n}개': '{n} recent actions',
+  '{s}초': '{s}s',
+  '{m}분 {s}초': '{m}m {s}s',
+  '지금: {step}': 'Now: {step}',
   '팀들 지금 어디까지 했어?': 'How far along are the teams?',
   '어제 바뀐 파일 알려줘': 'What files changed yesterday?',
   '예산은 0보다 큰 숫자여야 합니다': 'Budget must be a number greater than 0',

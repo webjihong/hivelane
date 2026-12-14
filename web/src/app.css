@@ -95,6 +95,12 @@ code { font-family: var(--font-mono); font-size: .92em; background: var(--surfac
 .c.user p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .c.po p { overflow-wrap: anywhere; }
 .c.thinking { color: var(--muted); }
+.po-act { display: flex; flex-direction: column; gap: 4px; max-width: min(640px, 92%); }
+.po-act-h { color: var(--fg); }
+.po-act-t { margin-left: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.po-act-step, .po-act-note { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.po-act-list { margin: 0; padding-left: 4px; list-style: none; font-size: 12px; color: var(--muted); }
+.po-act-list li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-title { font-size: 13px; }
 .pr-brief summary { font-size: 12px; color: var(--accent); cursor: pointer; }
 .pr-brief .prompt { margin-top: 6px; max-height: 240px; }

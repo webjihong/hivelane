@@ -1,4 +1,5 @@
 import { VERSION } from '../version.ts';
+import type { PoActivity } from '../../shared/types.ts';
 import { mkdirSync } from 'node:fs';
 import { createSdkMcpServer, tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
@@ -70,7 +71,7 @@ export interface PoTools {
   terminalList(): string; terminalRead(id: string, lines?: number): string; terminalCheck(target: string, command: string): Promise<string>; terminalType(id: string, text: string): string;
   gitCleanup(p: { project: string; ids: string[]; discard_changes?: boolean; reason: string }): Promise<string>;
   finishTeam(teamId: string): string;
-  sendToTeam(teamId: string, msg: string): string; approvePermission(teamId: string, reason: string, scope: 'once' | 'task'): Promise<string>; denyPermission(teamId: string, reason: string): Promise<string>; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; archiveTeam(teamId: string, reason: string): Promise<string>;
+  sendToTeam(teamId: string, msg: string): string; approvePermission(teamId: string, reason: string, scope: 'once' | 'task'): Promise<string>; denyPermission(teamId: string, reason: string): Promise<string>; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; reportProgress(doing: string, etaMin?: number | null): string; archiveTeam(teamId: string, reason: string): Promise<string>;
 }
 
 export class PoAgent {
@@ -79,6 +80,10 @@ export class PoAgent {
   private eventTimer: NodeJS.Timeout | null = null;
   private handle: TurnHandle | null = null;
   busy = false;
+  /** 이번 턴 시작 시각(화면 「생각 중 · n분」) */
+  private busySince: string | null = null;
+  /** 이번 턴에 총괄이 알린 진행(report_progress) */
+  private progress: { doing: string; eta_min: number | null; at: string } | null = null;
   /** 터미널(서버 index 에서 넣는다) — 총괄이 보고·읽기 전용 점검·입력만 */
   terminals: TerminalManager | null = null;
   /** 이번 총괄 턴에 사용자 메시지가 있는가(직속 팀 생성·종료는 사용자가 시킨 턴에만) */
@@ -86,6 +91,22 @@ export class PoAgent {
   /** 이번 턴에 받은 다른 조직 요청(이 턴에 팀에 맡기면 결과가 그 조직으로 자동 회신된다) */
   private fwd: XorgLink | null = null;
   private cancelled = false;
+
+  /**
+   * 일하는 중인 총괄의 지금 상태(화면 「생각 중」 옆): 시작 시각 · 총괄이 알린 진행(무엇·예상 분) · 지금 단계 · 최근 행동 몇 개.
+   * 총괄이 진행을 알리지 않아도 도구 호출 기록으로 무엇을 하는지 보인다.
+   */
+  activity(): PoActivity | null {
+    if (!this.busy || !this.busySince) return null;
+    const agent = this.deps.store.poAgent(this.orgId);
+    const rows = agent ? this.deps.store.db.prepare("SELECT kind, name, body, created_at FROM agent_events WHERE agent_id = ? AND created_at >= ? AND kind IN ('tool_use', 'text', 'wait', 'denied') ORDER BY id DESC LIMIT 4").all(agent.id, this.busySince) as { kind: string; name: string | null; body: string; created_at: string }[] : [];
+    return {
+      since: this.busySince,
+      progress: this.progress,
+      step: agent?.current_step ?? null,
+      recent: rows.reverse().map((r) => ({ at: r.created_at, kind: r.kind, text: truncate((r.body.split('\n')[0] ?? '').trim(), 140) })),
+    };
+  }
 
   /** 이 총괄이 맡은 조직 */
   readonly orgId: string;
@@ -191,6 +212,8 @@ export class PoAgent {
     const fe = [...events].reverse().find((e) => e.type === 'forward');
     if (fe) { const p = parseJson<Record<string, unknown>>(fe.payload, {}); this.fwd = { from: String(p.from ?? ''), from_name: String(p.from_name ?? ''), asked: String(p.message ?? ''), at: new Date().toISOString() }; } else this.fwd = null;
     this.busy = true;
+    this.busySince = new Date().toISOString();
+    this.progress = null;
     bus.changed('po');
     const handle = new TurnHandle();
     this.handle = handle;
@@ -256,6 +279,8 @@ export class PoAgent {
       this.chat({ role: 'event', body: st('총괄 오류: {err}', { err: e instanceof Error ? e.message : String(e) }), tone: 'warn' });
     } finally {
       this.busy = false;
+      this.busySince = null;
+      this.progress = null;
       this.userTurn = false;
       this.fwd = null;
       this.handle = null;
@@ -558,12 +583,17 @@ ${chat}
         if (t1.state === 'paused' || t1.state === 'waiting_human') return `재개하지 못했다: 지금 상태 ${t1.state}${t1.paused_reason ? `(${t1.paused_reason})` : ''}.`;
         return `재개했다(지금 상태 ${t1.state}).`;
       },
+      reportProgress: (doing, etaMin) => {
+        this.progress = { doing: truncate(doing.trim(), 200), eta_min: etaMin ?? null, at: new Date().toISOString() };
+        bus.changed('po');
+        return '화면 「생각 중」 옆에 표시했다. 단계가 바뀌면 다시 알린다.';
+      },
       pinTeam: (teamId, on) => { if (!this.own(teamId)) return OTHER; orch.pin(teamId, on, 'agent'); return on ? '멈추지 않음으로 설정했다.' : '해제했다.'; },
     };
   }
 }
 
-const PO_TOOL_NAMES = ['list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'forward_to_org', 'finish_team'].map((n) => `mcp__hivelane__${n}`);
+const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'forward_to_org', 'finish_team'].map((n) => `mcp__hivelane__${n}`);
 
 /** 총괄의 Bash 는 진단·조회용. 프로세스 종료·시스템 변경은 사람 몫. */
 /** 총괄은 어느 브랜치든 PR 만들기·병합·고치기·닫기를 할 수 있다. 저장소·릴리스 만들기·지우기는 계속 막는다 */
@@ -624,6 +654,10 @@ function poMcpServer(impl: PoTools) {
     T('archive_team', '업무 팀을 「끝난 팀」으로 보낸다(보관). 끝남·실패·멈춤·대기·사람 확인 상태의 업무 팀만 된다(일하는 팀·직속 팀은 안 됨). worktree 가 남아 있으면 변경을 패치로 남기고 정리한다(브랜치는 남김). 사용자가 이 대화에서 그 팀을 닫으라고(끝내라·목록에서 빼라·보관하라) 했을 때만 쓴다. 일을 끝내려고 멈춤·재개를 우회하지 말 것.', { team_id: z.string(), reason: z.string().describe('사용자가 닫으라고 한 말과 이유') }, async (a) => text(await impl.archiveTeam(a.team_id, a.reason))),
     T('pause_team', '팀을 멈춘다(근거 필요)', { team_id: z.string(), reason: z.string() }, async (a) => text(await impl.pauseTeam(a.team_id, a.reason))),
     T('resume_team', '멈춘 팀을 재개', { team_id: z.string() }, async (a) => text(await impl.resumeTeam(a.team_id))),
+    T('report_progress', '지금 무엇을 하는지·얼마나 걸릴지 사용자 화면(「생각 중」 옆)에 알린다. 도구를 여러 번 쓰거나 1분 넘게 걸릴 일은 시작하자마자, 그 뒤 단계가 바뀔 때마다 부른다. 대화에 글은 남지 않는다', {
+      doing: z.string().min(2).max(200).describe('지금 하는 일 한 줄(예: 「#47 커밋 8개의 DB 변경 확인 중」)'),
+      eta_min: z.number().min(0).max(600).optional().describe('남은 예상 분(AI 기준)'),
+    }, async (a) => text(impl.reportProgress(a.doing, a.eta_min ?? null))),
     T('pin_team', '「멈추지 않음」 설정/해제', { team_id: z.string(), on: z.boolean() }, async (a) => text(impl.pinTeam(a.team_id, a.on))),
     T('terminal_list', '사용자의 터미널: 그룹·저장된 서버(SSH·터널)·열린 터미널(id·접속 대상·폴더·실행 중 여부). 서버 상태·로그 질문엔 먼저 이것', {}, async () => text(impl.terminalList())),
     T('terminal_read', '열린 터미널의 최근 출력(글자만). 사용자가 터미널에 띄워 둔 로그·에러를 볼 때', { terminal_id: z.string(), lines: z.number().int().min(1).max(2000).optional() }, async (a) => text(impl.terminalRead(a.terminal_id, a.lines))),

@@ -1,3 +1,4 @@
+import type { PoActivity } from '../../shared/types.ts';
 /**
  * 조직마다 총괄(PoAgent) 하나. 사용자 말·취소는 고른 조직의 총괄에게, 팀 사건은 팀이 속한 조직의 총괄에게 간다.
  * 자원 엔진·AI 계정·알림 채널은 공통이고, 총괄 대화·세션·기억·검색 범위만 조직별이다.
@@ -37,6 +38,7 @@ export class PoHub {
   /** 어느 총괄이든 일하는 중인가(서버 재시작 판단용) */
   get busy(): boolean { return [...this.agents.values()].some((a) => a.busy); }
   busyOf(orgId: string): boolean { return this.agents.get(orgId)?.busy ?? false; }
+  activityOf(orgId: string): PoActivity | null { return this.agents.get(orgId)?.activity() ?? null; }
 
   set terminals(t: TerminalManager | null) { this.term = t; for (const a of this.agents.values()) a.terminals = t; }
 
