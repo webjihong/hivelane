@@ -23,18 +23,7 @@ export function orgNeeds(snap: StateSnapshot, orgId: string): number {
 export function OrgRail({ full }: { full: StateSnapshot }) {
   const cur = useBox(currentOrg);
   const orgs = full.orgs ?? [];
-  useEffect(() => {
-    if (orgs.length < 2) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      const n = Number(e.key);
-      if (!Number.isInteger(n) || n < 1 || n > orgs.length) return;
-      e.preventDefault();
-      switchOrg(orgs[n - 1]!.id);
-    };
-    addEventListener('keydown', onKey);
-    return () => removeEventListener('keydown', onKey);
-  }, [orgs.map((o) => o.id).join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ⌘1~9 조직 전환은 단축키(설정 › 단축키 · Shortcuts.tsx)가 처리
   if (orgs.length < 2) return null;
   return (
     <div className="org-rail" role="tablist" aria-label={t('조직')}>

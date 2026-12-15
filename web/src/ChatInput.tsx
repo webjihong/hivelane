@@ -15,7 +15,9 @@ function toBase64(f: Blob): Promise<string> {
  * 지시·질문 입력칸: Enter 보내기 · Shift+Enter 줄바꿈 · Esc/취소로 진행 중인 응답 취소 ·
  * 이미지 붙여넣기·끌어놓기·첨부(에이전트가 Read 도구로 본다).
  */
-export function ChatInput({ placeholder, label, button = t('보내기'), working = false, onSend, onCancel, cancelLabel = t('취소'), draftKey }: {
+export function ChatInput({ placeholder, label, button = t('보내기'), working = false, onSend, onCancel, cancelLabel = t('취소'), draftKey, typeTarget = false }: {
+  /** AI 탭에서 아무 글자나 치면 이 입력창으로(typeToInput.ts) */
+  typeTarget?: boolean;
   placeholder: string; label: string; button?: string; working?: boolean; /** 이 값별로 쓰다 만 글을 남긴다(예: 'po', 'team:<id>') */ draftKey?: string;
   onSend: (text: string) => Promise<boolean>; onCancel?: () => Promise<unknown>; cancelLabel?: string;
 }) {
@@ -102,7 +104,7 @@ export function ChatInput({ placeholder, label, button = t('보내기'), working
       )}
       <div className="ci-row">
         <div className="ci-box">
-          <textarea ref={ta} rows={1} value={text} placeholder={placeholder} aria-label={label} onChange={(e) => { setText(e.target.value); grow(); }} onKeyDown={onKey} onPaste={onPaste} />
+          <textarea ref={ta} rows={1} value={text} placeholder={placeholder} aria-label={label} {...(typeTarget ? { 'data-type-target': '' } : {})} onChange={(e) => { setText(e.target.value); grow(); }} onKeyDown={onKey} onPaste={onPaste} />
           <button type="button" className="ci-clip" title={t('이미지 첨부 (붙여넣기·끌어놓기도 됨)')} aria-label={t('이미지 첨부')} onClick={() => file.current?.click()}>
             <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </button>

@@ -14,6 +14,7 @@ import { Templates } from './Templates.tsx';
 import { lastTerminalHash, TermMain, TermSidebar } from './Terminals.tsx';
 import { api, conn, currentOrg, openAgent, route, scopeSnap, setOrg, snapshot, toasts, useBox, type Route } from './store.ts';
 import { RestartBanner } from './RestartBanner.tsx';
+import { ShortcutHost, ShortcutSettings } from './Shortcuts.tsx';
 import { SuperBanner, OrgRail, OrgSettings, OrgsOverview, OtherOrgsNote } from './Orgs.tsx';
 import { t } from './i18n.ts';
 
@@ -78,7 +79,7 @@ function BottomNav({ snap, r }: { snap: StateSnapshot; r: Route }) {
 
 const SET_TABS: [string, string, string][] = [
   ['display', t('화면'), '#settings/display'], ['orgs', t('조직'), '#settings/orgs'], ['engine', t('총괄·엔진'), '#settings'], ['accounts', t('AI 계정'), '#settings/accounts'], ['images', t('이미지 생성(Codex)'), '#settings/images'], ['connections', t('연결@설정'), '#settings/connections'], ['projects', t('프로젝트@목록'), '#settings/projects'], ['standing', t('직속 팀@목록'), '#settings/standing'],
-  ['templates', t('팀 템플릿'), '#templates'], ['notify', t('알림'), '#settings/notify'], ['remote', t('원격 접속'), '#settings/remote'], ['search', t('검색'), '#settings/search'], ['storage', t('저장 공간'), '#settings/storage'], ['backup', t('백업'), '#settings/backup'],
+  ['templates', t('팀 템플릿'), '#templates'], ['notify', t('알림'), '#settings/notify'], ['remote', t('원격 접속'), '#settings/remote'], ['search', t('검색'), '#settings/search'], ['storage', t('저장 공간'), '#settings/storage'], ['backup', t('백업'), '#settings/backup'], ['keys', t('단축키'), '#settings/keys'],
 ];
 /** 설정: 왼쪽 탭(휴대폰은 위쪽 가로) + 구역 하나 */
 function SettingsLayout({ cur, children }: { cur: string; children: ReactElement }) {
@@ -142,7 +143,8 @@ export function App() {
   const term = r.name === 'terminal';
   const showList = mobile && (r.name === 'home' || r.name === 'list' || (term && !r.id));
   let main: ReactElement;
-  if (r.name === 'settings' && r.tab === 'orgs') main = <div className="page"><SettingsLayout cur="orgs"><OrgSettings snap={snap} full={full} ro={snap.access === 'remote'} /></SettingsLayout></div>;
+  if (r.name === 'settings' && r.tab === 'keys') main = <div className="page"><SettingsLayout cur="keys"><ShortcutSettings ro={snap.access === 'remote'} /></SettingsLayout></div>;
+  else if (r.name === 'settings' && r.tab === 'orgs') main = <div className="page"><SettingsLayout cur="orgs"><OrgSettings snap={snap} full={full} ro={snap.access === 'remote'} /></SettingsLayout></div>;
   else if (r.name === 'settings') { const tab = (['projects', 'standing', 'notify', 'remote', 'search', 'storage', 'display', 'accounts', 'backup', 'images', 'connections'].includes(r.tab ?? '') ? r.tab : 'engine') as SettingsTab; main = <div className="page"><SettingsLayout cur={tab}><Settings snap={snap} tab={tab} /></SettingsLayout></div>; }
   else if (r.name === 'orgs') main = <div className="page"><OrgsOverview full={full} /></div>;
   else if (r.name === 'templates') main = <div className="page"><SettingsLayout cur="templates"><Templates snap={snap} /></SettingsLayout></div>;
@@ -158,6 +160,7 @@ export function App() {
     <>
       <div className={`app${mobile ? ' m' : ' has-rail'}${showList ? ' m-list' : ''}${term ? ' is-term' : ''}`}>
         {!mobile && <Rail snap={snap} full={full} r={r} />}
+        {!mobile && <ShortcutHost full={full} snap={snap} />}
         {(!mobile || showList) && (term ? <TermSidebar snap={snap} cur={r.id} /> : <Sidebar snap={snap} />)}
         {!showList && <main className="app-main"><RestartBanner snap={full} /><SuperBanner full={full} org={org} />{mobile && r.name !== 'po' && r.name !== 'team' && !term && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
       </div>

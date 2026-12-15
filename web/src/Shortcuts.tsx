@@ -1,0 +1,161 @@
+/**
+ * 단축키 화면들: 앱 전역 처리(ShortcutHost) · 도움말 창(⌘/ 또는 ?) · 설정 › 단축키(목록·검색·바꾸기·겹침 경고·기본값).
+ */
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { StateSnapshot } from '../../shared/types.ts';
+import { isActiveTask, isStandingCh } from './chan.ts';
+import { t } from './i18n.ts';
+import { switchOrg } from './store.ts';
+import { act, api, go, route, toast, useBox } from './store.ts';
+import { lastTerminalHash } from './Terminals.tsx';
+import { sendTo } from './termTools.tsx';
+import { Section } from './ui.tsx';
+import { redirectTyping } from './typeToInput.ts';
+import { allDefs, comboOf, conflictOf, DEFAULTS, dispatchKey, dynamicDefs, keysOf, onShortcut, overrides, prettyKey, resetKeys, setKeys, type ShortcutDef, type ShortcutGroup } from './shortcuts.ts';
+
+const GROUP_LABEL: Record<ShortcutGroup, string> = { general: '일반', ai: 'AI(총괄·팀·조직)', terminal: '터미널', snippet: '명령 조각', script: '스크립트' };
+const label = (d: ShortcutDef) => (d.id.startsWith('org.') ? t('조직 {n}로 전환', { n: d.id.slice(4) }) : d.group === 'snippet' || d.group === 'script' ? d.label : t(d.label));
+
+/** 앱에 한 번: 전역 키 처리 + 화면 이동 동작 + 명령 조각·스크립트 항목 */
+export function ShortcutHost({ full, snap }: { full: StateSnapshot; snap: StateSnapshot }) {
+  const [help, setHelp] = useState(false);
+  const r = useBox(route);
+  // 전역 키: 단축키 → 아니면 AI 탭에서 글자를 대화 입력창으로(터미널 화면 제외)
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { if (dispatchKey(e)) return; const rr = route.get(); redirectTyping(e, rr.name === 'po' || rr.name === 'team'); };
+    addEventListener('keydown', h, true);
+    return () => removeEventListener('keydown', h, true);
+  }, []);
+
+  // 명령 조각·스크립트: 항목마다 키를 정할 수 있게(기본 없음)
+  const snippets = full.terminals?.snippets ?? [];
+  const scripts = full.scripts ?? [];
+  const dynKey = snippets.map((s) => `${s.id}:${s.name}`).join('|') + '#' + scripts.map((s) => `${s.id}:${s.name}`).join('|');
+  useEffect(() => {
+    dynamicDefs.set([
+      ...snippets.map((s) => ({ id: `snippet:${s.id}`, group: 'snippet' as const, label: s.name, keys: [] })),
+      ...scripts.map((s) => ({ id: `script:${s.id}`, group: 'script' as const, label: `${s.name}${s.project_name ? ` · ${s.project_name}` : ''}`, keys: [] })),
+    ]);
+  }, [dynKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const orgs = full.orgs ?? [];
+    const teamIds = [...snap.teams.filter(isStandingCh), ...snap.teams.filter(isActiveTask)].map((x) => x.id);
+    const stepTeam = (d: number) => {
+      const cur = r.name === 'team' ? teamIds.indexOf(r.id) : -1;
+      const next = teamIds[(cur + d + teamIds.length) % Math.max(1, teamIds.length)];
+      if (next) go(`#team-${next}`);
+    };
+    const offs = [
+      onShortcut('help', () => setHelp((v) => !v)),
+      onShortcut('nav.now', () => go('#now')),
+      onShortcut('nav.lead', () => go('#po')),
+      onShortcut('nav.settings', () => go('#settings')),
+      onShortcut('nav.switch', () => go(r.name === 'terminal' ? '#now' : lastTerminalHash())),
+      onShortcut('team.next', () => stepTeam(1)),
+      onShortcut('team.prev', () => stepTeam(-1)),
+      ...orgs.slice(0, 9).map((o, i) => onShortcut(`org.${i + 1}`, () => { if (orgs.length > 1) switchOrg(o.id); })),
+      ...snippets.map((s) => onShortcut(`snippet:${s.id}`, () => {
+        if (r.name !== 'terminal' || !r.id) { toast(t('터미널 화면에서 쓰는 단축키입니다'), 'info'); return; }
+        if (/\{[\w가-힣.-]+\}/.test(s.command)) { toast(t('「{name}」 은 채울 값이 있어 명령 조각 창에서 실행하세요', { name: s.name }), 'info'); return; }
+        void sendTo(r.id, s.command + (s.run ? '\r' : '')).then(() => toast(s.run ? t('「{name}」 실행', { name: s.name }) : t('「{name}」 입력 — Enter 로 실행', { name: s.name }), 'good'));
+      })),
+      ...scripts.map((s) => onShortcut(`script:${s.id}`, () => {
+        if (s.confirm && !confirm(t('「{name}」 스크립트를 실행할까요?', { name: s.name }))) return;
+        void act(() => api(`/api/scripts/${s.id}/run`, 'POST', {}), t('「{name}」 실행', { name: s.name }));
+      })),
+    ];
+    return () => offs.forEach((f) => f());
+  }, [r, full.orgs, snap.teams, dynKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return help ? <HelpModal orgCount={(full.orgs ?? []).length} onClose={() => setHelp(false)} /> : null;
+}
+
+/** 단축키 도움말 창 */
+function HelpModal({ onClose, orgCount }: { onClose: () => void; orgCount: number }) {
+  useBox(overrides);
+  useBox(dynamicDefs);
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, [onClose]);
+  // 조직 전환은 있는 조직 수만큼만(하나뿐이면 안 보임)
+  const defs = allDefs().filter((d) => keysOf(d.id).length && !(d.id.startsWith('org.') && (orgCount < 2 || Number(d.id.slice(4)) > orgCount)));
+  const groups = (Object.keys(GROUP_LABEL) as ShortcutGroup[]).map((g) => [g, defs.filter((d) => d.group === g)] as const).filter(([, l]) => l.length);
+  return createPortal(
+    <>
+      <div className="scrim" onClick={onClose} />
+      <div className="modal kb-help" role="dialog" aria-label={t('단축키')}>
+        <div className="drawer-h"><h2>{t('단축키')}</h2><span className="muted small">{t('바꾸기: 설정 › 단축키')}</span><button className="btn" type="button" onClick={onClose}>{t('닫기')}</button></div>
+        <div className="modal-b kb-cols">
+          {groups.map(([g, l]) => (
+            <div key={g}><h3>{t(GROUP_LABEL[g])}</h3>{l.map((d) => <div key={d.id} className="kb-row"><span>{label(d)}</span><span>{keysOf(d.id).map((k) => <kbd key={k}>{prettyKey(k)}</kbd>)}</span></div>)}</div>
+          ))}
+          <div><h3>{t('입력')}</h3>
+            <div className="kb-row"><span>{t('AI 화면에서 아무 글자 → 입력창으로')}</span><span /></div>
+            <div className="kb-row"><span>{t('입력칸·터미널에서는 ⌘ 조합만 단축키로 동작(Ctrl 조합은 터미널 몫)')}</span><span /></div>
+            <div className="kb-row"><span>{t('이 도움말')}</span><span><kbd>?</kbd></span></div>
+          </div>
+        </div>
+      </div>
+    </>,
+    document.body,
+  );
+}
+
+/** 설정 › 단축키 */
+export function ShortcutSettings({ ro }: { ro: boolean }) {
+  useBox(overrides);
+  const dyn = useBox(dynamicDefs);
+  const [q, setQ] = useState('');
+  const [capture, setCapture] = useState<string | null>(null);
+  const defs = useMemo(() => [...DEFAULTS, ...dyn], [dyn]);
+  useEffect(() => {
+    if (!capture) return;
+    const h = (e: KeyboardEvent) => {
+      e.preventDefault(); e.stopPropagation();
+      if (e.key === 'Escape') { setCapture(null); return; }
+      if (e.key === 'Backspace' || e.key === 'Delete') { setKeys(capture, [], defs); setCapture(null); toast(t('단축키를 껐습니다'), 'info'); return; }
+      const c = comboOf(e);
+      if (!c) return; // 수정 키만 누름 → 계속 기다림
+      if (!c.includes('Mod') && !c.includes('Ctrl') && !c.includes('Alt') && !/^F\d+$/.test(c.split('+').pop() ?? '')) { toast(t('⌘·⌥·⌃ 중 하나와 함께 누르세요(글자만 누르면 입력과 겹칩니다)'), 'info'); return; }
+      const other = conflictOf(c, capture, defs);
+      const freed = setKeys(capture, [c], defs);
+      setCapture(null);
+      toast(other && freed.length ? t('{key} 로 바꿨습니다 · 「{other}」 에서는 뺐습니다', { key: prettyKey(c), other: label(other) }) : t('{key} 로 바꿨습니다', { key: prettyKey(c) }), other ? 'info' : 'good');
+    };
+    addEventListener('keydown', h, true);
+    return () => removeEventListener('keydown', h, true);
+  }, [capture, defs]);
+  const shown = defs.filter((d) => !q || `${label(d)} ${keysOf(d.id, defs).map(prettyKey).join(' ')}`.toLowerCase().includes(q.toLowerCase()));
+  const groups = (Object.keys(GROUP_LABEL) as ShortcutGroup[]).map((g) => [g, shown.filter((d) => d.group === g)] as const).filter(([, l]) => l.length);
+  const changed = (d: ShortcutDef) => Array.isArray(overrides.get()[d.id]);
+  return (
+    <Section title={t('단축키')} sub={t('이 맥(기기)에만 저장 · ⌘/ 또는 ? 로 도움말 · 휴대폰은 해당 없음')}>
+      <div className="panel stack-s">
+        <div className="row" style={{ gap: 8 }}>
+          <input className="txt grow" value={q} placeholder={t('동작·키 검색')} onChange={(e) => setQ(e.target.value)} aria-label={t('단축키 검색')} />
+          {!ro && <button className="btn" type="button" onClick={() => { if (confirm(t('모든 단축키를 기본값으로 되돌릴까요?'))) { resetKeys(); toast(t('기본값으로 되돌렸습니다'), 'good'); } }}>{t('모두 기본값')}</button>}
+        </div>
+        {groups.map(([g, l]) => (
+          <div key={g} className="kb-group">
+            <h3>{t(GROUP_LABEL[g])}{(g === 'snippet' || g === 'script') && <small className="muted"> · {t('항목마다 키를 정할 수 있습니다(기본 없음)')}</small>}</h3>
+            {l.map((d) => {
+              const keys = keysOf(d.id, defs);
+              const dup = keys.map((k) => conflictOf(k, d.id, defs)).find(Boolean);
+              return (
+                <div key={d.id} className={`kb-set${capture === d.id ? ' cap' : ''}`}>
+                  <span className="kb-l">{label(d)}</span>
+                  <span className="kb-k">{capture === d.id ? <span className="muted">{t('새 키를 누르세요 · Esc 취소 · ⌫ 끄기')}</span> : keys.length ? keys.map((k) => <kbd key={k}>{prettyKey(k)}</kbd>) : <span className="muted">{t('없음')}</span>}</span>
+                  {dup && <span className="kb-warn small">⚠ {t('「{other}」 와 겹침', { other: label(dup) })}</span>}
+                  {!ro && <span className="kb-a">
+                    <button className="link-btn" type="button" onClick={() => setCapture(capture === d.id ? null : d.id)}>{capture === d.id ? t('취소') : t('바꾸기')}</button>
+                    {changed(d) && <button className="link-btn" type="button" onClick={() => resetKeys(d.id)}>{t('기본값')}</button>}
+                  </span>}
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}

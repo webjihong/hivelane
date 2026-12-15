@@ -151,6 +151,7 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
         {!finished ? (
           <div className="tc-in">
             <ChatInput
+              typeTarget
               placeholder={asking ? t('직접 답하기') : tm.lifetime === 'standing' ? t('{name}에 바로 지시', { name: tm.name }) : t('PM에게 직접 지시')}
               label={asking ? t('PM 질문에 답하기') : t('팀에 지시')}
               button={asking ? t('답하기') : t('보내기')}

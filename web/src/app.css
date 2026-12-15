@@ -1527,3 +1527,15 @@ pre.mc-scopes { white-space: pre-wrap; max-height: 160px; overflow: auto; }
 .btn.danger { background: var(--crit); border-color: var(--crit); color: #fff; }
 .patch-ex { margin-bottom: 10px; } .patch-ex ul { max-height: 30vh; overflow: auto; margin: 6px 0 0; padding-left: 18px; font-size: 11px; }
 .bk-rules { margin-top: 6px; } .bk-rules label { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; } .bk-rules summary { cursor: pointer; }
+/* 단축키(Shortcuts.tsx) */
+kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin-left: 4px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; background: var(--surface); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center; color: var(--fg); }
+.kb-group h3 { margin: 10px 0 4px; font-size: 13px; }
+.kb-set { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px 12px; padding: 6px 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.kb-set.cap { background: var(--accent-soft); border-radius: 6px; }
+.kb-set .kb-warn { grid-column: 1 / -1; color: var(--warn); }
+.kb-a { display: flex; gap: 10px; }
+.kb-help { max-width: min(880px, 94vw); }
+.kb-help .modal-b { padding: 12px 18px 18px; }
+.kb-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 24px; }
+.kb-cols h3 { margin: 8px 0 4px; font-size: 13px; }
+.kb-row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 13px; border-bottom: 1px dashed var(--line); }

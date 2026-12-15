@@ -14,6 +14,7 @@ import { act, api, box, go, refreshState, snapshot, toast, useBox } from './stor
 import { dropAt, leaves, prune, removeLeaf, rowOf, showIn, sideAt, type LayoutNode, type Side } from './termLayout.ts';
 import { TermDashboard } from './TermDashboard.tsx';
 
+import { onShortcut } from './shortcuts.ts';
 import { broadcast, FilePanel, fanOut, KeysPanel, loadKeys, panes, paneText, saveText, SearchBar, SnippetsPanel, sshKeys } from './termTools.tsx';
 
 const LAST = 'hl.term.last';
@@ -405,6 +406,35 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
       commit(dropAt(root, v.id, nv.id, side), nv.id);
     });
   };
+
+  // 단축키(설정 › 단축키): 새 터미널·나누기·탭/그룹 이동·닫기·검색·명령 조각
+  useEffect(() => {
+    if (!v || !g) return;
+    const groups = [...(tv?.groups ?? [])];
+    const tabs = groupTerms.map((x) => x.id);
+    const stepTab = (d: number) => { const i = tabs.indexOf(v.id); const n = tabs[(i + d + tabs.length) % tabs.length]; if (n && n !== v.id) go(`#terminal/${n}`); };
+    const stepGroup = (d: number) => {
+      const gi = groups.findIndex((x) => x.id === g.id);
+      for (let k = 1; k <= groups.length; k++) {
+        const ng = groups[(gi + d * k + groups.length * k) % groups.length];
+        const first = (tv?.terminals ?? []).find((x) => x.groupId === ng?.id);
+        if (first) { go(`#terminal/${first.id}`); return; }
+      }
+    };
+    const offs = [
+      onShortcut('term.new', () => void act(async () => { const nv = await api<TerminalView>('/api/terminals', 'POST', { groupId: g.id }); await refreshState(); go(`#terminal/${nv.id}`); })),
+      onShortcut('term.splitRight', () => addSplit('right')),
+      onShortcut('term.splitDown', () => addSplit('bottom')),
+      onShortcut('term.next', () => stepTab(1)),
+      onShortcut('term.prev', () => stepTab(-1)),
+      onShortcut('term.nextGroup', () => stepGroup(1)),
+      onShortcut('term.prevGroup', () => stepGroup(-1)),
+      onShortcut('term.close', () => close(v)),
+      onShortcut('term.search', () => panes.get(v.id)?.openSearch()),
+      onShortcut('term.snippets', () => setSnipOpen((x) => !x)),
+    ];
+    return () => offs.forEach((f) => f());
+  }); // 매번 새로 등록(지금 칸·배치가 바뀌어도 최신으로)
 
   /* 끌기: 탭이나 칸 머리를 잡아 다른 칸에 놓는다 */
   const startDrag = (e: React.DragEvent, x: TerminalView) => {
