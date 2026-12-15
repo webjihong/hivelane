@@ -14,6 +14,8 @@ import { ChatInput } from './ChatInput.tsx';
 import { NewBelow, useStickToBottom } from './stick.tsx';
 import { t } from './i18n.ts';
 import { ActivitySummary, ThinkingCard } from './TurnActivity.tsx';
+import { Safe } from './Safe.tsx';
+import { apiAtLeast, normActivity } from './compat.ts';
 
 const HINTS = [t('팀들 지금 어디까지 했어?'), t('어제 바뀐 파일 알려줘')];
 
@@ -121,7 +123,7 @@ function Row({ c, snap, outcome }: { c: ChatView; snap: StateSnapshot; outcome: 
   const done = c.proposal_id && !pending ? (outcome[c.proposal_id] ?? (prop && prop.status !== 'pending' ? prop.status : undefined)) : undefined;
   return (
     <>
-    {c.activity && c.activity.count > 0 && <ActivitySummary act={c.activity} />}
+    {c.activity && <Safe what={t('행동 요약')} quiet><ActivitySummary act={c.activity} /></Safe>}
     <div className="c po tc-qable" {...qAttrs(`#c${c.id}`, c.created_at, '총괄')}>
       <QuotedText text={c.body} />
       <MsgActions><QuoteButton q={makeQuote(`#c${c.id}`, c.created_at, '총괄', c.body)} /><PurgeButton id={c.id} /></MsgActions>
@@ -171,7 +173,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
       <div className="chat-h">
         <a href="#list" className="tc-back" aria-label={t('채널 목록')}>←</a>
         <span className={`sdot ${snap.poBusy ? 'run' : 'idle'}`} />
-        <div className="tc-title"><h1>{t('총괄')}</h1><div className="tc-sub">{snap.poBusy ? (snap.poByOrg?.[org]?.activity?.progress?.doing ?? t('생각 중…')) : t('대기 · 지시하면 깨어남')} · {t('팀 구성·진행 확인·맥 진단')}</div></div>
+        <div className="tc-title"><h1>{t('총괄')}</h1><div className="tc-sub">{snap.poBusy ? (normActivity(snap.poByOrg?.[org]?.activity)?.progress?.doing ?? t('생각 중…')) : t('대기 · 지시하면 깨어남')} · {t('팀 구성·진행 확인·맥 진단')}</div></div>
         <button className="btn kn-btn" type="button" onClick={() => setKn(true)}>{t('배운 것 {n}', { n: snap.knowledgeCount })}</button>
       </div>
       <ProgressStrip teams={snap.teams} />
@@ -182,7 +184,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
       <div className="chat-body" ref={bodyRef} onScroll={sb.onScroll}>
         {rows.length === 0 && <div className="c ev">{t('총괄에게 할 일을 지시하거나 진행 상황을 물어보세요. 총괄이 팀 구성을 제안하면 여기서 승인합니다.')}</div>}
         <QuoteSelect>{rows.map((c) => <Row key={c.id} c={c} snap={snap} outcome={outcome} />)}</QuoteSelect>
-        {snap.poBusy && <ThinkingCard a={snap.poByOrg?.[org]?.activity ?? null} />}
+        {snap.poBusy && <Safe what={t('생각 중 카드')}><ThinkingCard a={apiAtLeast(snap, 2) ? snap.poByOrg?.[org]?.activity ?? null : null} /></Safe>}
       </div>
       <NewBelow show={sb.newBelow} onClick={sb.jump} />
       </div>

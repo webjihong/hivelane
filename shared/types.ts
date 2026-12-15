@@ -543,6 +543,8 @@ export interface PoActivity {
   total: number;
 }
 export interface StateSnapshot {
+  /** 서버 데이터 모양 버전(shared/apiVersion.ts · 없으면 옛 서버) */
+  api?: number;
   /** 조직 목록(보관 제외) · 화면은 고른 조직의 것만 보여 준다 */
   orgs?: OrgView[];
   /** 조직별 안 읽은 총괄 답 · 일하는 중 여부 */

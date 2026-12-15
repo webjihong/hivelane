@@ -13,8 +13,9 @@ export interface Live { pct: number; phase: ProgPhase; current: number | null; r
 /** 지금 시각의 진행률(서버 값 + 일하는 중이면 흐른 시간) */
 export function live(p: TeamProgressView, now: number): Live {
   const drift = p.phase === 'run' ? Math.min(Math.max(0, now - p.at), 30 * 60_000) : 0;
-  const o = computeProgress({ steps: p.steps, activeMs: p.active_ms + drift, shown: p.shown, reported: p.reported, phase: p.phase });
-  return { pct: o.pct, phase: p.phase, current: o.current, remaining: o.remainingMin, step: o.current != null ? p.steps[o.current]?.text ?? null : p.note };
+  const steps = Array.isArray(p.steps) ? p.steps : [];
+  const o = computeProgress({ steps, activeMs: (p.active_ms ?? 0) + drift, shown: p.shown, reported: p.reported, phase: p.phase });
+  return { pct: o.pct, phase: p.phase, current: o.current, remaining: o.remainingMin, step: o.current != null ? steps[o.current]?.text ?? null : p.note };
 }
 
 /** 총괄 띠·사이드바에 올릴 팀: 진행 중이고 보여 줄 만한 일(AI 예상 10분 이상 또는 실제 10분 넘게) */
@@ -63,7 +64,7 @@ export function TeamProgress({ tm }: { tm: TeamView }) {
         {l.phase !== 'done' && l.step && <span className="pg-now">{t('지금: {step}', { step: l.step })}</span>}
         {est != null && <span className="muted">{p.provisional && <span className="pg-guess" title={t('계획에 예상이 빠진 단계를 과거 실측(없으면 단계당 5분)으로 채운 값')}>{t('임시 예상')}</span>}{t('AI 작업 약 {n}분', { n: est })}{p.est_cost != null ? ` · ${t('예상 비용 ${c}', { c: p.est_cost.toFixed(2) })}` : ''}{p.wait_min ? ` + ${t('사람 기다림 {n}분', { n: p.wait_min })}` : ''}</span>}
       </div>
-      {open && p.steps.length > 0 && (
+      {open && Array.isArray(p.steps) && p.steps.length > 0 && (
         <ol className="pg-steps">
           {p.steps.map((s, i) => (
             <li key={i} className={s.done ? 'done' : i === l.current ? 'cur' : ''}>

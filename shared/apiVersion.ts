@@ -1,0 +1,9 @@
+/**
+ * 서버 → 화면 데이터 모양 버전. 서버가 보내는 상태·대화·행동 데이터의 모양을 바꾸면 올린다
+ * (tests/apiCompat.test.ts 가 shared/types.ts 의 해당 선언이 바뀌었는데 올리지 않으면 실패한다).
+ * 화면은 자기 버전보다 낮은 서버를 만나면 「서버 재시작 필요」를 띄우고 새 모양이 필요한 기능을 끈다.
+ *
+ * 1 = 이 값을 보내기 전의 서버(필드 없음)
+ * 2 = 총괄 행동 카드(PoActivity.steps/total · ChatView.activity) — 3e0ec37
+ */
+export const API_VERSION = 2;

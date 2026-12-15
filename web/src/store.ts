@@ -1,4 +1,5 @@
 /** 화면 상태: 스냅샷·대화·연결·라우트·토스트. useSyncExternalStore 로 구독한다. SSE 로 서버 변경을 받는다. */
+import { normTurnActivity } from './compat.ts';
 import { useSyncExternalStore } from 'react';
 import type { ChatView, ResourceView, StateSnapshot, UsageView } from '../../shared/types.ts';
 import { t } from './i18n.ts';
@@ -187,7 +188,7 @@ function toChat(r: RawChatRow): ChatView {
   if (r.links) { try { const p: unknown = JSON.parse(r.links); if (Array.isArray(p)) links = p.filter((x): x is { label: string; href: string } => !!x && typeof x === 'object' && typeof (x as { label?: unknown }).label === 'string' && typeof (x as { href?: unknown }).href === 'string'); } catch { /* 링크 없음 */ } }
   const role: ChatView['role'] = r.role === 'user' || r.role === 'po' ? r.role : 'event';
   let activity: ChatView['activity'] = null;
-  if (r.activity) { try { activity = JSON.parse(r.activity) as ChatView['activity']; } catch { /* 요약 없음 */ } }
+  if (r.activity) { try { activity = normTurnActivity(JSON.parse(r.activity)); } catch { /* 요약 없음 */ } }
   return { id: r.id, role, body: r.body, proposal_id: r.proposal_id, links, tone: r.tone, team_id: r.team_id, created_at: r.created_at, activity };
 }
 function parse<T>(ev: Event): T | null {

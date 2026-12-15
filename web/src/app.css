@@ -1462,6 +1462,8 @@ pre.mc-scopes { white-space: pre-wrap; max-height: 160px; overflow: auto; }
 /* 슈퍼 권한 */
 .super-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 7px 16px; background: var(--crit); color: #fff; font-size: 13px; position: sticky; top: 0; z-index: 20; }
 .super-bar .btn { background: #fff; color: var(--crit); border-color: #fff; padding: 2px 10px; }
+.restart-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 7px 16px; background: var(--warn-soft, #fff4d6); color: var(--fg); border-bottom: 1px solid var(--warn, #d9a400); font-size: 13px; position: sticky; top: 0; z-index: 19; }
+.safe-err { font-size: 11px; }
 .org-dot.super { box-shadow: 0 0 0 3px var(--crit); }
 .super-card { border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; }
 .super-card.on { border: 2px solid var(--crit); }
