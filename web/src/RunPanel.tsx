@@ -11,11 +11,14 @@ import { copyWithToast } from './copy.ts';
 import { t } from './i18n.ts';
 import { act, api, box, clock, go, onLive, refreshState, snapshot, toast, useBox } from './store.ts';
 import { sendTo } from './termTools.tsx';
+import { clampSize, ResizeHandles } from './Resizable.tsx';
 
 /* ---------- 설정(이 기기) ---------- */
-export interface RunPrefs { collapseSec: number; fromList: boolean; /** 사용자가 끌어 정한 패널 너비(px) · 없으면 화면 폭의 48%(640~960) */ width?: number | null }
+export interface RunPrefs { collapseSec: number; fromList: boolean; /** 사용자가 끌어 정한 카드 너비·높이(px) · 없으면 너비는 화면 폭의 48%(640~960), 높이는 내용대로 */ width?: number | null; height?: number | null }
 const PREF_KEY = 'hl.runpanel';
 export const runPrefs = box<RunPrefs>((() => { try { return { collapseSec: 5, fromList: false, ...(JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') as Partial<RunPrefs>) }; } catch { return { collapseSec: 5, fromList: false }; } })());
+/** 크기 초기화(기본 너비·내용 높이) */
+export const resetRunSize = (): void => { setRunPrefs({ width: null, height: null }); document.querySelectorAll<HTMLElement>('.rp').forEach((el) => { el.style.removeProperty('--rp-w'); el.style.removeProperty('--rp-h'); el.classList.remove('sized'); }); };
 export function setRunPrefs(p: Partial<RunPrefs>): void { const n = { ...runPrefs.get(), ...p }; runPrefs.set(n); try { localStorage.setItem(PREF_KEY, JSON.stringify(n)); } catch { /* 저장 안 됨 */ } }
 
 /* ---------- 열린 카드 ---------- */
@@ -101,6 +104,8 @@ function RunCard({ c }: { c: Card }) {
   if (c.chip) return <button type="button" className={`rp-chip ${ok ? 'ok' : fail ? 'bad' : 'run'}`} onClick={() => patch(c.id, { chip: false })} title={t('펼치기')}>{ok ? '✓' : fail ? '✕' : '●'} {name} <span className="mono">{took}</span></button>;
   return (
     <div className={`rp-card ${ok ? 'ok' : fail ? 'bad' : 'run'}${c.big ? ' big' : ''}`} role="status" aria-live="polite">
+      {!c.big && <ResizeHandles wVar="--rp-w" hVar="--rp-h" target={(h) => { const card = h.closest<HTMLElement>('.rp-card'); const rp = h.closest<HTMLElement>('.rp'); if (rp && !rp.classList.contains('sized')) rp.classList.add('sized'); return card && rp ? { varEl: rp, box: card } : null; }}
+        onSave={(w, hh) => setRunPrefs({ ...(w != null ? { width: w } : {}), ...(hh != null ? { height: hh } : {}) })} onReset={resetRunSize} />}
       <div className="rp-h">
         <span className={`rp-dot ${ok ? 'ok' : fail ? 'bad' : run?.waiting ? 'wait' : 'run'}`} aria-hidden="true">{ok ? '✓' : fail ? '✕' : ''}</span>
         <b className="rp-name" title={run?.command}>▶ {name}</b>
@@ -160,13 +165,17 @@ export function RunPanel({ snap }: { snap: StateSnapshot }) {
     f(); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f);
   }, []);
   void snap;
-  const prefs = useBox(runPrefs);
+  const prefs0 = useBox(runPrefs);
+  // 창이 줄면 저장값을 화면 안으로(보일 때만 맞춤 · 저장값은 그대로)
+  const [, setTick] = useState(0);
+  useEffect(() => { const f = () => setTick((n) => n + 1); addEventListener('resize', f); return () => removeEventListener('resize', f); }, []);
+  const fit = clampSize(prefs0.width ?? null, prefs0.height ?? null);
+  const prefs = { ...prefs0, width: fit.w, height: fit.h };
   if (!list.length && !rec) return null;
   const chips = list.filter((c) => c.chip);
   const open = list.filter((c) => !c.chip);
   return (
-    <div className="rp" aria-label={t('실행 패널')} style={prefs.width ? ({ '--rp-w': `${prefs.width}px` } as React.CSSProperties) : undefined}>
-      <ResizeEdge />
+    <div className={`rp${prefs.height ? ' sized' : ''}`} aria-label={t('실행 패널')} style={{ ...(prefs.width ? { '--rp-w': `${prefs.width}px` } : {}), ...(prefs.height ? { '--rp-h': `${prefs.height}px` } : {}) } as React.CSSProperties}>
       {rec && <Recent />}
       {open.map((c) => <RunCard key={c.id} c={c} />)}
       <div className="rp-chips">
@@ -180,24 +189,3 @@ export function RunPanel({ snap }: { snap: StateSnapshot }) {
 /** 단축키 등에서 「최근 실행」 열기 */
 export const toggleRecent = (): void => recentOpen.set(!recentOpen.get());
 
-/** 패널 왼쪽 가장자리: 끌어서 너비 조절(기억) · 두 번 누르면 기본 너비로 */
-function ResizeEdge() {
-  const start = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const el = e.currentTarget;
-    el.setPointerCapture(e.pointerId);
-    const panel = el.parentElement!;
-    const move = (ev: PointerEvent) => {
-      const w = Math.round(Math.min(window.innerWidth - 32, Math.max(360, window.innerWidth - 16 - ev.clientX)));
-      panel.style.setProperty('--rp-w', `${w}px`);
-    };
-    const up = (ev: PointerEvent) => {
-      el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up);
-      const w = Math.round(Math.min(window.innerWidth - 32, Math.max(360, window.innerWidth - 16 - ev.clientX)));
-      setRunPrefs({ width: w });
-    };
-    el.addEventListener('pointermove', move);
-    el.addEventListener('pointerup', up);
-  };
-  return <div className="rp-resize" role="separator" aria-orientation="vertical" aria-label={t('패널 너비 조절')} title={t('끌어서 너비 조절 · 두 번 누르면 기본 너비')} onPointerDown={start} onDoubleClick={() => setRunPrefs({ width: null })} />;
-}

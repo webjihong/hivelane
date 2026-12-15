@@ -1,5 +1,12 @@
 /** Shortcuts.tsx · shortcuts.ts */
 export default {
+  '카드 크기: {size}': 'Card size: {size}',
+  '기본 너비': 'default width',
+  '내용 높이': 'content height',
+  '기본(화면 폭 48%)': 'default (48% of screen width)',
+  '카드 왼쪽·위 가장자리나 왼쪽 위 모서리를 끌어 바꿈': 'drag a card\'s left or top edge, or its top-left corner',
+  '실행 패널 크기를 기본으로 되돌렸습니다': 'Run panel size reset to default',
+  '크기 초기화': 'Reset size',
   '실행 패널': 'Run panel',
   '명령 조각·스크립트를 단축키로 실행하면 지금 화면 오른쪽 아래(휴대폰은 아래 시트)에 실행 과정과 결과가 뜹니다 · 「최근 실행」은 ⇧⌘R': 'Snippets and scripts run by shortcut show their progress and result at the bottom right of the current screen (a bottom sheet on phones) · Recent runs: ⇧⌘R',
   '성공하면 이 초 뒤 칩으로 접기(0 = 안 접음)': 'Fold into a chip this many seconds after success (0 = never)',
