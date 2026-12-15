@@ -79,6 +79,8 @@ The **Inbox** gathers only **what needs your answer**, plus the teams that are w
 
 A task team that finishes doesn't close itself: you check the result and press **End task team** (in the team channel or the Lead chat), or just give the next instruction. Finished teams can be brought **back to task teams** later, and the Lead can create and merge GitHub PRs for you when you ask.
 
+You can hand off decisions, too. **Lead decides permission requests** (an organization option) lets the Lead allow or refuse teams' command and tool requests, giving a reason each time. Secrets, force pushes, payments and production deploys still come to you. For a busy stretch, **Super permission** allows everything except money for a set time (1 hour, today or 7 days), with a red banner while it's on. Every decision is logged.
+
 ### 4. Standing teams, always on call
 
 <img src="docs/images/en/standing-team.png" alt="Asking a standing team (ops check team) directly and getting the conclusion first" width="900" />
@@ -146,6 +148,8 @@ Give the Lead and teams external services as tools (MCP).
 - **Tokens stay in the Mac Keychain.** Each organization turns on its own connections and accounts, and each template role gets None, Read only or Write allowed.
 - **Approvals:** reads are immediate, an ordinary write asks once, and risky actions (merge, deploy, delete, payments) ask every time.
 - **Browser control:** teams can also use a **browser on the Mac**, one per organization with its own sign-ins. Sending, saving, submitting and paying show an approval card with a screenshot, and the AI never types passwords.
+- **Approval choices:** Once, For this task, Always for this tool, Always for this connection, or Refuse. Tokens go through Hivelane on the Mac, so a new sign-in reaches running sessions at once.
+- **claude.ai account connections** (Notion, Sheets, Figma, claude-artifacts …) are off by default. Turn each one on per organization; it uses the claude.ai sign-in of that organization's AI account.
 
 See [User guide › Settings](docs/GUIDE.md#7-settings).
 
@@ -154,6 +158,8 @@ See [User guide › Settings](docs/GUIDE.md#7-settings).
 - **Image generation for teams**: teams can create icons, sprites and concept art with Codex on your Mac (ChatGPT subscription, no API key), saved straight into their work folder, with daily limits and a log per call. See [User guide › Image generation](docs/GUIDE.md#11-image-generation-codex).
 
   <img src="docs/images/en/image-gen.png" alt="Settings › Image generation (Codex): enable, limits, who can use it, recent images" width="900" />
+- **Chat tools**: ask a follow-up about any message or a selected part of it (**↩**), delete messages for good, including the AI's memory of them (🗑), and see what the Lead is doing, for how long and how much is left while it thinks.
+- **Token gauge per account**: the usage at the top belongs to the AI account used where you're looking. Hover to see all accounts.
 - **Updates**: Hivelane checks for new versions; Homebrew installs update with one **Update now** button.
 
 - **PRs, repositories, scripts**: See checks and reviews on open PRs and merge them, and run frequently used terminal commands with a button (from your phone, too).

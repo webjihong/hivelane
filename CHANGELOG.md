@@ -5,6 +5,57 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3). The middle number goes up only for big features; smaller features, improvements and fixes go up the last number.
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.5.0 — 2026-12-15
+
+### Upgrade notes
+- **Restart the server after upgrading** so connections use the new token relay. You don't need to sign in again: sessions now reach external services through Hivelane on the Mac, which adds the current Keychain token to every request.
+- **claude.ai account connections stay off by default.** You can now turn each one on per organization (Settings › Connections › *claude.ai account connections*). Nothing attaches until you do.
+- **New organization options are off by default:** *Lead decides permission requests* and *Super permission*.
+- **Deleting chat messages cannot be undone.** It also clears the matching AI session memory. Existing backups, notifications already sent, replies already delivered to other organizations and git commits still keep the text.
+
+### Added
+- **Super permission** (organization option, off by default). While it's on, every permission request from that organization's teams and Lead is allowed without asking. That includes blocked commands, production-command approvals, push, PR merge, releases, temporary tools, and external-connection writes, risky items and browser actions.
+  - **Only money stays with you:** payments, purchases, subscriptions, transfers, refunds, payment methods, paid plans, ad spend, payment-type connection tools and browser pay/buy buttons.
+  - **Safety sub-options** (on by default, can be turned off):
+    - Block sending secrets or tokens outside.
+    - Block force or delete pushes, pushes to protected branches, `rm -rf` on root and dropping databases.
+  - **Turning it on and off:** only on the Mac, with a confirmation and a duration (1 hour, today, 7 days or until turned off). It switches itself off when the time runs out.
+  - **Visibility:** a red **Super permission ON** banner at the top of the screen, with a one-click off, and a red ring on the organization icon.
+  - **Record:** every automatic allow is logged in the team channel and in Settings › Organizations › *Permission decisions*.
+  - **Precedence:** super permission, then the Lead's decision, then you.
+- **Lead decides permission requests** (organization option, off by default). Command approvals and temporary-tool requests from teams go to that organization's Lead. The Lead allows them (once or for the task) or refuses them, always with a reason, and the team carries on right away.
+  - **Goes back to you:** if the Lead doesn't decide within 5 minutes, or if you answer first in the team channel.
+  - **Hard limits always stay with you:** secrets and credentials, force pushes, direct pushes to protected or base branches, payments, production deploys and infrastructure, and commands that are hard to undo.
+  - **Test pre-releases:** a test pre-release on a repository that GitHub confirms is private can be decided by the Lead.
+  - **Record:** every decision is kept in Settings › Organizations › *Permission decisions*, shown as cards. Long commands fold, and token-like strings are masked.
+- **claude.ai account connections, per connection.** Settings › Connections lists the connections on each AI account's claude.ai sign-in (for example Notion, Google Sheets, Figma, Claude Docs) plus **claude-artifacts**.
+  - **Per organization:** turn on each one, and choose whether the Lead uses it too.
+  - **Warnings:** a ⚠ appears when an organization's AI account doesn't have that connection or must sign in to it on claude.ai.
+  - **Approval rules:** the same as for other connections. For example, reading an artifact is immediate, and editing or publishing it needs approval.
+  - **claude-artifacts** runs through the `claude` installed on the Mac. The built-in Artifact tool is always refused, so publishing goes through the approval card.
+- **Follow-up questions in chat:** **↩** on any message, or **Ask about this part** after selecting text, quotes it in your next message. The Lead or team sees exactly which answer you mean, and the quote links back to the original.
+- **Delete chat messages for good:** use 🗑 on a message, choosing this message, from here down, or several at once.
+  - **What's removed:** the message from the conversation, search indexes, summaries and event copies; quotes of it; its attached images; and the AI session memory that contained it.
+  - **Audit record:** only who deleted, when and how many messages. The content isn't kept.
+- **What the Lead is doing while it thinks:** the "Thinking" bubble shows elapsed time, the task and estimate the Lead reported (new `report_progress` tool), the current step and recent actions. The Lead is told to report on anything longer than a minute.
+- **Token gauge per account:** the usage at the top is now the AI account used where you are looking, either that team's account or the organization Lead's. It follows automatic account switches.
+  - **Hover:** lists every account with its usage, reset time and where it's used.
+  - **Stale values:** marked "as of N min ago".
+  - **Unreadable usage:** shows why, for example login required or an API-key account.
+
+### Changed
+- **Connections use a token relay on the Mac** (`/mcp-proxy`). Sessions no longer carry a fixed token, so a new sign-in or refresh applies to running Lead and team sessions immediately.
+  - **Refreshing:** tokens refresh 1 minute before they expire, and a 401 triggers one refresh and retry. A GitHub token imported from gh is re-imported.
+  - **When refresh fails:** the connection is marked expired, you're notified, and the Lead and teams are told to ask you to sign in again.
+- **Approval cards offer more choices:** Once, For this task, Always for this tool, Always for this whole connection (risky items excluded), Refuse and Always refuse this tool.
+  - Allowed tools aren't asked again within the same task.
+  - Pending cards can be allowed together.
+- Make: only running and deleting scenarios count as risky.
+
+### Fixed
+- When a job the Lead assigned included your answer to a question (temporary tool, command approval, budget, confirmation), the finished result went to you instead of back to the Lead. The team now treats only actual instructions as "who asked".
+- Usage for added accounts read as "unknown" for the first seconds after the server started; accounts are now read at startup.
+
 ## 1.4.0 — 2026-12-03
 
 ### Upgrade notes
