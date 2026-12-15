@@ -119,7 +119,7 @@ Turn terminal commands you use often into buttons and run them from your Mac or 
 | Standing teams | Create and shut down |
 | Notifications | Reminder interval for unread replies, team alerts for Lead-assigned work (off by default), fallback alert minutes (5 by default), Slack webhook, web push |
 | Connections | External services (MCP) as tools: GitHub (token), Notion and Make (sign in), Slack (register an app, then sign in · step-by-step guide), your own MCP URL · tokens stay in the Mac Keychain · test connection · turn each one on per organization and pick the account · allowed / auto-approved items · Browser per organization · **claude.ai account connections**: the connections on each AI account's claude.ai sign-in (and claude-artifacts), turned on one by one per organization |
-| Remote access | Owner Tailscale account |
+| Remote access | Owner Tailscale account · setup and troubleshooting: [13. Remote access](#13-remote-access-phone--tailscale) |
 | Search | Used when the Lead looks up past records (team conversations, summaries, changed files, what it has learned, Lead conversations). Records are indexed automatically as they're created, and records missing vectors are filled in every 10 minutes. Shows index status (vector count, model, last indexed, errors). Vector search (Ollama or Voyage), otherwise full-text search only. Ollama can be installed (brew), started and its model downloaded with buttons in Settings › Search; Hivelane starts it when it starts and stops it when it stops (Homebrew itself needs your admin password, so install it yourself in a terminal) |
 | Storage | What takes up how much space in the DB (activity logs, indexes, conversations, etc.), folder sizes (worktrees, patches, logs, images) and Ollama model size, DB compaction |
 | Backup | Conversations, summaries, activity logs, settings and uploaded images in a single file (tar.gz) · automatic backup (off / every few hours (30 min, 1, 2, 3, 6, 12 hours) / daily / weekly · day and time; if missed, runs as soon as the Mac wakes; skipped if nothing changed) · keep the latest N · destinations: a folder on this Mac · Synology NAS (a folder connected in Finder, or WebDAV) · AWS S3 (including compatible services), several at once · passwords and secret keys are stored in the macOS Keychain · "Browse" shows that point in time's team conversations, summaries, activity logs and Lead conversations read-only · "Restore" first backs up the current state, then restarts the server and swaps it in (settings live in ~/.hivelane/backup.json, so they stay the same after a restore) |
@@ -230,3 +230,131 @@ Split unrelated work — e.g. a company platform and a game — into **organizat
 - **Super permission** (off by default, Mac only): for a set time (1 hour, today, 7 days or until turned off), every permission request in the organization is allowed without asking, except anything involving money (payments, purchases, subscriptions, refunds, paid plans, ad spend). Safety sub-options, on by default, still block sending secrets outside and destructive git and database commands. A red **Super permission ON** banner at the top turns it off in one click. Precedence: super permission, then the Lead, then you. Every decision, by the Lead or automatic, is listed under *Permission decisions* in the organization card.
 - **Undo:** Settings › Organizations › **Merge organizations** puts everything back into the first organization (after another backup). You can also restore a backup file.
 - **Phone:** switching, overview, answering and talking to the Lead work remotely; creating, moving, splitting and merging are Mac-only.
+
+## 13. Remote access (phone · Tailscale)
+
+Use Hivelane from your phone, even away from the office. Every value below is an **example**. Use your own Mac name, tailnet name and network range.
+
+### How it works
+
+```mermaid
+flowchart LR
+  phone["📱 Phone<br/>(Tailscale app on)"] -- "https://my-mac.tailnet-xxxx.ts.net<br/>(encrypted, tailnet only)" --> ts(("Tailscale"))
+  ts --> mac["💻 Mac<br/>tailscale serve → 127.0.0.1:4312<br/>Hivelane"]
+  mac -. "optional: subnet router" .-> office["🏢 Office network<br/>192.168.1.0/24"]
+```
+
+- **Hivelane only listens inside the Mac** (`127.0.0.1`). Nothing on the internet or your Wi-Fi can reach it directly.
+- **`tailscale serve`** on the Mac publishes it at an HTTPS address that only devices in **your tailnet** (your Tailscale account) can open, such as `https://my-mac.tailnet-xxxx.ts.net`. Tailscale issues the certificate, so you can add it to the home screen and get push notifications.
+- Only the **owner account** registered in Settings › Remote access is allowed in. Other people in your tailnet, and tagged devices, get 403.
+- Check what serve is doing at any time:
+
+  ```bash
+  tailscale serve status
+  # https://my-mac.tailnet-xxxx.ts.net (tailnet only)
+  # |-- / proxy http://127.0.0.1:4312
+  ```
+
+### First-time setup
+
+1. Install **Tailscale** on the Mac and the phone and sign in with the **same account**.
+2. In the [Tailscale admin console](https://login.tailscale.com/admin/dns) › **DNS**, turn on **HTTPS Certificates**.
+3. On the Mac, connect serve to Hivelane's remote port (4312 unless you changed `HIVELANE_REMOTE_PORT`). It stays on after a reboot:
+
+   ```bash
+   tailscale serve --bg --https=443 http://127.0.0.1:4312
+   # short form: tailscale serve --bg 4312
+   ```
+
+4. **Settings › Remote access** on the Mac shows the address and what to do next. Open that address once on the phone. When your account appears under *Last remote access attempt*, press **Make this account the owner**.
+5. In the phone browser, use **Add to Home Screen** to use it like an app and receive push notifications.
+
+> Never use `tailscale funnel` for Hivelane. Funnel opens the address to the whole internet. Settings › Remote access warns you in red if it's on.
+
+### When `tailscale` isn't found on the Mac
+
+The App Store / standalone Tailscale app doesn't put the command on your PATH. Use the full path, or add an alias to `~/.zshrc`:
+
+```bash
+/Applications/Tailscale.app/Contents/MacOS/Tailscale serve status
+# alias for zsh — add this line to ~/.zshrc, then open a new terminal:
+alias tailscale=/Applications/Tailscale.app/Contents/MacOS/Tailscale
+```
+
+### Problem: the Mac's Tailscale name changed and the phone can't connect
+
+**Symptom:** the phone's saved address (or home-screen app) stops loading. `tailscale serve status` shows an address with a different name, or the name has a suffix such as `my-mac-1`. This can happen after reinstalling Tailscale, renaming the Mac or removing an old machine. serve stays tied to the old name.
+
+**Fix:**
+
+```bash
+tailscale serve reset                                          # clear the old binding
+tailscale serve --bg --https=443 http://127.0.0.1:4312         # connect again
+tailscale serve status                                         # note the new https://… address
+```
+
+Then open the **new address** on the phone. A home-screen app keeps the old address, so delete it and **Add to Home Screen** again. To stop this happening, fix the name in the admin console › **Machines** › the Mac › ⋯ › **Edit machine name** (turn off *Auto-generate from OS hostname*).
+
+### Phones can run only one VPN at a time
+
+Android and iOS allow **one active VPN**. Tailscale counts as a VPN, so if you also use **WireGuard** (for example to reach the office), turning one on turns the other off. You can't use both at once. Choose one:
+
+- **Recommended: Tailscale only**, with the Mac acting as a **subnet router** for the office network (below). One VPN then reaches both Hivelane and the office.
+- Switch between them by hand when needed.
+- Use WireGuard only (see the end of this section for the limits).
+
+### Reaching the office network through Tailscale (subnet router)
+
+If the Mac sits **inside the office**, it can pass phone traffic for the office range (for example `192.168.1.0/24`) into that network. The phone then needs only Tailscale.
+
+1. On the Mac, advertise the office range:
+
+   ```bash
+   tailscale set --advertise-routes=192.168.1.0/24
+   ```
+
+2. Admin console › **Machines** › the Mac › ⋯ › **Edit subnet routes...** → check the route → **Save**. (Not *Set up exit node*; that is a different feature, see below.)
+3. On the phone, Tailscale only (turn WireGuard off). Make sure **Use Tailscale subnets** is on (Android: Tailscale settings; iOS: on by default).
+4. Test on **mobile data** (Wi-Fi off), for example by opening an office server's IP such as `http://192.168.1.20`.
+
+**Good to know:**
+
+- It works only while the Mac is **on and in the office**. Office traffic from the phone passes through the Mac.
+- **Other devices in your tailnet can reach the office range too.** Limit that with Tailscale access controls (ACLs) if you share the tailnet.
+- **Undo:** `tailscale set --advertise-routes=` (empty), then remove the route in the admin console.
+- IP forwarding: Tailscale on macOS normally handles this. Only if routes are approved and still don't work, check `sysctl net.inet.ip.forwarding` (1 = on).
+
+### Sending all traffic through the Mac (exit node)
+
+| | Subnet router | Exit node |
+| --- | --- | --- |
+| What goes through the Mac | Only the office range (e.g. 192.168.1.0/24) | **All** internet traffic from the phone |
+| Typical use | Reach office servers and devices | Public Wi-Fi safety, sites that only accept the office's IP |
+| Admin console menu | **Edit subnet routes...** | **Set up exit node** / *Use as exit node* |
+
+Setup:
+
+```bash
+tailscale set --advertise-exit-node
+```
+
+Approve it in the admin console (Machines › the Mac › ⋯ › **Edit route settings** › *Use as exit node*). Then choose the Mac as the **exit node** in the phone's Tailscale app, and turn it off there when you're done. **Note:** everything becomes as fast as the office line, depends on the Mac staying on, and uses more battery. Don't confuse *Set up exit node* with *Edit subnet routes* in the menu.
+
+### If you must use WireGuard only
+
+You can keep WireGuard and skip Tailscale, but opening Hivelane on an office IP needs care:
+
+- Hivelane listens only on `127.0.0.1` by design. Binding it to an office address exposes it to everyone on that network.
+- The owner check uses your Tailscale sign-in. Without Tailscale you'd need some other login protection in front of it.
+- Installing as a home-screen app and receiving push notifications need **HTTPS with a trusted certificate**. A bare IP over http doesn't qualify.
+
+For these reasons Tailscale (with a subnet router if you need the office) is the supported way.
+
+### Quick checklist when the phone can't connect
+
+1. **Is the server up?** On the Mac: `curl -sI http://127.0.0.1:4312 | head -1` should return an `HTTP/1.1` line. If not, check `npm run service:status` or restart Hivelane.
+2. **Does serve point to the right name and port?** `tailscale serve status` → the `https://…ts.net` address and `proxy http://127.0.0.1:4312`.
+3. **Are both devices online?** `tailscale status` → the Mac and the phone are listed and not `offline`.
+4. **Is only one VPN on the phone?** Turn WireGuard and other VPNs off, keep Tailscale on.
+5. **Does the address match?** The phone (or home-screen app) uses exactly the address from step 2. If not, open the new one and add it to the home screen again.
+6. **403?** Your account isn't the owner yet, or the device is tagged. See Settings › Remote access.

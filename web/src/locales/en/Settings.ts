@@ -1,5 +1,6 @@
 /** Settings.tsx */
 export default {
+  '도움말: 원격 접속 설정·문제 해결(서브넷 라우터·exit node·점검표)': 'Help: remote access setup and troubleshooting (subnet router, exit node, checklist)',
   // 공통·단위
   '저장했습니다': "Saved",
   '무제한': "Unlimited",

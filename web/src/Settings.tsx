@@ -894,6 +894,7 @@ export function Settings({ snap, tab = 'engine' }: { snap: StateSnapshot; tab?: 
         </Section>}
         {tab === 'remote' && <Section title={t('원격 접속')} sub={t('Tailscale 로 휴대폰에서 보기')}>
           <div className="panel stack-s">
+            <div className="small"><a href={locale().startsWith('en') ? 'https://github.com/webjihong/hivelane/blob/main/docs/GUIDE.md#13-remote-access-phone--tailscale' : 'https://github.com/webjihong/hivelane/blob/main/docs/ko/GUIDE.md#13-원격-접속휴대폰--tailscale'} target="_blank" rel="noreferrer">❓ {t('도움말: 원격 접속 설정·문제 해결(서브넷 라우터·exit node·점검표)')}</a></div>
             <RemoteGuide info={remote} owner={s.ownerLogin} busy={rBusy} onRefresh={() => { setRBusy(true); api<RemoteInfo>('/api/remote?fresh=1').then(setRemote).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), 'crit')).finally(() => setRBusy(false)); }} />
             <TextSetting label={t('주인 계정')} sub={t('Tailscale 로그인 (예: me@github)')} value={s.ownerLogin ?? ''} mono disabled={ro} onSave={(v) => saveSettings({ ownerLogin: v.trim() || null })} />
             <div className="small muted">

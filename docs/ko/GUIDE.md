@@ -119,7 +119,7 @@ PR을 누르면 검사(로그 링크)·리뷰·병합 가능 상태가 펼쳐지
 | 직속 팀 | 만들기·종료 |
 | 알림 | 읽지 않은 답 다시 알림 간격, 총괄이 맡긴 일의 팀 알림(기본 끔), 총괄 대신 알림 시간(기본 5분), 슬랙 웹훅, 웹 푸시 |
 | 연결 | 외부 서비스(MCP)를 도구로: GitHub(토큰), Notion·Make(로그인), Slack(앱 등록 뒤 로그인 · 단계별 안내), 직접 추가(MCP 주소) · 토큰은 맥 키체인에만 · 연결 시험 · 조직마다 켜고 계정 고르기 · 허락·자동 승인한 항목 · 조직별 브라우저 · **claude.ai 계정 연결**: AI 계정마다 그 claude.ai 로그인에 붙은 연결(과 claude-artifacts)을 조직마다 하나씩 켜기 |
-| 원격 접속 | 주인 Tailscale 계정 |
+| 원격 접속 | 주인 Tailscale 계정 · 설정·문제 해결: [13. 원격 접속](#13-원격-접속휴대폰--tailscale) |
 | 검색 | 총괄이 지난 기록(팀 대화·요약·바뀐 파일·배운 것·총괄 대화)을 찾을 때. 기록은 생길 때 자동으로 색인되고, 벡터가 빠진 기록은 10분마다 채웁니다. 색인 상태(벡터 수·모델·마지막 색인·오류)를 보여 줍니다. 벡터 검색(Ollama 또는 Voyage), 없으면 전문 검색만. Ollama 는 설정 › 검색에서 설치(brew)·켜기·모델 받기를 버튼으로 하고, Hivelane 이 켜질 때 같이 켜고 꺼질 때 같이 끕니다(Homebrew 자체는 관리자 비밀번호가 필요해 터미널에서 직접) |
 | 저장 공간 | DB 안에서 무엇이 얼마나 차지하는지(진행 기록·색인·대화 등), 폴더(worktree·패치·로그·이미지)·Ollama 모델 크기, DB 압축 |
 | 백업 | 대화·요약·진행 기록·설정·올린 이미지를 파일 하나(tar.gz)로 · 자동 백업(끄기/몇 시간마다(30분·1·2·3·6·12시간)/매일/매주·요일·시각, 놓치면 깨어날 때 바로, 바뀐 것 없으면 건너뜀) · 최근 N개 보관 · 저장소: 이 맥 폴더 · 시놀로지 NAS(Finder 로 연결한 폴더 또는 WebDAV) · AWS S3(호환 포함), 여러 곳 동시 · 비밀번호·비밀 키는 맥 키체인 · 「열어 보기」로 그 시점 팀 대화·요약·진행 기록·총괄 대화를 읽기 전용으로 · 「복구」는 직전 상태를 먼저 백업하고 서버를 다시 띄워 바꿔 끼움(설정은 ~/.hivelane/backup.json 이라 복구해도 그대로) |
@@ -230,3 +230,131 @@ Claude 계정끼리, Codex 계정끼리만 바꿔 씁니다. 같은 사람이 �
 - **슈퍼 권한**(기본 끔, 맥에서만): 정한 시간(1시간·오늘·7일·끌 때까지) 동안 그 조직의 권한 요청을 묻지 않고 모두 허용합니다. 돈이 오가는 일(결제·구매·구독·환불·유료 플랜·광고비)만 사람에게 남습니다. 안전 하위 옵션(기본 켬)이 비밀값 외부 전송과 파괴적인 git·DB 명령은 계속 막습니다. 켜진 동안 맨 위 빨간 「슈퍼 권한 ON」 띠에서 한 번에 끌 수 있습니다. 우선순위는 슈퍼 권한 → 총괄 → 사람이고, 총괄·자동 판단은 모두 조직 카드의 「권한 판단 기록」에 남습니다.
 - **되돌리기:** 설정 › 조직 › **조직 합치기** — 다시 백업한 뒤 모든 것을 첫 조직으로 합칩니다. 백업 파일로 복원할 수도 있습니다.
 - **휴대폰:** 전환·전체 보기·답하기·총괄과 대화는 원격에서도 되고, 조직 만들기·옮기기·나누기·합치기는 맥에서만 됩니다.
+
+## 13. 원격 접속(휴대폰 · Tailscale)
+
+사무실 밖에서도 휴대폰으로 Hivelane 을 씁니다. 아래 값은 모두 **예시**입니다. 내 맥 이름·tailnet 이름·네트워크 대역으로 바꿔 쓰세요.
+
+### 원리
+
+```mermaid
+flowchart LR
+  phone["📱 휴대폰<br/>(Tailscale 앱 켬)"] -- "https://my-mac.tailnet-xxxx.ts.net<br/>(암호화 · 내 tailnet 전용)" --> ts(("Tailscale"))
+  ts --> mac["💻 맥<br/>tailscale serve → 127.0.0.1:4312<br/>Hivelane"]
+  mac -. "선택: 서브넷 라우터" .-> office["🏢 사무실 네트워크<br/>192.168.1.0/24"]
+```
+
+- **Hivelane 은 맥 안(`127.0.0.1`)에서만 받습니다.** 인터넷이나 같은 와이파이에서 바로 들어올 수 없습니다.
+- 맥의 **`tailscale serve`** 가 **내 tailnet**(내 Tailscale 계정에 묶인 기기들)에서만 열리는 HTTPS 주소(예: `https://my-mac.tailnet-xxxx.ts.net`)로 이어 줍니다. 인증서는 Tailscale 이 발급하므로 홈 화면 앱 추가·푸시 알림도 됩니다.
+- 설정 › 원격 접속에 등록한 **주인 계정**만 들어옵니다. tailnet 의 다른 사람이나 태그 기기는 403 입니다.
+- 지금 serve 상태는 언제든 이렇게 확인합니다:
+
+  ```bash
+  tailscale serve status
+  # https://my-mac.tailnet-xxxx.ts.net (tailnet only)
+  # |-- / proxy http://127.0.0.1:4312
+  ```
+
+### 처음 설정
+
+1. 맥과 휴대폰에 **Tailscale** 을 깔고 **같은 계정**으로 로그인합니다.
+2. [Tailscale 관리 화면](https://login.tailscale.com/admin/dns) › **DNS** 에서 **HTTPS Certificates** 를 켭니다.
+3. 맥 터미널에서 serve 를 Hivelane 원격 포트(따로 바꾸지 않았다면 4312, `HIVELANE_REMOTE_PORT`)에 잇습니다. 맥을 다시 켜도 유지됩니다:
+
+   ```bash
+   tailscale serve --bg --https=443 http://127.0.0.1:4312
+   # 짧게: tailscale serve --bg 4312
+   ```
+
+4. 맥의 **설정 › 원격 접속**에 주소와 다음 할 일이 나옵니다. 휴대폰에서 그 주소를 한 번 열고, 「마지막 원격 접속 시도」에 계정이 뜨면 **이 계정을 주인으로**를 누릅니다.
+5. 휴대폰 브라우저에서 **홈 화면에 추가**하면 앱처럼 쓰고 푸시 알림도 받습니다.
+
+> Hivelane 에는 `tailscale funnel` 을 쓰지 마세요. funnel 은 주소를 인터넷 전체에 엽니다. 켜져 있으면 설정 › 원격 접속이 빨간색으로 알립니다.
+
+### 맥에서 `tailscale` 명령을 못 찾을 때
+
+App Store·단독 설치 Tailscale 앱은 명령을 PATH 에 넣지 않습니다. 전체 경로로 쓰거나 `~/.zshrc` 에 별칭을 넣습니다:
+
+```bash
+/Applications/Tailscale.app/Contents/MacOS/Tailscale serve status
+# zsh 별칭 — 아래 한 줄을 ~/.zshrc 에 넣고 새 터미널을 엽니다:
+alias tailscale=/Applications/Tailscale.app/Contents/MacOS/Tailscale
+```
+
+### 문제: 맥의 Tailscale 이름이 바뀌어 휴대폰이 접속하지 못함
+
+**증상:** 휴대폰에 저장한 주소(또는 홈 화면 앱)가 열리지 않습니다. `tailscale serve status` 의 주소 이름이 다르거나 `my-mac-1` 처럼 뒤에 숫자가 붙어 있습니다. Tailscale 을 다시 깔았거나 맥 이름을 바꿨거나 예전 기기를 지웠을 때 생깁니다. serve 가 예전 이름에 묶여 있어서입니다.
+
+**해결:**
+
+```bash
+tailscale serve reset                                          # 예전 연결 지우기
+tailscale serve --bg --https=443 http://127.0.0.1:4312         # 다시 잇기
+tailscale serve status                                         # 새 https://… 주소 확인
+```
+
+휴대폰에서 **새 주소**를 엽니다. 홈 화면 앱은 예전 주소를 기억하므로 지우고 **홈 화면에 추가**를 다시 합니다. 다시 생기지 않게 관리 화면 › **Machines** › 맥 › ⋯ › **Edit machine name** 에서 이름을 고정하세요(*Auto-generate from OS hostname* 끄기).
+
+### 휴대폰은 VPN 을 하나만 켤 수 있습니다
+
+안드로이드·iOS 는 **VPN 을 한 번에 하나만** 켤 수 있습니다. Tailscale 도 VPN 이라서 **WireGuard**(예: 사무실 접속용)와 같이 쓰면, 하나를 켜는 순간 다른 하나가 꺼집니다. 둘을 동시에 쓸 수 없으니 하나를 고릅니다:
+
+- **추천: Tailscale 하나만.** 맥을 사무실 네트워크의 **서브넷 라우터**로 두면(아래) VPN 하나로 Hivelane 과 사무실 모두에 닿습니다.
+- 필요할 때마다 손으로 바꿔 켭니다.
+- WireGuard 만 씁니다(이 절 끝의 한계 참고).
+
+### 사무실 네트워크를 Tailscale 로(서브넷 라우터)
+
+맥이 **사무실 안에** 있으면, 휴대폰이 보내는 사무실 대역(예: `192.168.1.0/24`) 트래픽을 맥이 사무실 네트워크로 넘겨 줍니다. 휴대폰은 Tailscale 만 켜면 됩니다.
+
+1. 맥에서 사무실 대역을 알립니다:
+
+   ```bash
+   tailscale set --advertise-routes=192.168.1.0/24
+   ```
+
+2. 관리 화면 › **Machines** › 맥 › ⋯ › **Edit subnet routes...** → 대역 체크 → **Save**. (*Set up exit node* 가 아닙니다. 그건 아래의 다른 기능입니다.)
+3. 휴대폰은 Tailscale 만 켭니다(WireGuard 끄기). **Use Tailscale subnets** 가 켜져 있는지 확인합니다(안드로이드: Tailscale 설정, iOS: 기본 켬).
+4. **모바일 데이터**(와이파이 끔)로 시험합니다. 예: 사무실 서버 IP `http://192.168.1.20` 열기.
+
+**알아 둘 점:**
+
+- 맥이 **켜져 있고 사무실에 있을 때만** 됩니다. 휴대폰의 사무실 트래픽은 맥을 거칩니다.
+- **tailnet 의 다른 기기도 사무실 대역에 닿을 수 있습니다.** tailnet 을 함께 쓴다면 Tailscale 접근 제어(ACL)로 막으세요.
+- **되돌리기:** `tailscale set --advertise-routes=`(빈 값) 후 관리 화면에서 대역을 지웁니다.
+- IP 전달: macOS 의 Tailscale 이 보통 알아서 합니다. 대역을 승인했는데도 안 될 때만 `sysctl net.inet.ip.forwarding`(1 = 켜짐)을 확인합니다.
+
+### 모든 트래픽을 맥으로(exit node)
+
+| | 서브넷 라우터 | Exit node |
+| --- | --- | --- |
+| 맥을 거치는 것 | 사무실 대역만(예: 192.168.1.0/24) | 휴대폰의 **인터넷 전체** |
+| 언제 | 사무실 서버·기기 접속 | 공용 와이파이 보안, 사무실 IP 로만 열리는 사이트 |
+| 관리 화면 메뉴 | **Edit subnet routes...** | **Set up exit node** / *Use as exit node* |
+
+설정:
+
+```bash
+tailscale set --advertise-exit-node
+```
+
+관리 화면에서 승인합니다(Machines › 맥 › ⋯ › **Edit route settings** › *Use as exit node*). 그다음 휴대폰 Tailscale 앱에서 맥을 **exit node** 로 고르고, 다 쓰면 거기서 끕니다. **주의:** 모든 트래픽이 사무실 회선 속도를 따르고, 맥이 켜져 있어야 하며, 배터리를 더 씁니다. 메뉴의 *Set up exit node* 와 *Edit subnet routes* 를 헷갈리지 마세요.
+
+### WireGuard 만 써야 할 때
+
+Tailscale 없이 WireGuard 만 쓸 수도 있지만, Hivelane 을 사무실 IP 로 열려면 조심할 것이 있습니다:
+
+- Hivelane 은 일부러 `127.0.0.1` 에서만 받습니다. 사무실 주소에 열면 그 네트워크의 누구나 접속을 시도할 수 있습니다.
+- 주인 확인은 Tailscale 로그인으로 합니다. Tailscale 이 없으면 앞단에 다른 로그인 보호가 필요합니다.
+- 홈 화면 앱 설치·푸시 알림에는 **신뢰된 인증서의 HTTPS** 가 필요합니다. http 로 연 IP 주소로는 안 됩니다.
+
+그래서 지원하는 방법은 Tailscale(사무실이 필요하면 서브넷 라우터와 함께)입니다.
+
+### 접속이 안 될 때 빠른 점검표
+
+1. **서버가 응답하나?** 맥에서 `curl -sI http://127.0.0.1:4312 | head -1` → `HTTP/1.1` 줄이 나와야 합니다. 안 나오면 `npm run service:status` 를 보거나 Hivelane 을 다시 켭니다.
+2. **serve 가 맞는 이름·포트로?** `tailscale serve status` → `https://…ts.net` 주소와 `proxy http://127.0.0.1:4312`.
+3. **두 기기가 온라인인가?** `tailscale status` → 맥과 휴대폰이 목록에 있고 `offline` 이 아닌지.
+4. **휴대폰 VPN 이 하나만 켜졌나?** WireGuard 등 다른 VPN 은 끄고 Tailscale 만 켭니다.
+5. **주소가 맞나?** 휴대폰(홈 화면 앱)이 2번의 주소와 정확히 같은지. 다르면 새 주소를 열고 홈 화면에 다시 추가합니다.
+6. **403 인가?** 아직 주인 계정이 아니거나 태그 기기입니다. 설정 › 원격 접속을 보세요.

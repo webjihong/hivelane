@@ -110,6 +110,8 @@ Environment variables:
 4. Open that address once on your phone → on the Mac, when the account appears under "Last remote access attempt" in **Settings › Remote access**, click **Make this account the owner**.
 5. Use "Add to Home Screen" in your phone browser to use it like an app and receive web push notifications.
 
+Step-by-step setup, the name-change fix, one-VPN-per-phone, reaching the office network (subnet router) and a checklist: [User guide › 13. Remote access](GUIDE.md#13-remote-access-phone--tailscale).
+
 Remotely you can view, give instructions, answer, merge PRs and run scripts, but changing settings, templates and projects, and adding or editing scripts, only works on the Mac.
 
 ## 6. Updating
