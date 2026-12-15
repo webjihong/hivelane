@@ -1,5 +1,7 @@
 /** RunPanel.tsx */
 export default {
+  '끌어서 너비 조절 · 두 번 누르면 기본 너비': 'Drag to resize · double-click for the default width',
+  '패널 너비 조절': 'Resize panel',
   '터미널 그룹이 없습니다 · 터미널 화면에서 그룹을 먼저 만드세요': 'No terminal group · create one on the terminal screen first',
   '「{name}」 은 입력을 기다리는 명령이라 터미널에서 엽니다': '“{name}” waits for input, so it opens in a terminal',
   '시작 중…': 'Starting…',

@@ -1552,11 +1552,13 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin-left: 4p
 .kb-cols h3 { margin: 8px 0 4px; font-size: 13px; }
 .kb-row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 13px; border-bottom: 1px dashed var(--line); }
 /* 실행 패널(RunPanel.tsx) — 오른쪽 아래 카드 · 휴대폰은 아래 시트 */
-.rp { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: min(480px, calc(100vw - 32px)); pointer-events: none; }
+.rp { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: min(var(--rp-w, clamp(640px, 48vw, 960px)), calc(100vw - 32px)); pointer-events: none; }
+.rp-resize { position: absolute; left: -6px; top: 0; bottom: 0; width: 10px; cursor: ew-resize; pointer-events: auto; z-index: 2; }
+.rp-resize:hover, .rp-resize:active { background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
 .rp > * { pointer-events: auto; }
 .rp-card, .rp-recent { width: 100%; background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); overflow: hidden; display: flex; flex-direction: column; }
 .rp-card.ok { border-left-color: var(--good); } .rp-card.bad { border-left-color: var(--crit); }
-.rp-card.big { position: fixed; inset: 6vh 6vw; width: auto; z-index: 70; }
+.rp-card.big { position: fixed; inset: 2vh 1.5vw; width: auto; z-index: 70; }
 .rp-h { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 13px; min-width: 0; }
 .rp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-st { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -1570,14 +1572,14 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin-left: 4p
 .rp-dot.wait { width: 8px; height: 8px; margin: 0 4px; background: var(--warn); }
 .rp-dot.ok { background: var(--good); } .rp-dot.bad { background: var(--crit); }
 .rp-err { margin: 0 10px 6px; padding: 4px 8px; border-radius: 6px; background: rgba(220, 60, 50, .12); color: var(--crit); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rp-out { margin: 0; padding: 8px 10px; background: #0f1412; color: #d8e0dc; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9.5em; overflow-y: auto; }
-.rp-out.full { max-height: 46vh; }
+.rp-out { margin: 0; padding: 8px 12px; background: #0f1412; color: #d8e0dc; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 11em; overflow-y: auto; }
+.rp-out.full { max-height: 55vh; }
 .rp-card.big .rp-out { flex: 1; max-height: none; }
 .rp-f { display: flex; align-items: center; gap: 12px; padding: 5px 10px; font-size: 12px; min-width: 0; }
 .rp-link { all: unset; cursor: pointer; color: var(--muted); } .rp-link:hover { color: var(--fg); text-decoration: underline; }
 .rp-cwd { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .rp-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-.rp-chip { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 2px 8px rgba(0,0,0,.12); font-size: 12px; color: var(--fg); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-chip { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 2px 8px rgba(0,0,0,.12); font-size: 12px; color: var(--fg); max-width: min(360px, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-chip.ok { color: var(--good); } .rp-chip.bad { color: var(--crit); } .rp-chip.ghost { color: var(--muted); }
 .rp-recent ul { list-style: none; margin: 0; padding: 0 6px 8px; max-height: 40vh; overflow-y: auto; }
 .rp-recent li button { all: unset; cursor: pointer; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; width: 100%; box-sizing: border-box; padding: 6px; border-radius: 6px; font-size: 13px; }
@@ -1586,6 +1588,7 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin-left: 4p
 .rp-rn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 760px) {
   .rp { left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); width: 100%; padding: 0 8px; box-sizing: border-box; }
+  .rp-resize { display: none; }
   .rp-card, .rp-recent { border-radius: 14px 14px 10px 10px; border-left-width: 1px; border-top: 3px solid var(--accent); }
   .rp-card.ok { border-top-color: var(--good); } .rp-card.bad { border-top-color: var(--crit); }
   .rp-card.big { inset: 4vh 0 0 0; border-radius: 14px 14px 0 0; }

@@ -13,7 +13,7 @@ import { act, api, box, clock, go, onLive, refreshState, snapshot, toast, useBox
 import { sendTo } from './termTools.tsx';
 
 /* ---------- 설정(이 기기) ---------- */
-export interface RunPrefs { collapseSec: number; fromList: boolean }
+export interface RunPrefs { collapseSec: number; fromList: boolean; /** 사용자가 끌어 정한 패널 너비(px) · 없으면 화면 폭의 48%(640~960) */ width?: number | null }
 const PREF_KEY = 'hl.runpanel';
 export const runPrefs = box<RunPrefs>((() => { try { return { collapseSec: 5, fromList: false, ...(JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') as Partial<RunPrefs>) }; } catch { return { collapseSec: 5, fromList: false }; } })());
 export function setRunPrefs(p: Partial<RunPrefs>): void { const n = { ...runPrefs.get(), ...p }; runPrefs.set(n); try { localStorage.setItem(PREF_KEY, JSON.stringify(n)); } catch { /* 저장 안 됨 */ } }
@@ -160,11 +160,13 @@ export function RunPanel({ snap }: { snap: StateSnapshot }) {
     f(); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f);
   }, []);
   void snap;
+  const prefs = useBox(runPrefs);
   if (!list.length && !rec) return null;
   const chips = list.filter((c) => c.chip);
   const open = list.filter((c) => !c.chip);
   return (
-    <div className="rp" aria-label={t('실행 패널')}>
+    <div className="rp" aria-label={t('실행 패널')} style={prefs.width ? ({ '--rp-w': `${prefs.width}px` } as React.CSSProperties) : undefined}>
+      <ResizeEdge />
       {rec && <Recent />}
       {open.map((c) => <RunCard key={c.id} c={c} />)}
       <div className="rp-chips">
@@ -177,3 +179,25 @@ export function RunPanel({ snap }: { snap: StateSnapshot }) {
 }
 /** 단축키 등에서 「최근 실행」 열기 */
 export const toggleRecent = (): void => recentOpen.set(!recentOpen.get());
+
+/** 패널 왼쪽 가장자리: 끌어서 너비 조절(기억) · 두 번 누르면 기본 너비로 */
+function ResizeEdge() {
+  const start = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const panel = el.parentElement!;
+    const move = (ev: PointerEvent) => {
+      const w = Math.round(Math.min(window.innerWidth - 32, Math.max(360, window.innerWidth - 16 - ev.clientX)));
+      panel.style.setProperty('--rp-w', `${w}px`);
+    };
+    const up = (ev: PointerEvent) => {
+      el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up);
+      const w = Math.round(Math.min(window.innerWidth - 32, Math.max(360, window.innerWidth - 16 - ev.clientX)));
+      setRunPrefs({ width: w });
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+  };
+  return <div className="rp-resize" role="separator" aria-orientation="vertical" aria-label={t('패널 너비 조절')} title={t('끌어서 너비 조절 · 두 번 누르면 기본 너비')} onPointerDown={start} onDoubleClick={() => setRunPrefs({ width: null })} />;
+}
