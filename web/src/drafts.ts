@@ -2,7 +2,7 @@
  * 입력창 초안(쓰다 만 글·첨부) — 입력창(대화)마다 따로 남긴다.
  * 키: 총괄은 조직별 `po:<조직 id>`, 팀 채널은 `team:<팀 id>`. 새로 고침·휴대폰에서도 남도록 localStorage.
  */
-export interface Att { id: string; url: string; name: string }
+export interface Att { id: string; url: string; name: string; /** 문서면 'file'(없으면 이미지) */ kind?: 'image' | 'file'; size?: number }
 export interface Draft { text: string; atts: Att[] }
 export interface DraftState extends Draft { key: string | undefined }
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;

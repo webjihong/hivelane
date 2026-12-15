@@ -1,5 +1,6 @@
 /** ui.tsx */
 export default {
+  '첨부 문서 열기': 'Open attached document',
   '{d} 전': '{d} ago',
   '{d}일 {h}시간': '{d}d {h}h',
   '{h}시간 {m}분': '{h}h {m}m',

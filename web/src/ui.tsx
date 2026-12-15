@@ -1,4 +1,5 @@
 /** 여러 화면이 함께 쓰는 라벨·작은 조각. */
+import { fileIcon, parseFileLine } from './attach.ts';
 import { shortName, splitTeamRefs } from '../../shared/teamRefs.ts';
 import { teamName, useTeamNames } from './teamNames.ts';
 import { useState, type ReactNode } from 'react';
@@ -146,7 +147,7 @@ export function splitSentences(line: string): string[] {
   return parts.length > 1 ? parts : [line];
 }
 
-type Block = { t: 'code'; lines: string[] } | { t: 'p'; lines: string[] } | { t: 'img'; src: string; alt: string } | { t: 'h'; text: string } | { t: 'ul'; items: string[] } | { t: 'ol'; items: string[] } | { t: 'table'; rows: string[][] };
+type Block = { t: 'code'; lines: string[] } | { t: 'p'; lines: string[] } | { t: 'img'; src: string; alt: string } | { t: 'file'; src: string; name: string; ext: string } | { t: 'h'; text: string } | { t: 'ul'; items: string[] } | { t: 'ol'; items: string[] } | { t: 'table'; rows: string[][] };
 
 /** 가벼운 마크다운: 제목·목록·표·굵게·코드. 첫 줄이 「결론」이면 강조한다. */
 export function RichText({ text }: { text: string }) {
@@ -162,6 +163,7 @@ export function RichText({ text }: { text: string }) {
     if (code) { code.lines.push(raw); continue; }
     if (!line.trim()) { blocks.push({ t: 'p', lines: [] }); continue; }
     if ((m = line.match(/^\s*!\[([^\]]*)\]\((\/api\/uploads\/u-[a-z0-9]{12}\.(?:png|jpg|gif|webp))\)\s*$/))) { blocks.push({ t: 'img', alt: m[1]!, src: m[2]! }); continue; }
+    { const f = parseFileLine(line); if (f) { blocks.push({ t: 'file', ...f }); continue; } }
     if ((m = line.match(/^\s{0,3}#{1,4}\s+(.*)$/))) { blocks.push({ t: 'h', text: m[1]! }); continue; }
     if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) { const b = last(); if (b?.t === 'ul') b.items.push(m[1]!); else blocks.push({ t: 'ul', items: [m[1]!] }); continue; }
     if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { const b = last(); if (b?.t === 'ol') b.items.push(m[1]!); else blocks.push({ t: 'ol', items: [m[1]!] }); continue; }
@@ -180,6 +182,7 @@ export function RichText({ text }: { text: string }) {
     <div className="rt">
       {shown.map((b, i) => {
         if (b.t === 'code') return <div key={i} className="rt-code-w"><pre className="rt-code"><code>{b.lines.join('\n')}</code></pre><button type="button" className="rt-copy" aria-label={t('코드 복사')} onClick={(e) => { const sel = e.currentTarget.previousElementSibling; void import('./copy.ts').then((m) => m.copyWithToast(b.lines.join('\n'), { select: sel })); }}>{t('복사')}</button></div>;
+        if (b.t === 'file') return <a key={i} className="rt-file" href={b.src} target="_blank" rel="noreferrer" title={t('첨부 문서 열기')}><span aria-hidden="true">{fileIcon(b.ext)}</span><span className="rt-file-n">{b.name}</span><span className="rt-file-e">{b.ext.toUpperCase()}</span></a>;
         if (b.t === 'img') return <a key={i} href={b.src} target="_blank" rel="noreferrer"><img className="rt-img" src={b.src} alt={b.alt || t('첨부 이미지')} loading="lazy" /></a>;
         if (b.t === 'h') return <div key={i} className="rt-h">{inline(b.text)}</div>;
         if (b.t === 'ul') return <ul key={i}>{b.items.map((x, j) => <li key={j}>{inline(x)}</li>)}</ul>;

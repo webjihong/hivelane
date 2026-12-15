@@ -372,8 +372,8 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.post('/api/po/cancel', async (c) => c.json({ ok: await po.cancel(orgOf(c)) }));
   /* ---------- 이미지 첨부 ---------- */
   app.post('/api/uploads', async (c) => {
-    const b = await body(c, z.object({ type: z.string(), data: z.string().max(14_500_000) }));
-    try { const id = saveUpload(cfg, b.type, b.data); return c.json({ id, url: `/api/uploads/${id}` }); }
+    const b = await body(c, z.object({ type: z.string().max(200), data: z.string().max(28_500_000), name: z.string().max(300).optional() }));
+    try { const id = saveUpload(cfg, b.type, b.data, b.name); return c.json({ id, url: `/api/uploads/${id}` }); }
     catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); }
   });
   app.get('/api/uploads/:id', (c) => {

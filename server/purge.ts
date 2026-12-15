@@ -10,6 +10,7 @@
  *   6) 감사: 「누가·언제·몇 건」만(내용 없음)
  * 남을 수밖에 없는 곳(화면에 안내): 기존 백업 파일, 이미 보낸 슬랙·푸시 알림, 다른 조직에 이미 전달된 회신, git 커밋에 들어간 내용.
  */
+import { UPLOAD_URL_RE } from './uploads.ts';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -39,7 +40,7 @@ export function expandFrom(store: Store, from: PurgeItem): PurgeItem[] {
   return (store.db.prepare('SELECT id FROM messages WHERE id >= ? AND team_id = ?').all(from.id, r.team_id) as { id: number }[]).map((x) => ({ src: 'team', id: x.id }));
 }
 
-const UPLOAD_RE = /\/api\/uploads\/(u-[a-z0-9]{12}\.(?:png|jpg|gif|webp))/g;
+const UPLOAD_RE = UPLOAD_URL_RE;
 
 /** 원문 조각(지울 대상): 본문 전체 + 길면 첫 줄·앞 120자(요약·사건에 잘려 들어간 경우) */
 function needles(body: string): string[] {
@@ -161,7 +162,7 @@ export function purgeMessages(store: Store, cfg: AppConfig, items: PurgeItem[], 
       // 첨부: 다른 곳에서 안 쓰면 파일도 지운다
       for (const u of uploads) {
         const used = (store.db.prepare("SELECT (SELECT count(*) FROM po_chat WHERE body LIKE ?) + (SELECT count(*) FROM messages WHERE body LIKE ?) n").get(`%${u}%`, `%${u}%`) as { n: number }).n;
-        if (!used) { const p = join(cfg.uploadsDir, u); if (existsSync(p)) { rmSync(p, { force: true }); res.files++; } }
+        if (!used) { const p = join(cfg.uploadsDir, u); if (existsSync(p)) { rmSync(p, { force: true }); rmSync(`${p}.txt`, { force: true }); res.files++; } }
       }
       // 감사: 누가·언제·몇 건(내용 없음)
       const audit = store.getKv<{ at: string; by: string; count: number; po: number; team: number }[]>('purge:log', []);

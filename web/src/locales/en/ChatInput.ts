@@ -1,4 +1,9 @@
 export default {
+  '올릴 수 없는 형식: {names} — 이미지·PDF·텍스트·CSV·JSON·코드·docx·xlsx·pptx 만 됩니다': 'Can\'t attach: {names} — only images, PDF, text, CSV, JSON, code, docx, xlsx and pptx',
+  '{name}: 문서는 20MB 까지입니다': '{name}: documents are limited to 20MB',
+  '이미지·문서 첨부 (붙여넣기·끌어놓기도 됨 · PDF·텍스트·CSV·JSON·코드·docx·xlsx·pptx)': 'Attach images or documents (paste or drop too · PDF, text, CSV, JSON, code, docx, xlsx, pptx)',
+  '파일 첨부': 'Attach file',
+  '이미지·문서 붙여넣기·끌어놓기': 'Paste or drop images and documents',
   '보내기': 'Send',
   '취소': 'Cancel',
   '이미지': 'Image',

@@ -1,5 +1,7 @@
 /** server/scripts.ts · uploads.ts · remote.ts · search/* · storage.ts */
 export default {
+  '올릴 수 없는 형식입니다(이미지·PDF·텍스트·CSV·JSON·코드·docx·xlsx·pptx)': 'This file type can\'t be attached (images, PDF, text, CSV, JSON, code, docx, xlsx, pptx)',
+  '문서는 20MB 까지입니다': 'Documents are limited to 20MB',
   'claude.ai 계정 연결을 쓸 수 없습니다': 'claude.ai account connections are unavailable',
   '잘못된 연결 이름입니다': 'Invalid connection name',
   // scripts.ts
