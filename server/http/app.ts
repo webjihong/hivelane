@@ -230,7 +230,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   });
   /* ---------- 스크립트 버튼 (등록·수정은 맥에서만, 실행은 원격도) ---------- */
   const scripts = () => { if (!d.scripts) throw new HttpError(409, st('스크립트 기능이 꺼져 있습니다')); return d.scripts; };
-  const scriptZ = z.object({ project_id: z.string().nullable(), name: z.string().trim().min(1).max(60), command: z.string().trim().min(1).max(4000), cwd: z.string().max(500).default(''), confirm: z.boolean().default(false) });
+  const scriptZ = z.object({ project_id: z.string().nullable(), name: z.string().trim().min(1).max(60), command: z.string().trim().min(1).max(4000), cwd: z.string().max(500).default(''), confirm: z.boolean().default(false), run_in: z.enum(['panel', 'terminal']).default('panel') });
   /* ---------- 끝난 팀 전체·정리 기록 ---------- */
   const num = (v: string | undefined, d: number) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : d; };
   // 끝난 팀·정리 기록은 고른 조직 것만(?all=1 이면 전부)
@@ -338,7 +338,11 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.post('/api/scripts', async (c) => { localOnly(c); const b = await body(c, scriptZ); return c.json(scripts().save(b)); });
   app.patch('/api/scripts/:id', async (c) => { localOnly(c); const b = await body(c, scriptZ); if (!scripts().get(c.req.param('id'))) throw new HttpError(404, st('없는 스크립트입니다')); return c.json(scripts().save({ ...b, id: c.req.param('id') })); });
   app.delete('/api/scripts/:id', (c) => { localOnly(c); try { return c.json({ ok: scripts().remove(c.req.param('id')) }); } catch (e) { throw new HttpError(409, e instanceof Error ? e.message : String(e)); } });
-  app.post('/api/scripts/:id/run', (c) => { try { return c.json({ run_id: scripts().run(c.req.param('id'), c.get('access')) }); } catch (e) { throw new HttpError(409, e instanceof Error ? e.message : String(e)); } });
+  // 실행 → { run_id } 또는 { terminal: {cwd, command} }(입력을 기다리는 명령 · 「터미널에서 실행」 설정 — 화면이 터미널 탭으로 연다)
+  const runRes = (r: number | { terminal: unknown }) => (typeof r === 'number' ? { run_id: r } : r);
+  app.get('/api/script-runs', (c) => c.json(scripts().recent(Number(c.req.query('limit') ?? 30))));
+  app.post('/api/snippets/:id/run', async (c) => { const b = await body(c, z.object({ values: z.record(z.string(), z.string().max(2000)).optional(), panel: z.boolean().optional() })); try { return c.json(runRes(scripts().runSnippet(c.req.param('id'), c.get('access'), b.values ?? {}, { forcePanel: b.panel }))); } catch (e) { throw new HttpError(409, e instanceof Error ? e.message : String(e)); } });
+  app.post('/api/scripts/:id/run', async (c) => { const b = await body(c, z.object({ panel: z.boolean().optional() })); try { return c.json(runRes(scripts().run(c.req.param('id'), c.get('access'), { forcePanel: b.panel }))); } catch (e) { throw new HttpError(409, e instanceof Error ? e.message : String(e)); } });
   app.get('/api/scripts/:id/runs', (c) => c.json(scripts().runs(c.req.param('id'))));
   app.get('/api/script-runs/:id', (c) => { const r = scripts().getRun(Number(c.req.param('id'))); if (!r) throw new HttpError(404, st('없는 실행입니다')); return c.json(r); });
   app.post('/api/script-runs/:id/stop', (c) => c.json({ ok: scripts().stop(Number(c.req.param('id'))) }));
@@ -840,7 +844,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.post('/api/ssh-keys/import', async (c) => { const b = await body(c, z.object({ name: z.string().max(80), text: z.string().max(64 * 1024) })); try { return c.json({ path: importKey(b.name, b.text) }); } catch (e) { throw keyErr(e); } });
   app.post('/api/ssh-keys/:name/fix-perm', (c) => { try { fixKeyPerm(c.req.param('name')); } catch (e) { throw keyErr(e); } return c.json({ ok: true }); });
   app.post('/api/ssh-keys/:name/agent', async (c) => { try { return c.json(await addToAgent(c.req.param('name'))); } catch (e) { throw keyErr(e); } });
-  app.put('/api/terminal-snippets', async (c) => { const b = await body(c, z.object({ items: z.array(z.object({ id: z.string().max(50).optional(), name: z.string().max(60).optional(), command: z.string().max(4000), groupId: z.string().max(40).nullable().optional(), run: z.boolean().optional() })).max(200) })); return c.json(term().saveSnippets(b.items)); });
+  app.put('/api/terminal-snippets', async (c) => { const b = await body(c, z.object({ items: z.array(z.object({ id: z.string().max(50).optional(), name: z.string().max(60).optional(), command: z.string().max(4000), groupId: z.string().max(40).nullable().optional(), run: z.boolean().optional(), runIn: z.enum(['panel', 'terminal']).optional() })).max(200) })); return c.json(term().saveSnippets(b.items)); });
   app.post('/api/terminals/:id/input', async (c) => { const b = await body(c, z.object({ data: z.string().max(10000), enter: z.boolean().optional() })); term().typeInto(c.req.param('id'), b.data, b.enter); return c.json({ ok: true }); });
   app.get('/api/terminals/:id/text', (c) => c.json({ text: term().readText(c.req.param('id'), Number(c.req.query('lines') ?? 500)) }));
   app.get('/api/terminals/:id/files', async (c) => c.json(await term().listRemote(c.req.param('id'), c.req.query('path') ?? '')));

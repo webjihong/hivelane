@@ -1,5 +1,6 @@
 /** 터미널 (Terminals.tsx · App.tsx 아이콘 줄) */
 export default {
+  '단축키로도 터미널에서 실행(입력을 기다리는 명령)': 'Run in a terminal by shortcut too (commands that wait for input)',
   '터미널': 'Terminal',
   'AI 팀': 'AI teams',
   '작업 공간': 'Workspaces',

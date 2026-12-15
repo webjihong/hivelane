@@ -452,7 +452,7 @@ function SnippetsTab({ snap, groups }: { snap: StateSnapshot; groups: TerminalGr
       {!rows.length && <div className="td-empty">{t('자주 쓰는 명령을 저장해 두고 눌러서 넣으세요')}</div>}
       {rows.length > 0 && (
         <table className="d2-table d2-snips">
-          <thead><tr><th>{t('이름')}</th><th>{t('명령')}</th><th>{t('쓰는 곳')}</th><th>{t('바로 실행')}</th><th /></tr></thead>
+          <thead><tr><th>{t('이름')}</th><th>{t('명령')}</th><th>{t('쓰는 곳')}</th><th>{t('바로 실행')}</th><th title={t('입력을 기다리는 명령은 실행 패널 대신 터미널에서')}>{t('터미널에서')}</th><th /></tr></thead>
           <tbody>
             {rows.map((r, i) => (
               <tr key={r.id ?? `n${i}`}>
@@ -460,6 +460,7 @@ function SnippetsTab({ snap, groups }: { snap: StateSnapshot; groups: TerminalGr
                 <td><input className="mono" value={r.command ?? ''} onChange={(e) => set(i, { command: e.target.value })} placeholder="docker compose logs -f {service}" /></td>
                 <td><select value={r.groupId ?? ''} onChange={(e) => set(i, { groupId: e.target.value || null })}><option value="">{t('모든 그룹')}</option>{groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></td>
                 <td><input type="checkbox" checked={r.run !== false} onChange={(e) => set(i, { run: e.target.checked })} aria-label={t('바로 실행')} /></td>
+                <td><input type="checkbox" checked={r.runIn === 'terminal'} onChange={(e) => set(i, { runIn: e.target.checked ? 'terminal' : undefined })} aria-label={t('터미널에서 실행')} /></td>
                 <td><button type="button" className="tm-ib" aria-label={t('지우기')} onClick={() => setRows((l) => l.filter((_, j) => j !== i))}>×</button></td>
               </tr>
             ))}

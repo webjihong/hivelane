@@ -589,4 +589,15 @@ CREATE INDEX permit_log_org ON permit_log(org_id, id);
     name: 'po_chat_activity',
     sql: `ALTER TABLE po_chat ADD COLUMN activity TEXT;`,
   },
+  {
+    id: 15,
+    name: 'run_panel',
+    sql: `
+ALTER TABLE script_runs ADD COLUMN name TEXT;
+ALTER TABLE script_runs ADD COLUMN kind TEXT;
+ALTER TABLE script_runs ADD COLUMN waited_ms INTEGER;
+ALTER TABLE scripts ADD COLUMN run_in TEXT NOT NULL DEFAULT 'panel';
+CREATE INDEX script_runs_recent ON script_runs(id DESC);
+`,
+  },
 ];

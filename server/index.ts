@@ -109,7 +109,8 @@ const repos = new RepoWatcher({ store });
 void repos.refresh(true);
 const repoTimer = setInterval(() => void repos.refresh(true), 300_000);
 repoTimer.unref();
-const scripts = new ScriptRunner(store);
+// 실행 패널: 무거운 명령은 자원 엔진 자리 · 실패는 실행한 사람(사용자)에게 알림 · 명령 조각은 터미널 그룹 폴더에서
+const scripts = new ScriptRunner(store, { slots, notify: (title, body, url) => void notifier.send({ title, body, level: 'warn', url, tag: 'script-fail' }), snippets: () => terminals.snippets(), groupCwd: (g) => terminals.groups().find((x) => x.id === g)?.cwd ?? null });
 const ollama = new OllamaManager({ store, logsDir: cfg.logsDir, onChange: () => {} });
 void ollama.ensure(); // 검색 방식이 Ollama 면 Hivelane 과 함께 켠다
 try { const n = store.backfillChatIndex(); if (n) log.info(`총괄 대화 ${n}줄 검색 색인`); } catch (e) { log.warn('총괄 대화 색인 실패', e); }

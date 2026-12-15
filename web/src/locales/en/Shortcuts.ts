@@ -1,5 +1,10 @@
 /** Shortcuts.tsx · shortcuts.ts */
 export default {
+  '실행 패널': 'Run panel',
+  '명령 조각·스크립트를 단축키로 실행하면 지금 화면 오른쪽 아래(휴대폰은 아래 시트)에 실행 과정과 결과가 뜹니다 · 「최근 실행」은 ⇧⌘R': 'Snippets and scripts run by shortcut show their progress and result at the bottom right of the current screen (a bottom sheet on phones) · Recent runs: ⇧⌘R',
+  '성공하면 이 초 뒤 칩으로 접기(0 = 안 접음)': 'Fold into a chip this many seconds after success (0 = never)',
+  '터미널의 명령 조각 목록에서 「바로 실행」 조각을 눌러도 실행 패널에서(끄면 지금 터미널에 입력)': 'Run “run right away” snippets from the terminal\'s snippet list in the run panel too (off = type into the current terminal)',
+  '최근 실행(실행 패널)': 'Recent runs (run panel)',
   '단축키': 'Shortcuts',
   '조직 {n}로 전환': 'Switch to organization {n}',
   '터미널 화면에서 쓰는 단축키입니다': 'This shortcut works on the terminal screen',

@@ -1,5 +1,10 @@
 /** server/scripts.ts · uploads.ts · remote.ts · search/* · storage.ts */
 export default {
+  '없는 명령 조각입니다': 'No such snippet',
+  '채울 값이 있는 명령 조각입니다 · 명령 조각 창에서 값을 넣어 실행하세요': 'This snippet has values to fill in · run it from the snippets panel',
+  '[차례를 기다리다 멈춤]': '[Stopped while waiting for a slot]',
+  '실행 실패 · {name}': 'Run failed · {name}',
+  '종료 코드 {code}{err}': 'Exit code {code}{err}',
   '올릴 수 없는 형식입니다(이미지·PDF·텍스트·CSV·JSON·코드·docx·xlsx·pptx)': 'This file type can\'t be attached (images, PDF, text, CSV, JSON, code, docx, xlsx, pptx)',
   '문서는 20MB 까지입니다': 'Documents are limited to 20MB',
   'claude.ai 계정 연결을 쓸 수 없습니다': 'claude.ai account connections are unavailable',

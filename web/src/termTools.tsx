@@ -1,6 +1,7 @@
 /**
  * 터미널 도구: 열린 칸 목록(동시 입력·명령 조각이 쓴다) · 출력 검색(⌘F) · 출력 저장 · 명령 조각 · SSH 파일 창.
  */
+import { runPrefs, runSnippetPanel } from './RunPanel.tsx';
 import type { Terminal } from '@xterm/xterm';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { StateSnapshot, TerminalSnippet, TerminalView } from '../../shared/types.ts';
@@ -99,6 +100,8 @@ export function SnippetsPanel({ snap, groupId, focusId, onClose }: { snap: State
   const targets = bc.on && bc.targets.length ? bc.targets : [focusId];
 
   const send = (s: TerminalSnippet, values: Record<string, string> = {}) => {
+    // 설정: 목록에서 「바로 실행」 조각도 실행 패널에서(동시 입력 중이거나 「터미널에서 실행」 조각은 터미널로)
+    if (runPrefs.get().fromList && s.run && s.runIn !== 'terminal' && !(bc.on && bc.targets.length > 1)) { void runSnippetPanel(s.id, s.name, Object.keys(values).length ? values : undefined); onClose(); return; }
     const cmd = s.command.replace(VAR, (_, k: string) => values[k] ?? '');
     for (const id of targets) void sendTo(id, cmd + (s.run ? '\r' : '')).catch((e) => toast(e instanceof Error ? e.message : String(e), 'crit'));
     toast(s.run ? t('「{name}」 실행 — 터미널 {n}개', { name: s.name, n: targets.length }) : t('「{name}」 입력 — Enter 로 실행', { name: s.name }), 'good');
@@ -137,6 +140,7 @@ export function SnippetsPanel({ snap, groupId, focusId, onClose }: { snap: State
             <label><input type="radio" checked={(edit.groupId ?? null) === null} onChange={() => setEdit({ ...edit, groupId: null })} /> {t('모든 그룹')}</label>
           </div>
           <label className="tm-pop-row"><input type="checkbox" checked={edit.run ?? true} onChange={(e) => setEdit({ ...edit, run: e.target.checked })} /> {t('누르면 바로 실행(끄면 입력만)')}</label>
+          <label className="tm-pop-row"><input type="checkbox" checked={edit.runIn === 'terminal'} onChange={(e) => setEdit({ ...edit, runIn: e.target.checked ? 'terminal' : undefined })} /> {t('단축키로도 터미널에서 실행(입력을 기다리는 명령)')}</label>
           <div className="tm-pop-acts"><button type="submit" className="btn primary" disabled={!edit.command?.trim()}>{t('저장')}</button><button type="button" className="btn" onClick={() => setEdit(null)}>{t('취소')}</button></div>
         </form>
       ) : (

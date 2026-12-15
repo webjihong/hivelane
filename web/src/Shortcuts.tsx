@@ -12,6 +12,7 @@ import { lastTerminalHash } from './Terminals.tsx';
 import { sendTo } from './termTools.tsx';
 import { Section } from './ui.tsx';
 import { redirectTyping } from './typeToInput.ts';
+import { runPrefs, runScriptPanel, runSnippetPanel, setRunPrefs, toggleRecent } from './RunPanel.tsx';
 import { allDefs, comboOf, conflictOf, DEFAULTS, dispatchKey, dynamicDefs, keysOf, onShortcut, overrides, prettyKey, resetKeys, setKeys, type ShortcutDef, type ShortcutGroup } from './shortcuts.ts';
 
 const GROUP_LABEL: Record<ShortcutGroup, string> = { general: '일반', ai: 'AI(총괄·팀·조직)', terminal: '터미널', snippet: '명령 조각', script: '스크립트' };
@@ -56,15 +57,17 @@ export function ShortcutHost({ full, snap }: { full: StateSnapshot; snap: StateS
       onShortcut('team.next', () => stepTeam(1)),
       onShortcut('team.prev', () => stepTeam(-1)),
       ...orgs.slice(0, 9).map((o, i) => onShortcut(`org.${i + 1}`, () => { if (orgs.length > 1) switchOrg(o.id); })),
+      // 명령 조각·스크립트: 지금 보는 화면 위 실행 패널에서(「터미널에서 실행」 설정인 조각은 지금 터미널에 입력)
       ...snippets.map((s) => onShortcut(`snippet:${s.id}`, () => {
-        if (r.name !== 'terminal' || !r.id) { toast(t('터미널 화면에서 쓰는 단축키입니다'), 'info'); return; }
         if (/\{[\w가-힣.-]+\}/.test(s.command)) { toast(t('「{name}」 은 채울 값이 있어 명령 조각 창에서 실행하세요', { name: s.name }), 'info'); return; }
-        void sendTo(r.id, s.command + (s.run ? '\r' : '')).then(() => toast(s.run ? t('「{name}」 실행', { name: s.name }) : t('「{name}」 입력 — Enter 로 실행', { name: s.name }), 'good'));
+        if (s.runIn === 'terminal' && r.name === 'terminal' && r.id) { void sendTo(r.id, s.command + (s.run ? '\r' : '')).then(() => toast(s.run ? t('「{name}」 실행', { name: s.name }) : t('「{name}」 입력 — Enter 로 실행', { name: s.name }), 'good')); return; }
+        void runSnippetPanel(s.id, s.name);
       })),
       ...scripts.map((s) => onShortcut(`script:${s.id}`, () => {
         if (s.confirm && !confirm(t('「{name}」 스크립트를 실행할까요?', { name: s.name }))) return;
-        void act(() => api(`/api/scripts/${s.id}/run`, 'POST', {}), t('「{name}」 실행', { name: s.name }));
+        void runScriptPanel(s.id, s.name);
       })),
+      onShortcut('runs.recent', () => toggleRecent()),
     ];
     return () => offs.forEach((f) => f());
   }, [r, full.orgs, snap.teams, dynKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -155,7 +158,21 @@ export function ShortcutSettings({ ro }: { ro: boolean }) {
             })}
           </div>
         ))}
+        <RunPanelPrefs ro={ro} />
       </div>
     </Section>
+  );
+}
+
+/** 실행 패널 설정(이 기기) */
+function RunPanelPrefs({ ro }: { ro: boolean }) {
+  const p = useBox(runPrefs);
+  return (
+    <div className="kb-group">
+      <h3>{t('실행 패널')}</h3>
+      <div className="small muted">{t('명령 조각·스크립트를 단축키로 실행하면 지금 화면 오른쪽 아래(휴대폰은 아래 시트)에 실행 과정과 결과가 뜹니다 · 「최근 실행」은 ⇧⌘R')}</div>
+      <label className="row small" style={{ gap: 6 }}>{t('성공하면 이 초 뒤 칩으로 접기(0 = 안 접음)')} <input type="number" min={0} max={600} value={p.collapseSec} disabled={ro} style={{ width: 70 }} onChange={(e) => setRunPrefs({ collapseSec: Math.max(0, Math.min(600, Math.round(Number(e.target.value) || 0))) })} /></label>
+      <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={p.fromList} disabled={ro} onChange={(e) => setRunPrefs({ fromList: e.target.checked })} />{t('터미널의 명령 조각 목록에서 「바로 실행」 조각을 눌러도 실행 패널에서(끄면 지금 터미널에 입력)')}</label>
+    </div>
   );
 }

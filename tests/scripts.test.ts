@@ -17,8 +17,8 @@ describe('스크립트 버튼', () => {
     const chunks: string[] = [];
     const off = bus.onEvent((e) => { if (e.type === 'script_out') chunks.push(e.chunk); });
     const s = sr.save({ project_id: p.id, name: '위치', command: 'pwd; echo 끝' });
-    const run = sr.run(s.id, 'remote');
-    expect(() => sr.run(s.id, 'local')).toThrow(/이미/);
+    const run = (sr.run(s.id, 'remote') as number);
+    expect(() => (sr.run(s.id, 'local') as number)).toThrow(/이미/);
     await until(() => sr.getRun(run)?.finished_at != null);
     const r = sr.getRun(run)!;
     expect(r.exit_code).toBe(0);
@@ -27,7 +27,7 @@ describe('스크립트 버튼', () => {
     expect(r.by).toBe('remote');
     expect(chunks.join('')).toContain('끝');
     const bad = sr.save({ project_id: p.id, name: '실패', command: 'exit 3' });
-    const r2 = sr.run(bad.id, 'local');
+    const r2 = (sr.run(bad.id, 'local') as number);
     await until(() => sr.getRun(r2)?.finished_at != null);
     expect(sr.getRun(r2)!.exit_code).toBe(3);
     expect(sr.list().find((x) => x.id === bad.id)!.last_run!.exit_code).toBe(3);
@@ -42,15 +42,15 @@ describe('스크립트 버튼', () => {
     const p = store.insertProject({ name: 'app', path: repo, base_ref: 'main', deps_strategy: 'none', heavy_patterns: [], blocked_patterns: [], memory_paths: [], default_template_id: null });
     const sr = new ScriptRunner(store);
     const long = sr.save({ project_id: p.id, name: '오래', command: 'sleep 30' });
-    const run = sr.run(long.id, 'local');
+    const run = (sr.run(long.id, 'local') as number);
     expect(sr.list().find((x) => x.id === long.id)!.running_run_id).toBe(run);
     expect(sr.stop(run)).toBe(true);
     await until(() => sr.getRun(run)?.finished_at != null);
     expect(sr.getRun(run)!.exit_code).not.toBe(0);
     const su = sr.save({ project_id: p.id, name: 'su', command: 'sudo ls' });
-    expect(() => sr.run(su.id, 'local')).toThrow(/막힌/);
+    expect(() => (sr.run(su.id, 'local') as number)).toThrow(/막힌/);
     const out = sr.save({ project_id: p.id, name: '밖', command: 'ls', cwd: '../..' });
-    expect(() => sr.run(out.id, 'local')).toThrow(/프로젝트 밖/);
+    expect(() => (sr.run(out.id, 'local') as number)).toThrow(/프로젝트 밖/);
     expect(sr.npmScripts(repo)).toEqual([{ dir: '', name: 'build', command: 'tsc' }, { dir: 'api', name: 'test', command: 'jest' }]);
   });
 });

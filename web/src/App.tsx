@@ -15,6 +15,7 @@ import { lastTerminalHash, TermMain, TermSidebar } from './Terminals.tsx';
 import { api, conn, currentOrg, openAgent, route, scopeSnap, setOrg, snapshot, toasts, useBox, type Route } from './store.ts';
 import { RestartBanner } from './RestartBanner.tsx';
 import { ShortcutHost, ShortcutSettings } from './Shortcuts.tsx';
+import { RunPanel } from './RunPanel.tsx';
 import { SuperBanner, OrgRail, OrgSettings, OrgsOverview, OtherOrgsNote } from './Orgs.tsx';
 import { t } from './i18n.ts';
 
@@ -161,6 +162,7 @@ export function App() {
       <div className={`app${mobile ? ' m' : ' has-rail'}${showList ? ' m-list' : ''}${term ? ' is-term' : ''}`}>
         {!mobile && <Rail snap={snap} full={full} r={r} />}
         {!mobile && <ShortcutHost full={full} snap={snap} />}
+        <RunPanel snap={snap} />
         {(!mobile || showList) && (term ? <TermSidebar snap={snap} cur={r.id} /> : <Sidebar snap={snap} />)}
         {!showList && <main className="app-main"><RestartBanner snap={full} /><SuperBanner full={full} org={org} />{mobile && r.name !== 'po' && r.name !== 'team' && !term && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
       </div>

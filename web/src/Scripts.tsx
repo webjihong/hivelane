@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { copyWithToast } from './copy.ts';
+import { stripAnsi } from './ansi.ts';
 import type { ScriptRunView, ScriptView, StateSnapshot } from '../../shared/types.ts';
 import { act, api, clock, onLive, refreshState, useBox } from './store.ts';
 import { NewBelow, useStickToBottom } from './stick.tsx';
@@ -34,11 +35,11 @@ function Console({ runId, onClose }: { runId: number; onClose: () => void }) {
       <div className="sc-con-h">
         <span className={`sc-status ${!run ? '' : !done ? 'run' : run.exit_code === 0 ? 'ok' : 'bad'}`}>{!run ? t('불러오는 중') : !done ? t('실행 중') : run.exit_code === 0 ? t('성공') : t('실패 · 코드 {code}', { code: String(run.exit_code) })}</span>
         {run && <span className="muted small mono">{hhmm(run.started_at)} · {dur(run.started_at, run.finished_at, now)} · {run.by === 'remote' ? t('원격') : t('맥')} · {run.cwd.replace(/^\/Users\/[^/]+/, '~')}</span>}
-        <button type="button" className="link-btn" onClick={(e) => void copyWithToast(out, { select: e.currentTarget.closest('.sc-console')?.querySelector('pre') })}>{t('복사')}</button>
+        <button type="button" className="link-btn" onClick={(e) => void copyWithToast(stripAnsi(out), { select: e.currentTarget.closest('.sc-console')?.querySelector('pre') })}>{t('복사')}</button>
         <button type="button" className="link-btn" onClick={onClose}>{t('닫기')}</button>
       </div>
       <div className="tc-scroll">
-        <pre ref={ref} className="sc-out mono" onScroll={sb.onScroll}>{out || (done ? t('(출력 없음)') : '')}</pre>
+        <pre ref={ref} className="sc-out mono" onScroll={sb.onScroll}>{stripAnsi(out) || (done ? t('(출력 없음)') : '')}</pre>
         <NewBelow show={sb.newBelow} onClick={sb.jump} />
       </div>
     </div>
@@ -46,7 +47,7 @@ function Console({ runId, onClose }: { runId: number; onClose: () => void }) {
 }
 
 function ScriptForm({ snap, init, onDone }: { snap: StateSnapshot; init?: ScriptView; onDone: () => void }) {
-  const [f, setF] = useState({ project_id: init?.project_id ?? snap.projects[0]?.id ?? null, name: init?.name ?? '', command: init?.command ?? '', cwd: init?.cwd ?? '', confirm: init?.confirm ?? false });
+  const [f, setF] = useState({ project_id: init?.project_id ?? snap.projects[0]?.id ?? null, name: init?.name ?? '', command: init?.command ?? '', cwd: init?.cwd ?? '', confirm: init?.confirm ?? false, run_in: init?.run_in ?? 'panel' });
   const [npm, setNpm] = useState<{ dir: string; name: string; command: string }[] | null>(null);
   const [q, setQ] = useState('');
   useEffect(() => { setNpm(null); if (f.project_id) void api<{ dir: string; name: string; command: string }[]>(`/api/projects/${encodeURIComponent(f.project_id)}/npm-scripts`).then(setNpm).catch(() => setNpm([])); }, [f.project_id]);
@@ -69,6 +70,7 @@ function ScriptForm({ snap, init, onDone }: { snap: StateSnapshot; init?: Script
         <label className="wide">{t('명령')} <small className="muted">{t('zsh 로 실행 · 여러 줄 가능')}</small><textarea className="txt area mono" rows={3} value={f.command} placeholder={t('예: npm run db:dev:sync')} onChange={(e) => setF({ ...f, command: e.target.value })} /></label>
         <label>{t('실행 폴더')} <small className="muted">{t('비우면 프로젝트 폴더 · 상대 경로 가능')}</small><input className="txt mono" value={f.cwd} placeholder={t('예: apps/api')} onChange={(e) => setF({ ...f, cwd: e.target.value })} /></label>
         <label className="chk"><input type="checkbox" checked={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.checked })} /> {t('실행 전에 한 번 더 확인(배포·DB 등)')}</label>
+        <label className="chk"><input type="checkbox" checked={f.run_in === 'terminal'} onChange={(e) => setF({ ...f, run_in: e.target.checked ? 'terminal' : 'panel' })} /> {t('단축키로는 터미널에서 실행(입력을 기다리는 스크립트)')}</label>
       </div>
       {f.project_id && (
         <details className="sc-npm">

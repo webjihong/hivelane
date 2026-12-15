@@ -1,5 +1,8 @@
 /** 터미널 대시보드 (TermDashboard.tsx) */
 export default {
+  '입력을 기다리는 명령은 실행 패널 대신 터미널에서': 'Commands that wait for input run in a terminal instead of the run panel',
+  '터미널에서 실행': 'Run in terminal',
+  '터미널에서': 'In terminal',
   '「{name}」({target}, 저장 항목 {id}) 서버 상태를 점검해 줘. terminal_check 로 uptime·df -h·free -m·최근 에러 로그를 보고, 문제가 있으면 원인과 해결 방법을 알려 줘.': 'Check the server “{name}” ({target}, saved item {id}). Use terminal_check to look at uptime, df -h, free -m and recent error logs, and if something is wrong, tell me the cause and how to fix it.',
   '총괄에게 점검을 맡겼습니다': 'Asked the Lead to check it',
   '호스트': 'Hosts',

@@ -1,4 +1,5 @@
 export default {
+  '단축키로는 터미널에서 실행(입력을 기다리는 스크립트)': 'Run in a terminal when started by shortcut (scripts that wait for input)',
   '{s}초': '{s}s',
   '{m}분 {s}초': '{m}m {s}s',
   '{h}시간 {m}분': '{h}h {m}m',

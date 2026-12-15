@@ -225,7 +225,7 @@ export class TerminalManager {
     const list = items.map((x) => {
       const command = (x.command ?? '').replace(/\r?\n$/, '').slice(0, 4000);
       if (!command.trim()) throw new TermError('명령을 적으세요');
-      return { id: x.id && /^sn-[\w-]{1,40}$/.test(x.id) ? x.id : `sn-${randomUUID().slice(0, 8)}`, name: (x.name ?? '').trim().slice(0, 60) || command.trim().split(/\s+/).slice(0, 3).join(' '), command, groupId: x.groupId && groups.has(x.groupId) ? x.groupId : null, run: x.run !== false };
+      return { id: x.id && /^sn-[\w-]{1,40}$/.test(x.id) ? x.id : `sn-${randomUUID().slice(0, 8)}`, name: (x.name ?? '').trim().slice(0, 60) || command.trim().split(/\s+/).slice(0, 3).join(' '), command, groupId: x.groupId && groups.has(x.groupId) ? x.groupId : null, run: x.run !== false, ...(x.runIn === 'terminal' ? { runIn: 'terminal' as const } : {}) };
     });
     this.d.store.setKv(KV_SNIPPETS, list);
     this.d.onChange();

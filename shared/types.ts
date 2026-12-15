@@ -404,13 +404,19 @@ export interface RepoView {
 }
 
 /** 스크립트 버튼 */
-export interface ScriptRunView { id: number; script_id: string; command: string; cwd: string; started_at: string; finished_at: string | null; exit_code: number | null; by: 'local' | 'remote'; output?: string }
+export interface ScriptRunView {
+  id: number; script_id: string; command: string; cwd: string; started_at: string; finished_at: string | null; exit_code: number | null; by: 'local' | 'remote'; output?: string;
+  /** 실행 패널용(옛 서버면 없음) — 이름 · 스크립트/명령 조각 · 무거운 명령 자리 기다리는 중 · 기다린 시간 */
+  name?: string; kind?: 'script' | 'snippet'; waiting?: boolean; waited_ms?: number | null;
+}
 export interface ScriptView {
   id: string; project_id: string | null; project_name: string | null; name: string; command: string;
   /** 비우면 프로젝트 폴더(프로젝트 없으면 홈). 프로젝트 기준 상대 경로도 됨 */
   cwd: string;
   /** 실행 전 한 번 더 확인 */
   confirm: boolean;
+  /** 실행 패널(기본) 또는 터미널 탭에서(입력을 기다리는 스크립트) */
+  run_in?: 'panel' | 'terminal';
   running_run_id: number | null;
   last_run: ScriptRunView | null;
 }
@@ -430,7 +436,7 @@ export interface TerminalPreset {
   forward?: string;
 }
 /** 명령 조각: 누르면 지금 터미널에 입력(run 이면 Enter 까지). {이름} 자리는 넣을 때 물어본다. groupId 가 없으면 모든 그룹 */
-export interface TerminalSnippet { id: string; name: string; command: string; groupId: string | null; run: boolean }
+export interface TerminalSnippet { id: string; name: string; command: string; groupId: string | null; run: boolean; /** 단축키로 실행할 때: 실행 패널(기본) 또는 터미널 */ runIn?: 'panel' | 'terminal' }
 export interface TerminalGroup { id: string; name: string; cwd: string; order: number; /** 저장된 터미널(없으면 빈 목록) */ items?: TerminalPreset[] }
 /** 서버가 들고 있는 터미널 하나(서버가 다시 시작하면 사라진다) */
 export interface TerminalView {
