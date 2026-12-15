@@ -12,6 +12,7 @@ import { lastTerminalHash } from './Terminals.tsx';
 import { sendTo } from './termTools.tsx';
 import { Section } from './ui.tsx';
 import { redirectTyping } from './typeToInput.ts';
+import { closeFloat, floatTerm, isFloating } from './termFloat.ts';
 import { resetRunSize, runPrefs, runScriptPanel, runSnippetPanel, setRunPrefs, toggleRecent } from './RunPanel.tsx';
 import { allDefs, comboOf, conflictOf, DEFAULTS, dispatchKey, dynamicDefs, keysOf, onShortcut, overrides, prettyKey, resetKeys, setKeys, type ShortcutDef, type ShortcutGroup } from './shortcuts.ts';
 
@@ -68,6 +69,13 @@ export function ShortcutHost({ full, snap }: { full: StateSnapshot; snap: StateS
         void runScriptPanel(s.id, s.name);
       })),
       onShortcut('runs.recent', () => toggleRecent()),
+      // 터미널 띄우기/다시 붙이기: 터미널 화면이면 지금 터미널, 아니면 포커스가 있는 떠 있는 창을 다시 붙임
+      onShortcut('term.float', () => {
+        const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.tf-win')?.dataset.term;
+        if (focused) { closeFloat(focused); go(`#terminal/${focused}`); return; }
+        if (r.name === 'terminal' && r.id) { if (isFloating(r.id)) closeFloat(r.id); else floatTerm(r.id); return; }
+        toast(t('터미널 화면이나 떠 있는 터미널에서 쓰는 단축키입니다'), 'info');
+      }),
     ];
     return () => offs.forEach((f) => f());
   }, [r, full.orgs, snap.teams, dynKey]); // eslint-disable-line react-hooks/exhaustive-deps

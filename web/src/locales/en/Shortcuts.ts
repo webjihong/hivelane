@@ -1,5 +1,7 @@
 /** Shortcuts.tsx · shortcuts.ts */
 export default {
+  '터미널 화면이나 떠 있는 터미널에서 쓰는 단축키입니다': 'This shortcut works on the terminal screen or a floating terminal',
+  '지금 터미널 띄우기 / 다시 붙이기': 'Float / dock the current terminal',
   '카드 크기: {size}': 'Card size: {size}',
   '기본 너비': 'default width',
   '내용 높이': 'content height',

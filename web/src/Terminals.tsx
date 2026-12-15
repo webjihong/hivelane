@@ -15,6 +15,7 @@ import { dropAt, leaves, prune, removeLeaf, rowOf, showIn, sideAt, type LayoutNo
 import { TermDashboard } from './TermDashboard.tsx';
 
 import { onShortcut } from './shortcuts.ts';
+import { closeFloat, floats, floatTerm, focusFloat } from './termFloat.ts';
 import { broadcast, FilePanel, fanOut, KeysPanel, loadKeys, panes, paneText, saveText, SearchBar, SnippetsPanel, sshKeys } from './termTools.tsx';
 
 const LAST = 'hl.term.last';
@@ -251,6 +252,7 @@ export function TermSidebar({ snap, cur }: { snap: StateSnapshot; cur?: string }
                     ? <NameEdit value={v.name} onSave={(n) => saveName('term', v.id, n)} />
                     : <a href={`#terminal/${v.id}`} className="sb-name" onDoubleClick={(e) => { e.preventDefault(); renameTerm(v); }} title={t('두 번 누르면 이름 바꾸기')}>{v.name}</a>}
                   {!v.alive && <span className="sb-note t-muted">{t('끝남')}</span>}
+                  <button type="button" className="tm-x tm-float-btn" title={t('띄우기(떠 있는 창 · 다른 화면에서도 보임)')} aria-label={t('띄우기')} onClick={() => floatTerm(v.id)}>⧉</button>
                   <button type="button" className="tm-x" title={t('이름 바꾸기')} aria-label={t('이름 바꾸기')} onClick={() => renameTerm(v)}>✎</button>
                   <button type="button" className="tm-x" title={t('터미널 닫기')} aria-label={t('터미널 닫기')} onClick={() => close(v)}>×</button>
                 </div>
@@ -269,7 +271,7 @@ export function TermSidebar({ snap, cur }: { snap: StateSnapshot; cur?: string }
 }
 
 /** 터미널 한 개(xterm.js) — 서버 셸에 WebSocket 으로 붙는다 */
-function TermPane({ id }: { id: string }) {
+export function TermPane({ id }: { id: string }) {
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<'connecting' | 'open' | 'closed' | 'exited'>('connecting');
   const [retry, setRetry] = useState(0);
@@ -362,6 +364,7 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
   const [hover, setHover] = useState<{ id: string; side: Side } | null>(null);
   const [mobile, setMobile] = useState(() => matchMedia('(max-width: 760px)').matches);
   const bc = useBox(broadcast);
+  const fl = useBox(floats);
   const [snipOpen, setSnipOpen] = useState(false);
   const [filesFor, setFilesFor] = useState<string | null>(null);
   const filesReq = useBox(openFilesReq);
@@ -369,6 +372,8 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
   useEffect(() => { const q = matchMedia('(max-width: 760px)'); const h = () => setMobile(q.matches); q.addEventListener('change', h); return () => q.removeEventListener('change', h); }, []);
   useEffect(() => { const f = () => setLayouts(loadLayouts()); addEventListener('storage', f); return () => removeEventListener('storage', f); }, []);
 
+  // 떠 있는 터미널을 목록에서 열면 그 창으로 포커스
+  useEffect(() => { if (v && fl.some((f) => f.id === v.id)) focusFloat(v.id); }, [v?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const groupTerms = v ? (tv?.terminals ?? []).filter((x) => x.groupId === v.groupId) : [];
   const byId = new Map(groupTerms.map((x) => [x.id, x]));
   const saved = v ? layouts[v.groupId]?.root ?? null : null;
@@ -499,7 +504,13 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
             <button type="button" className="tm-ib" title={t('이 칸 빼기(터미널은 그대로)')} aria-label={t('이 칸 빼기(터미널은 그대로)')} onMouseDown={(e) => e.stopPropagation()} onClick={() => commit(removeLeaf(root, pid), pid === v.id ? leaves(removeLeaf(root, pid))[0] : undefined)}>×</button>
           </div>
         )}
-        <TermPane id={pid} />
+        {fl.some((f) => f.id === pid) ? (
+          <div className="tm-floated">
+            <span>⧉ {t('떠 있는 창에서 보는 중')}</span>
+            <button type="button" className="btn" onClick={() => focusFloat(pid)}>{t('창으로 가기')}</button>
+            <button type="button" className="btn" onClick={() => closeFloat(pid)}>{t('여기로 다시 붙이기')}</button>
+          </div>
+        ) : <TermPane id={pid} />}
         {drag && drag !== pid && (
           <div className="tm-drop" onDragOver={(e) => over(e, pid)} onDragLeave={() => setHover((h) => (h?.id === pid ? null : h))} onDrop={(e) => drop(e, pid)}>
             {hi && <div className={`tm-drop-hi s-${hi}`}><span>{SIDE_LABEL[hi]}</span></div>}

@@ -1608,3 +1608,18 @@ body.rz-dragging-wh, body.rz-dragging-wh * { cursor: nwse-resize !important; use
   .rp-card.ok { border-top-color: var(--good); } .rp-card.bad { border-top-color: var(--crit); }
   .rp-card.big { inset: 4vh 0 0 0; border-radius: 14px 14px 0 0; }
 }
+/* 떠 있는 터미널 창(TermFloat.tsx) */
+.tf-win { position: fixed; width: var(--tf-w, 720px); height: var(--tf-h, 420px); display: flex; flex-direction: column; background: #14191d; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 36px rgba(0,0,0,.28); overflow: visible; }
+.tf-win:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), 0 12px 36px rgba(0,0,0,.3); }
+.tf-h { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; background: var(--surface); color: var(--fg); border-radius: 10px 10px 0 0; border-bottom: 1px solid var(--line); cursor: grab; user-select: none; font-size: 13px; min-width: 0; }
+body.tf-moving, body.tf-moving * { cursor: grabbing !important; user-select: none; }
+.tf-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tf-kind { flex: none; font-size: 11px; color: var(--muted); }
+.tf-btns { margin-left: auto; display: flex; gap: 2px; flex: none; }
+.tf-btns button { all: unset; cursor: pointer; width: 26px; height: 24px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); font-size: 13px; }
+.tf-btns button:hover { background: var(--surface-2); color: var(--fg); }
+.tf-body { flex: 1; min-height: 0; display: flex; border-radius: 0 0 10px 10px; overflow: hidden; }
+.tf-body .tm-pane { flex: 1; min-width: 0; }
+.tf-chips { position: fixed; left: 80px; bottom: 14px; z-index: 75; display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(50vw - 100px); }
+.tm-floated { flex: 1; display: flex; align-items: flex-start; align-content: flex-start; justify-content: flex-start; gap: 10px; flex-wrap: wrap; color: var(--muted); background: var(--surface-2); font-size: 13px; padding: 20px; }
+@media (max-width: 760px) { .tm-float-btn { display: none; } }

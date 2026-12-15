@@ -34,6 +34,7 @@ export const DEFAULTS: ShortcutDef[] = [
   { id: 'term.close', group: 'terminal', label: '지금 터미널 닫기', keys: ['Mod+Shift+W'] },
   { id: 'term.search', group: 'terminal', label: '터미널 출력 검색', keys: ['Mod+F'] },
   { id: 'term.snippets', group: 'terminal', label: '명령 조각 창 열기', keys: ['Mod+Shift+S'] },
+  { id: 'term.float', group: 'terminal', label: '지금 터미널 띄우기 / 다시 붙이기', keys: ['Mod+Shift+P'] },
   { id: 'runs.recent', group: 'general', label: '최근 실행(실행 패널)', keys: ['Mod+Shift+R'] },
 ];
 
