@@ -1,4 +1,5 @@
-import { st } from '../i18n.ts';
+import { serverLang, st } from '../i18n.ts';
+import { toolText } from '../../shared/toolNames.ts';
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
@@ -78,7 +79,6 @@ export function describeTool(tool: string, input: unknown): string {
     case 'TodoWrite': return st('할 일 정리');
     case 'WebFetch': return st('웹 읽기: {what}', { what: s(i.url).slice(0, 60) });
     default:
-      if (tool.startsWith('mcp__hivelane__')) return tool.replace('mcp__hivelane__', 'hivelane: ');
-      return tool;
+      return toolText(tool, serverLang());
   }
 }

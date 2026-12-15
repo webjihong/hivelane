@@ -584,4 +584,9 @@ CREATE TABLE permit_log (
 CREATE INDEX permit_log_org ON permit_log(org_id, id);
 `,
   },
+  {
+    id: 14,
+    name: 'po_chat_activity',
+    sql: `ALTER TABLE po_chat ADD COLUMN activity TEXT;`,
+  },
 ];

@@ -1,5 +1,6 @@
 import { VERSION } from '../version.ts';
-import type { PoActivity } from '../../shared/types.ts';
+import type { PoActivity, TurnActivity } from '../../shared/types.ts';
+import { turnSteps } from '../agents/turnSteps.ts';
 import { mkdirSync } from 'node:fs';
 import { createSdkMcpServer, tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
@@ -99,13 +100,17 @@ export class PoAgent {
   activity(): PoActivity | null {
     if (!this.busy || !this.busySince) return null;
     const agent = this.deps.store.poAgent(this.orgId);
-    const rows = agent ? this.deps.store.db.prepare("SELECT kind, name, body, created_at FROM agent_events WHERE agent_id = ? AND created_at >= ? AND kind IN ('tool_use', 'text', 'wait', 'denied') ORDER BY id DESC LIMIT 4").all(agent.id, this.busySince) as { kind: string; name: string | null; body: string; created_at: string }[] : [];
-    return {
-      since: this.busySince,
-      progress: this.progress,
-      step: agent?.current_step ?? null,
-      recent: rows.reverse().map((r) => ({ at: r.created_at, kind: r.kind, text: truncate((r.body.split('\n')[0] ?? '').trim(), 140) })),
-    };
+    const steps = agent ? turnSteps(this.deps.store, agent.id, this.busySince) : [];
+    return { since: this.busySince, progress: this.progress, step: agent?.current_step ?? null, steps: steps.slice(-20), total: steps.length };
+  }
+
+  /** 끝난 턴의 행동 요약(도구를 하나도 안 썼으면 없음) */
+  private turnSummary(): TurnActivity | null {
+    const agent = this.deps.store.poAgent(this.orgId);
+    if (!agent || !this.busySince) return null;
+    const steps = turnSteps(this.deps.store, agent.id, this.busySince);
+    if (!steps.length) return null;
+    return { count: steps.length, ms: Date.now() - Date.parse(this.busySince), steps: steps.slice(-30) };
   }
 
   /** 이 총괄이 맡은 조직 */
@@ -254,7 +259,7 @@ export class PoAgent {
       if (!res.ok) this.chat({ role: 'event', body: st('총괄 응답 실패: {err}', { err: res.error ?? res.subtype }), tone: 'warn' });
       if (spoke) {
         const links = replies.filter((e) => e.team_id).map((e) => ({ label: st('{name} 채널', { name: store.getTeam(e.team_id)?.name ?? st('팀') }), href: `#team-${e.team_id}` }));
-        this.chat({ role: 'po', body: say, links: links.length ? links : undefined });
+        this.chat({ role: 'po', body: say, links: links.length ? links : undefined, activity: this.turnSummary() });
         if (userTexts.length || notifyReplies.length) {
           void this.deps.notifier.send({ title: this.titled(notifyReplies.length && !userTexts.length ? st('총괄 · 팀 답변 전달') : st('총괄 답변')), body: truncate(say, 300), level: 'info', url: leadUrl, tag: `po-answer-${this.orgId}`, scope: 'po' });
           clearFallback(store, notifyReplies.map((e) => e.team_id));

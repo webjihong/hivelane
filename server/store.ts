@@ -8,7 +8,7 @@ import {
   DEFAULT_SETTINGS,
   type AgentDetail, type AgentState, type KnowledgeView, type AgentView, type ChatView, type Model, type Priority, type Project,
   type ProposalView, type RunMode, type Settings, type TeamDetail, type OrgView, type ImageGenRecord, type TeamState, type TeamTemplate, type TeamView, type TemplateRole,
-  type CleanupLogView, type FinishedTeamView,
+  type CleanupLogView, type FinishedTeamView, type TurnActivity,
 } from '../shared/types.ts';
 
 /* ---------- 행 타입 ---------- */
@@ -621,12 +621,13 @@ export class Store {
     bus.changed('decision');
   }
   /** org_id 를 안 주면 팀·제안 카드의 조직(없으면 기본 조직)으로 */
-  addChat(c: { role: 'user' | 'po' | 'event'; body: string; proposal_id?: string | null; links?: { label: string; href: string }[]; tone?: string | null; team_id?: string | null; org_id?: string | null }): ChatRow {
+  addChat(c: { role: 'user' | 'po' | 'event'; body: string; proposal_id?: string | null; links?: { label: string; href: string }[]; tone?: string | null; team_id?: string | null; org_id?: string | null; activity?: TurnActivity | null }): ChatRow {
     const ts = nowIso();
-    const r = this.db.prepare('INSERT INTO po_chat (role, body, proposal_id, links, tone, team_id, created_at, org_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(c.role, c.body, c.proposal_id ?? null, c.links ? JSON.stringify(c.links) : null, c.tone ?? null, c.team_id ?? null, ts, c.org_id ?? null);
+    const act = c.activity ? JSON.stringify(c.activity) : null;
+    const r = this.db.prepare('INSERT INTO po_chat (role, body, proposal_id, links, tone, team_id, created_at, org_id, activity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(c.role, c.body, c.proposal_id ?? null, c.links ? JSON.stringify(c.links) : null, c.tone ?? null, c.team_id ?? null, ts, c.org_id ?? null, act);
     const org = (this.db.prepare('SELECT org_id FROM po_chat WHERE id = ?').get(r.lastInsertRowid) as { org_id: string | null }).org_id;
-    const row: ChatRow = { id: Number(r.lastInsertRowid), role: c.role, body: c.body, proposal_id: c.proposal_id ?? null, links: c.links ? JSON.stringify(c.links) : null, tone: c.tone ?? null, team_id: c.team_id ?? null, created_at: ts, org_id: org };
+    const row: ChatRow = { id: Number(r.lastInsertRowid), role: c.role, body: c.body, proposal_id: c.proposal_id ?? null, links: c.links ? JSON.stringify(c.links) : null, tone: c.tone ?? null, team_id: c.team_id ?? null, created_at: ts, org_id: org, activity: act };
     bus.emitEvent({ type: 'chat', row });
     this.indexChat(row.id, c.role, c.body, c.team_id ?? null);
     return row;
@@ -785,7 +786,7 @@ function toProject(r: ProjectRow): Project {
   };
 }
 function toChatView(r: ChatRow): ChatView {
-  return { id: r.id, org_id: r.org_id ?? null, role: r.role as ChatView['role'], body: r.body, proposal_id: r.proposal_id, links: parseJson(r.links, []), tone: r.tone, team_id: r.team_id, created_at: r.created_at };
+  return { id: r.id, org_id: r.org_id ?? null, role: r.role as ChatView['role'], body: r.body, proposal_id: r.proposal_id, links: parseJson(r.links, []), tone: r.tone, team_id: r.team_id, created_at: r.created_at, activity: r.activity ? parseJson<TurnActivity | null>(r.activity, null) : null };
 }
 
 export const BUILTIN_TEMPLATES: TeamTemplate[] = [

@@ -181,12 +181,14 @@ export function debounce(fn: () => void, ms: number): () => void {
 }
 const refetchState = debounce(() => { void refreshState(); }, 250);
 
-interface RawChatRow { id: number; role: string; body: string; proposal_id: string | null; links: string | null; tone: string | null; team_id: string | null; created_at: string; org_id?: string | null }
+interface RawChatRow { id: number; role: string; body: string; proposal_id: string | null; links: string | null; tone: string | null; team_id: string | null; created_at: string; org_id?: string | null; activity?: string | null }
 function toChat(r: RawChatRow): ChatView {
   let links: ChatView['links'] = [];
   if (r.links) { try { const p: unknown = JSON.parse(r.links); if (Array.isArray(p)) links = p.filter((x): x is { label: string; href: string } => !!x && typeof x === 'object' && typeof (x as { label?: unknown }).label === 'string' && typeof (x as { href?: unknown }).href === 'string'); } catch { /* 링크 없음 */ } }
   const role: ChatView['role'] = r.role === 'user' || r.role === 'po' ? r.role : 'event';
-  return { id: r.id, role, body: r.body, proposal_id: r.proposal_id, links, tone: r.tone, team_id: r.team_id, created_at: r.created_at };
+  let activity: ChatView['activity'] = null;
+  if (r.activity) { try { activity = JSON.parse(r.activity) as ChatView['activity']; } catch { /* 요약 없음 */ } }
+  return { id: r.id, role, body: r.body, proposal_id: r.proposal_id, links, tone: r.tone, team_id: r.team_id, created_at: r.created_at, activity };
 }
 function parse<T>(ev: Event): T | null {
   if (!(ev instanceof MessageEvent) || typeof ev.data !== 'string') return null;

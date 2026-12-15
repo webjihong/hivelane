@@ -272,6 +272,8 @@ export interface ChatView {
   tone: string | null;
   team_id: string | null;
   created_at: string;
+  /** 총괄 답: 그 답을 만들며 한 행동 요약 */
+  activity?: TurnActivity | null;
 }
 
 export interface ResourceView {
@@ -525,15 +527,20 @@ export interface OrgMigrationDraft {
   migrated: boolean;
 }
 
-/** 일하는 중인 총괄의 지금 상태(화면 「생각 중」 옆) */
+/** 한 턴 안의 행동 하나(도구 호출) — tool 은 원래 이름(화면이 사람 말로 바꿈) */
+export interface TurnStep { tool: string; at: string; end: string | null; ok: boolean | null }
+/** 끝난 턴의 행동 요약(답 메시지 위 「행동 n개 · 1분 12초」) */
+export interface TurnActivity { count: number; ms: number; steps: TurnStep[] }
+/** 일하는 중인 총괄의 지금 상태(화면 「생각 중」 카드) */
 export interface PoActivity {
   since: string;
   /** 총괄이 report_progress 로 알린 것 */
   progress: { doing: string; eta_min: number | null; at: string } | null;
-  /** 지금 단계(도구 호출 기록) */
+  /** 지금 단계 글(도구 호출 기록) */
   step: string | null;
-  /** 최근 행동(도구·중간 글·대기) */
-  recent: { at: string; kind: string; text: string }[];
+  /** 이번 턴의 행동(최근 20개) · total 은 전체 개수 */
+  steps: TurnStep[];
+  total: number;
 }
 export interface StateSnapshot {
   /** 조직 목록(보관 제외) · 화면은 고른 조직의 것만 보여 준다 */
