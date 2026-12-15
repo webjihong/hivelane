@@ -23,7 +23,7 @@ import { TermError, type TerminalManager } from '../terminals.ts';
 import { readSshConfig } from '../ssh.ts';
 import { addToAgent, expandKeyPath, fixKeyPerm, importKey, listKeys } from '../sshKeys.ts';
 import type { GitCleanWatcher } from '../projects/cleanwatch.ts';
-import { readPatch } from '../projects/archive.ts';
+import { readExcluded, readPatch } from '../projects/archive.ts';
 import { run } from '../util.ts';
 import { tailscaleState } from '../remote.ts';
 import { compactDb, storageReport } from '../storage.ts';
@@ -240,7 +240,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.get('/api/cleanup-log/:id/patch', (c) => {
     const row = store.cleanupLogRow(Number(c.req.param('id')));
     if (!row?.patch_path) throw new HttpError(404, st('남겨 둔 패치가 없습니다'));
-    return c.json({ patch: readPatch(row.patch_path, c.req.query('path') || undefined), path: row.patch_path });
+    return c.json({ patch: readPatch(row.patch_path, c.req.query('path') || undefined), path: row.patch_path, excluded: readExcluded(row.patch_path) });
   });
   /* ---------- worktree·로컬 브랜치 정리(화면) ---------- */
   const gc = () => { if (!d.gitClean) throw new HttpError(404, st('정리 기능을 쓸 수 없습니다')); return d.gitClean; };
@@ -276,6 +276,8 @@ export function createApp(d: AppDeps): Hono<Env> {
     const b = await body(c, z.object({
       schedule: z.object({ mode: z.enum(['off', 'interval', 'daily', 'weekly']), time: z.string().regex(/^\d{2}:\d{2}$/), weekday: z.number().int().min(0).max(6), everyMin: z.number().int().min(15).max(1440) }).partial().optional(),
       keep: z.number().int().min(1).max(365).optional(), skipUnchanged: z.boolean().optional(),
+      includePatches: z.boolean().optional(), skipVectors: z.boolean().optional(),
+      patchRules: z.object({ maxFileMB: z.number().min(0.1).max(1024), exts: z.array(z.string().max(20)).max(200), dirs: z.array(z.string().max(100)).max(100) }).optional(),
       targets: z.array(targetZ).max(10).optional(), secrets: z.record(z.string(), z.string().max(500)).optional(),
     }));
     const { secrets, ...patch } = b;

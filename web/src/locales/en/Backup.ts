@@ -1,5 +1,12 @@
 /** 설정 › 백업 (Backup.tsx) */
 export default {
+  '의미 검색 색인은 빼기(백업이 크게 줄어듦 · 복구 뒤 다시 만듦)': 'Leave out the semantic search index (much smaller backups · rebuilt after restore)',
+  '정리 패치도 백업(코드 부분만 · 바이너리·데이터 폴더·50MB 넘는 패치는 빼고 목록만)': 'Also back up cleanup patches (code only · binaries, data folders and patches over 50MB are listed, not included)',
+  '작업 폴더 정리 패치에서 뺄 파일 — 크기 {mb}MB 넘는 파일 · 확장자 {e}개 · 폴더 {d}개 · 바이너리': 'Files left out of worktree cleanup patches — over {mb}MB · {e} extensions · {d} folders · binaries',
+  '팀 작업 폴더를 정리할 때 남기는 패치(코드 되살리기용)에 수집 데이터·이미지·빌드 결과가 들어가 수 GB 가 되지 않게, 이런 파일은 패치에 넣지 않고 「제외 목록(경로·크기)」만 남깁니다.': 'So the patch kept when a team\'s worktree is cleaned up (to restore code) doesn\'t grow to several GB with collected data, images or build output, these files are left out and only listed (path · size).',
+  '이 크기(MB) 넘는 파일': 'Files larger than (MB)',
+  '확장자': 'Extensions',
+  '폴더 이름': 'Folder names',
   '30분': '30 min',
   '1시간': '1 hour',
   '2시간': '2 hours',

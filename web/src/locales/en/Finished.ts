@@ -1,4 +1,5 @@
 export default {
+  '패치에 넣지 않은 파일 {n}개(바이너리·데이터·큰 파일) — 되살릴 때 따로 챙기세요': '{n} files not in the patch (binary, data, large) — restore them separately',
   '완료': 'Done',
   '실패': 'Failed',
   '보관': 'Archived',

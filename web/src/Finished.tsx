@@ -14,9 +14,10 @@ const home = (p: string) => p.replace(/^\/Users\/[^/]+/, '~');
 /** 패치 보기: + 초록 · - 빨강 */
 function PatchModal({ title, url, onClose }: { title: string; url: string; onClose: () => void }) {
   const [text, setText] = useState<string | null>(null);
+  const [excluded, setExcluded] = useState<{ path: string; size: number | null; reason: string }[]>([]);
   useEffect(() => {
     let alive = true;
-    api<{ patch: string }>(url).then((r) => { if (alive) setText(r.patch); }).catch((e: unknown) => { toast(e instanceof Error ? e.message : String(e), 'crit'); if (alive) setText(''); });
+    api<{ patch: string; excluded?: { path: string; size: number | null; reason: string }[] }>(url).then((r) => { if (alive) { setText(r.patch); setExcluded(Array.isArray(r.excluded) ? r.excluded : []); } }).catch((e: unknown) => { toast(e instanceof Error ? e.message : String(e), 'crit'); if (alive) setText(''); });
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     addEventListener('keydown', key);
     return () => { alive = false; removeEventListener('keydown', key); };
@@ -27,6 +28,12 @@ function PatchModal({ title, url, onClose }: { title: string; url: string; onClo
       <div className="modal" role="dialog" aria-label={t('{path} 변경 내용', { path: title })}>
         <div className="drawer-h"><div><h2 className="mono modal-t">{title}</h2><div className="drawer-sub muted">{t('정리 때 남겨 둔 패치 · 되살리려면 저장소에서 git apply')}</div></div><button className="btn" type="button" onClick={onClose}>{t('닫기')}</button></div>
         <div className="modal-b">
+          {excluded.length > 0 && (
+            <details className="patch-ex small">
+              <summary>{t('패치에 넣지 않은 파일 {n}개(바이너리·데이터·큰 파일) — 되살릴 때 따로 챙기세요', { n: excluded.length })}</summary>
+              <ul className="mono">{excluded.slice(0, 300).map((e) => <li key={e.path}>{e.path} <span className="muted">{e.size != null ? `${(e.size / 1024 / 1024).toFixed(1)}MB · ` : ''}{e.reason}</span></li>)}{excluded.length > 300 && <li className="muted">… +{excluded.length - 300}</li>}</ul>
+            </details>
+          )}
           {text === null ? <div className="muted">{t('불러오는 중…')}</div> : !text ? <div className="muted">{t('내용이 없습니다.')}</div> : (
             <pre className="diff">{text.split('\n').map((l, i) => {
               const cls = l.startsWith('+++') || l.startsWith('---') ? 'dh' : l.startsWith('+') ? 'da' : l.startsWith('-') ? 'dd' : l.startsWith('@@') ? 'dc' : /^(diff |index |commit |Author:|Date:)/.test(l) ? 'dh' : '';

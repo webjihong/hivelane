@@ -1,5 +1,7 @@
 /** server/http/app.ts */
 export default {
+  '응답 내용이 없습니다': 'The response had no body',
+  'S3 한 번에 올리기는 5GB 까지입니다(백업 {gb}GB) — 백업에서 큰 항목을 빼세요': 'A single S3 upload is limited to 5GB (backup {gb}GB) — leave large items out of the backup',
   'API 키 로그인은 Codex 계정만 됩니다': 'API key sign-in is only for Codex accounts',
   'Hivelane 팀 「{name}」': 'Hivelane team “{name}”',
   'Ollama 관리를 쓸 수 없습니다': 'Ollama management is not available',

@@ -11,17 +11,21 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { BackupConfig, BackupItem, BackupRunResult, BackupTarget, BackupView } from '../../shared/types.ts';
+import type { BackupConfig, BackupItem, BackupRunResult, BackupTarget, BackupView, PatchRules } from '../../shared/types.ts';
 import type { AppConfig } from '../config.ts';
 import { logger } from '../log.ts';
 import { st } from '../i18n.ts';
 import type { Store } from '../store.ts';
 import { newId, nowIso, run } from '../util.ts';
 import { BACKUP_RE, makeTarget, type TargetIO } from './targets.ts';
+import * as sqliteVec from 'sqlite-vec';
+import { DEFAULT_PATCH_RULES, filterPatchText, loadPatchRules } from '../projects/patchRules.ts';
 
 const log = logger('backup');
 
-export const DEFAULT_BACKUP: BackupConfig = { schedule: { mode: 'off', time: '03:00', weekday: 1, everyMin: 60 }, keep: 14, skipUnchanged: true, targets: [] };
+export const DEFAULT_BACKUP: BackupConfig = { schedule: { mode: 'off', time: '03:00', weekday: 1, everyMin: 60 }, keep: 14, skipUnchanged: true, targets: [], includePatches: false, skipVectors: true, patchRules: DEFAULT_PATCH_RULES };
+/** 백업에 넣는 정리 패치 한 개의 최대 크기(넘으면 통째로 빼고 manifest 에 목록) */
+export const PATCH_BACKUP_MAX = 50 * 1024 * 1024;
 
 /** 비밀값 보관(기본: 맥 키체인). 테스트는 메모리로 바꾼다 */
 export interface SecretStore { get(id: string): Promise<string | null>; set(id: string, v: string): Promise<void>; del(id: string): Promise<void> }
@@ -31,6 +35,46 @@ export const keychain: SecretStore = {
   async set(id, v) { const r = await run('security', ['add-generic-password', '-U', '-s', SERVICE, '-a', id, '-w', v]); if (r.code !== 0) throw new Error(st('키체인 저장 실패: {err}', { err: r.stderr.trim() })); },
   async del(id) { await run('security', ['delete-generic-password', '-s', SERVICE, '-a', id]); },
 };
+
+/**
+ * 스냅숏 DB 에서 의미 검색 색인(벡터, 수 GB 가 될 수 있음)만 비운다 — 표 정의는 남겨 복구 뒤 서버가 빈 벡터를 다시 채운다(10분 주기 보충).
+ * 결과: 'skipped' · 'none'(색인 없음) · 'failed:…'(그대로 둠)
+ */
+export function stripVectors(dbPath: string): string {
+  const db = new Database(dbPath);
+  try {
+    const row = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'search_vec'").get() as { sql: string } | undefined;
+    if (!row?.sql) return 'none';
+    sqliteVec.load(db);
+    db.exec('DROP TABLE search_vec');
+    db.exec(row.sql);
+    db.exec('VACUUM');
+    return 'skipped';
+  } catch (e) {
+    return `failed:${e instanceof Error ? e.message : String(e)}`.slice(0, 200);
+  } finally { db.close(); }
+}
+
+/**
+ * 정리 패치를 백업 폴더로: 50MB 넘는 패치는 통째로 빼고, 나머지는 바이너리·데이터 폴더 부분을 뺀 코드 패치만. 뺀 것은 목록으로.
+ */
+export function stagePatches(src: string, dst: string, rules: PatchRules): { included: true; files: number; skipped: { name: string; size: number; reason: string }[]; trimmed: { name: string; removed: { path: string; reason: string }[] }[] } {
+  const out = { included: true as const, files: 0, skipped: [] as { name: string; size: number; reason: string }[], trimmed: [] as { name: string; removed: { path: string; reason: string }[] }[] };
+  if (!existsSync(src)) return out;
+  mkdirSync(dst, { recursive: true });
+  for (const name of readdirSync(src)) {
+    const f = join(src, name);
+    const size = statSync(f).size;
+    if (name.endsWith('.excluded.json')) { cpSync(f, join(dst, name)); continue; }
+    if (!name.endsWith('.patch')) continue;
+    if (size > PATCH_BACKUP_MAX) { out.skipped.push({ name, size, reason: `>${PATCH_BACKUP_MAX / 1024 / 1024}MB` }); continue; }
+    const { kept, excluded } = filterPatchText(readFileSync(f, 'utf8'), rules);
+    writeFileSync(join(dst, name), kept);
+    if (excluded.length) out.trimmed.push({ name, removed: excluded });
+    out.files++;
+  }
+  return out;
+}
 
 /** 예정 시각 계산: now 이전 가장 최근 예정 시각과 다음 예정 시각 */
 export function scheduleTimes(s: BackupConfig['schedule'], now: Date): { lastDue: Date | null; next: Date | null } {
@@ -76,7 +120,7 @@ export class BackupManager {
   }
 
   config(): BackupConfig {
-    try { const c = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<BackupConfig>; return { ...DEFAULT_BACKUP, ...c, schedule: { ...DEFAULT_BACKUP.schedule, ...(c.schedule ?? {}) }, targets: c.targets ?? [] }; } catch { return { ...DEFAULT_BACKUP, targets: [] }; }
+    try { const c = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<BackupConfig>; return { ...DEFAULT_BACKUP, ...c, schedule: { ...DEFAULT_BACKUP.schedule, ...(c.schedule ?? {}) }, targets: c.targets ?? [], patchRules: loadPatchRules(this.deps.cfg.home) }; } catch { return { ...DEFAULT_BACKUP, targets: [] }; }
   }
   private state(): State { try { return JSON.parse(readFileSync(this.stateFile, 'utf8')) as State; } catch { return { last: null, lastAttemptAt: null, lastSig: null }; } }
   private setState(p: Partial<State>): void { writeFileSync(this.stateFile, JSON.stringify({ ...this.state(), ...p }, null, 2)); }
@@ -127,7 +171,7 @@ export class BackupManager {
       q('SELECT count(*) n FROM teams'), qs('SELECT max(updated_at) n FROM teams'), // 팀 상태·이름 바뀜
       settingsHash(), // 설정·템플릿·계정 등
       qs('SELECT count(*) || \'.\' || coalesce(sum(done), 0) n FROM checklist'), qs('SELECT count(*) || \'.\' || coalesce(max(updated_at), \'\') n FROM po_knowledge'), q('SELECT count(*) n FROM projects'),
-      dirSig(this.deps.cfg.uploadsDir), dirSig(join(this.deps.cfg.home, 'archive')),
+      dirSig(this.deps.cfg.uploadsDir), this.config().includePatches ? dirSig(join(this.deps.cfg.home, 'archive')) : 'np',
     ].join(':');
   }
 
@@ -158,10 +202,10 @@ export class BackupManager {
     const out = join(work, name);
     try {
       await this.deps.store.db.backup(join(stage, 'hivelane.db')); // 쓰는 중에도 안전한 스냅숏(WAL 포함)
-      for (const [src, dst] of [[this.deps.cfg.uploadsDir, 'uploads'], [join(this.deps.cfg.home, 'archive'), 'archive']] as const) {
-        if (existsSync(src)) cpSync(src, join(stage, dst), { recursive: true });
-      }
-      writeFileSync(join(stage, 'manifest.json'), JSON.stringify({ app: 'hivelane', format: 1, created_at: at.toISOString(), reason }, null, 2));
+      const vectors = cfg.skipVectors !== false ? stripVectors(join(stage, 'hivelane.db')) : 'included';
+      if (existsSync(this.deps.cfg.uploadsDir)) cpSync(this.deps.cfg.uploadsDir, join(stage, 'uploads'), { recursive: true });
+      const patches = cfg.includePatches ? stagePatches(join(this.deps.cfg.home, 'archive'), join(stage, 'archive'), cfg.patchRules ?? DEFAULT_PATCH_RULES) : { included: false as const };
+      writeFileSync(join(stage, 'manifest.json'), JSON.stringify({ app: 'hivelane', format: 1, created_at: at.toISOString(), reason, vectors, patches }, null, 2));
       const t = await run('tar', ['-czf', out, '-C', stage, '.'], { timeoutMs: 600_000 });
       if (t.code !== 0) throw new Error(st('압축 실패: {err}', { err: t.stderr.trim() }));
       res.file = name; res.size = statSync(out).size;

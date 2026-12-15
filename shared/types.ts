@@ -673,7 +673,17 @@ export interface BackupTarget {
 }
 /** 자동 백업 주기: interval = everyMin 분마다(자정 기준으로 맞춤: 30분이면 :00·:30) · daily = 매일 time · weekly = 매주 weekday 요일 time */
 export interface BackupSchedule { mode: 'off' | 'interval' | 'daily' | 'weekly'; time: string; weekday: number; everyMin: number }
-export interface BackupConfig { schedule: BackupSchedule; keep: number; skipUnchanged: boolean; targets: BackupTarget[] }
+/** 작업 폴더 정리 패치에서 뺄 파일: 이 크기(MB) 넘는 파일 · 확장자 · 폴더(이름) — 바이너리는 늘 뺀다 */
+export interface PatchRules { maxFileMB: number; exts: string[]; dirs: string[] }
+export interface BackupConfig {
+  schedule: BackupSchedule; keep: number; skipUnchanged: boolean; targets: BackupTarget[];
+  /** 정리 패치(archive/)도 백업(기본 끔) — 켜도 코드 패치만(바이너리·데이터 폴더·50MB 넘는 패치는 빼고 manifest 에 목록) */
+  includePatches?: boolean;
+  /** 의미 검색 색인(벡터)을 백업에서 뺌(기본 켬) — 복구 뒤 다시 만든다 */
+  skipVectors?: boolean;
+  /** 작업 폴더 정리 패치를 만들 때 뺄 파일 기준 */
+  patchRules?: PatchRules;
+}
 export interface BackupRunResult { at: string; ok: boolean; reason: string; file: string | null; size: number; skipped?: boolean; results: { target: string; ok: boolean; error?: string }[]; error?: string }
 export interface BackupItem { target: string; name: string; size: number; at: string | null }
 export interface BackupView {

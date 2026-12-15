@@ -3,7 +3,10 @@
  * 패키지를 더 들이지 않으려고 WebDAV 는 fetch, S3 는 서명(SigV4)을 직접 만든다.
  */
 import { createHash, createHmac } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as WebReadable } from 'node:stream/web';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { BackupItem, BackupTarget } from '../../shared/types.ts';
@@ -18,6 +21,23 @@ export interface TargetIO {
 
 export const BACKUP_RE = /^hivelane-backup-\d{8}-\d{6}(-[\w-]+)?\.tar\.gz$/;
 const safeName = (n: string) => { if (!BACKUP_RE.test(n)) throw new Error(st('백업 파일 이름이 올바르지 않습니다')); return n; };
+
+/**
+ * 큰 파일을 메모리에 다 읽지 않고 흘려보낸다(2GiB 넘는 백업도). 시간 제한은 크기에 맞춰 늘린다(최소 10분, 1MB/s 기준).
+ * onProgress(보낸 바이트, 전체) 는 진행률 표시용.
+ */
+export function fileBody(file: string, onProgress?: (sent: number, total: number) => void): { body: BodyInit; size: number; signal: AbortSignal } {
+  const size = statSync(file).size;
+  let sent = 0;
+  const rs = createReadStream(file, { highWaterMark: 1 << 20 });
+  if (onProgress) rs.on('data', (c) => { sent += (c as Buffer).length; onProgress(sent, size); });
+  return { body: Readable.toWeb(rs) as unknown as BodyInit, size, signal: AbortSignal.timeout(Math.max(600_000, Math.ceil(size / 1_000_000) * 1000)) };
+}
+/** 받은 응답을 파일로 흘려 쓴다 */
+export async function saveBody(r: Response, dest: string): Promise<void> {
+  if (!r.body) throw new Error(st('응답 내용이 없습니다'));
+  await pipeline(Readable.fromWeb(r.body as unknown as WebReadable), createWriteStream(dest));
+}
 
 /* ---------- 이 맥 폴더 ---------- */
 export class LocalTarget implements TargetIO {
@@ -43,14 +63,16 @@ export class WebDavTarget implements TargetIO {
   private h(extra: Record<string, string> = {}): Record<string, string> {
     return { ...(this.user ? { Authorization: `Basic ${Buffer.from(`${this.user}:${this.pass}`).toString('base64')}` } : {}), ...extra };
   }
-  private async req(method: string, url: string, init: { body?: Buffer | string; headers?: Record<string, string> } = {}): Promise<Response> {
-    const r = await this.fetchFn(url, { method, headers: this.h(init.headers), body: init.body as BodyInit | undefined });
+  private async req(method: string, url: string, init: { body?: BodyInit | string; headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<Response> {
+    const stream = !!init.body && typeof init.body !== 'string';
+    const r = await this.fetchFn(url, { method, headers: this.h(init.headers), body: init.body as BodyInit | undefined, ...(init.signal ? { signal: init.signal } : {}), ...(stream ? { duplex: 'half' } : {}) } as RequestInit);
     if (r.status === 401) throw new Error(st('WebDAV 로그인 실패(사용자·비밀번호 확인)'));
     return r;
   }
   async put(name: string, file: string): Promise<void> {
     await this.req('MKCOL', this.base).catch(() => undefined); // 폴더가 없으면 만든다(있으면 405, 무시)
-    const r = await this.req('PUT', this.base + encodeURIComponent(safeName(name)), { body: readFileSync(file), headers: { 'Content-Type': 'application/gzip' } });
+    const f = fileBody(file);
+    const r = await this.req('PUT', this.base + encodeURIComponent(safeName(name)), { body: f.body, signal: f.signal, headers: { 'Content-Type': 'application/gzip', 'Content-Length': String(f.size) } });
     if (!r.ok) throw new Error(st('WebDAV 올리기 실패(HTTP {status})', { status: r.status }));
   }
   async list(): Promise<Omit<BackupItem, 'target'>[]> {
@@ -62,7 +84,7 @@ export class WebDavTarget implements TargetIO {
   async get(name: string, dest: string): Promise<void> {
     const r = await this.req('GET', this.base + encodeURIComponent(safeName(name)));
     if (!r.ok) throw new Error(st('WebDAV 받기 실패(HTTP {status})', { status: r.status }));
-    writeFileSync(dest, Buffer.from(await r.arrayBuffer()));
+    await saveBody(r, dest);
   }
   async del(name: string): Promise<void> {
     const r = await this.req('DELETE', this.base + encodeURIComponent(safeName(name)));
@@ -116,16 +138,21 @@ export class S3Target implements TargetIO {
     for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
     return u;
   }
-  private async req(method: string, u: URL, body?: Buffer): Promise<Response> {
-    const payloadHash = body ? sha256(body) : sha256('');
-    const headers = signS3({ method, url: u, region: this.t.region || 'us-east-1', accessKeyId: this.t.accessKeyId, secret: this.t.secret, payloadHash });
+  /** body 가 파일이면 흘려보낸다(서명은 UNSIGNED-PAYLOAD — HTTPS 에서 S3·호환 저장소가 받는 방식, 크기는 Content-Length) */
+  private async req(method: string, u: URL, file?: { body: BodyInit; size: number; signal: AbortSignal }): Promise<Response> {
+    const payloadHash = file ? 'UNSIGNED-PAYLOAD' : sha256('');
+    const headers: Record<string, string> = signS3({ method, url: u, region: this.t.region || 'us-east-1', accessKeyId: this.t.accessKeyId, secret: this.t.secret, payloadHash });
     delete (headers as Record<string, string | undefined>).host;
-    const r = await this.fetchFn(u, { method, headers, body: body as BodyInit | undefined });
+    if (file) headers['Content-Length'] = String(file.size);
+    const r = await this.fetchFn(u, { method, headers, ...(file ? { body: file.body, duplex: 'half', signal: file.signal } : {}) } as RequestInit);
     if (r.status === 403) { const t = await r.text(); throw new Error(st('S3 권한 오류: {msg}', { msg: t.match(/<Message>([^<]+)/)?.[1] ?? 'Access Denied' })); }
     return r;
   }
   async put(name: string, file: string): Promise<void> {
-    const r = await this.req('PUT', this.url(this.prefix() + safeName(name)), readFileSync(file));
+    // 한 번에 올리기(PUT)는 S3 가 5GB 까지 받는다 — 그 이상은 여러 조각 올리기가 필요(백업은 보통 훨씬 작음)
+    const f = fileBody(file);
+    if (f.size > 5 * 1024 ** 3) throw new Error(st('S3 한 번에 올리기는 5GB 까지입니다(백업 {gb}GB) — 백업에서 큰 항목을 빼세요', { gb: (f.size / 1024 ** 3).toFixed(1) }));
+    const r = await this.req('PUT', this.url(this.prefix() + safeName(name)), f);
     if (!r.ok) throw new Error(st('S3 올리기 실패(HTTP {status}) {msg}', { status: r.status, msg: (await r.text()).match(/<Message>([^<]+)/)?.[1] ?? '' }));
   }
   async list(): Promise<Omit<BackupItem, 'target'>[]> {
@@ -136,7 +163,7 @@ export class S3Target implements TargetIO {
   async get(name: string, dest: string): Promise<void> {
     const r = await this.req('GET', this.url(this.prefix() + safeName(name)));
     if (!r.ok) throw new Error(st('S3 받기 실패(HTTP {status})', { status: r.status }));
-    writeFileSync(dest, Buffer.from(await r.arrayBuffer()));
+    await saveBody(r, dest);
   }
   async del(name: string): Promise<void> {
     const r = await this.req('DELETE', this.url(this.prefix() + safeName(name)));

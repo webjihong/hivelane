@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import type { BackupItem, BackupTarget, BackupTargetType, BackupView, StateSnapshot } from '../../shared/types.ts';
+import type { BackupItem, BackupTarget, BackupTargetType, BackupView, PatchRules, StateSnapshot } from '../../shared/types.ts';
 import { act, api } from './store.ts';
 import { ConfirmButton, Section } from './ui.tsx';
 import { t, tn, weekdays } from './i18n.ts';
@@ -80,7 +80,10 @@ export function BackupSection({ snap }: { snap: StateSnapshot }) {
                 onBlur={(e) => { const n = Math.max(1, Math.min(365, Math.round(Number(e.target.value)))); if (n !== cfg.keep) void save({ keep: n }, t('최근 {n}개만 보관합니다', { n })); }} />,
             })}{keepSpan(cfg.schedule, cfg.keep) ? <span className="muted"> · {keepSpan(cfg.schedule, cfg.keep)}</span> : null}</label>
             <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={cfg.skipUnchanged} disabled={ro} onChange={(e) => void save({ skipUnchanged: e.target.checked }, t('바꿨습니다'))} />{t('바뀐 기록이 없으면 자동 백업을 건너뜀')}</label>
+            <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={cfg.skipVectors !== false} disabled={ro} onChange={(e) => void save({ skipVectors: e.target.checked }, t('바꿨습니다'))} />{t('의미 검색 색인은 빼기(백업이 크게 줄어듦 · 복구 뒤 다시 만듦)')}</label>
+            <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={!!cfg.includePatches} disabled={ro} onChange={(e) => void save({ includePatches: e.target.checked }, t('바꿨습니다'))} />{t('정리 패치도 백업(코드 부분만 · 바이너리·데이터 폴더·50MB 넘는 패치는 빼고 목록만)')}</label>
           </div>
+          <PatchRulesEdit rules={cfg.patchRules} ro={ro} onSave={(patchRules) => void save({ patchRules }, t('저장했습니다'))} />
           <div className="small muted">{t('맥이 잠들어 있어 예정 시각을 놓치면, 깨어나는 대로 바로 백업합니다.')}</div>
           <div className="bk-run">
             {!ro && <button className="btn primary" type="button" disabled={v.running || !cfg.targets.some((tg) => tg.enabled)} onClick={() => void runNow()}>{v.running ? t('백업 중…') : t('지금 백업')}</button>}
@@ -279,5 +282,25 @@ function BackupViewer({ id, title, onClose }: { id: string; title: string; onClo
         </div>
       </div>
     </div>
+  );
+}
+
+/** 작업 폴더 정리 패치에서 뺄 파일 기준(크기·확장자·폴더) — 패치를 만들 때 적용, 뺀 파일은 목록만 남김 */
+function PatchRulesEdit({ rules, ro, onSave }: { rules: PatchRules | undefined; ro: boolean; onSave: (r: PatchRules) => void }) {
+  const r = rules ?? { maxFileMB: 2, exts: [], dirs: [] };
+  const [mb, setMb] = useState(String(r.maxFileMB));
+  const [exts, setExts] = useState(r.exts.join(', '));
+  const [dirs, setDirs] = useState(r.dirs.join(', '));
+  useEffect(() => { setMb(String(r.maxFileMB)); setExts(r.exts.join(', ')); setDirs(r.dirs.join(', ')); }, [r.maxFileMB, r.exts.join(','), r.dirs.join(',')]);
+  const list = (v: string) => v.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  const commit = () => { const n = Number(mb); if (!(n > 0)) return; const next = { maxFileMB: n, exts: list(exts).map((x) => x.replace(/^\./, '').toLowerCase()), dirs: list(dirs) }; if (JSON.stringify(next) !== JSON.stringify(r)) onSave(next); };
+  return (
+    <details className="bk-rules small">
+      <summary>{t('작업 폴더 정리 패치에서 뺄 파일 — 크기 {mb}MB 넘는 파일 · 확장자 {e}개 · 폴더 {d}개 · 바이너리', { mb: r.maxFileMB, e: r.exts.length, d: r.dirs.length })}</summary>
+      <div className="muted">{t('팀 작업 폴더를 정리할 때 남기는 패치(코드 되살리기용)에 수집 데이터·이미지·빌드 결과가 들어가 수 GB 가 되지 않게, 이런 파일은 패치에 넣지 않고 「제외 목록(경로·크기)」만 남깁니다.')}</div>
+      <label>{t('이 크기(MB) 넘는 파일')} <input type="number" min={0.1} step={0.5} value={mb} disabled={ro} onChange={(e) => setMb(e.target.value)} onBlur={commit} style={{ width: 80 }} /></label>
+      <label>{t('확장자')}<textarea className="txt" rows={2} value={exts} disabled={ro} onChange={(e) => setExts(e.target.value)} onBlur={commit} /></label>
+      <label>{t('폴더 이름')}<textarea className="txt" rows={2} value={dirs} disabled={ro} onChange={(e) => setDirs(e.target.value)} onBlur={commit} /></label>
+    </details>
   );
 }

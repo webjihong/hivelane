@@ -125,7 +125,7 @@ describe('백업 저장소(WebDAV·S3)', () => {
       const url = String(u); const m = init?.method ?? 'GET';
       expect((init?.headers as Record<string, string>).Authorization).toBe(`Basic ${Buffer.from('me:pw').toString('base64')}`);
       if (m === 'MKCOL') return new Response('', { status: 405 });
-      if (m === 'PUT') { files.set(url.split('/').pop()!, Buffer.from(init!.body as Buffer)); return new Response('', { status: 201 }); }
+      if (m === 'PUT') { files.set(url.split('/').pop()!, Buffer.from(await new Response(init!.body).arrayBuffer())); return new Response('', { status: 201 }); }
       if (m === 'DELETE') { files.delete(url.split('/').pop()!); return new Response(null, { status: 204 }); }
       if (m === 'PROPFIND') return new Response(`<?xml version="1.0"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>/backup/</D:href></D:response>${[...files.entries()].map(([n, b]) => `<D:response><D:href>/backup/${n}</D:href><D:propstat><D:prop><D:getcontentlength>${b.length}</D:getcontentlength><D:getlastmodified>Wed, 26 Nov 2026 03:00:00 GMT</D:getlastmodified></D:prop></D:propstat></D:response>`).join('')}</D:multistatus>`, { status: 207 });
       return new Response('', { status: 404 });

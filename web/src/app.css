@@ -1525,3 +1525,5 @@ pre.mc-scopes { white-space: pre-wrap; max-height: 160px; overflow: auto; }
 .del-menu button:first-child, .del-menu button:nth-child(2) { color: var(--crit); }
 .pg-del-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 7px 14px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--crit) 8%, var(--surface)); font-size: 13px; }
 .btn.danger { background: var(--crit); border-color: var(--crit); color: #fff; }
+.patch-ex { margin-bottom: 10px; } .patch-ex ul { max-height: 30vh; overflow: auto; margin: 6px 0 0; padding-left: 18px; font-size: 11px; }
+.bk-rules { margin-top: 6px; } .bk-rules label { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; } .bk-rules summary { cursor: pointer; }
