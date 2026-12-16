@@ -594,7 +594,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       toolsImpl: impl,
       subagents,
       resume,
-      maxBudgetUsd: team.budget_usd ? Math.max(0.5, team.budget_usd - team.cost_usd) : null,
+      maxBudgetUsd: team.budget_usd ? Math.max(0.5, team.budget_usd - team.cost_usd) + store.sessionCostOf(pm.id, resume ?? null) : null,
       priority: team.priority,
       standing: team.lifetime === 'standing',
       label: 'PM',
@@ -688,7 +688,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
         additionalDirectories: [...(project?.memory_paths ?? []), this.deps.cfg.uploadsDir], writableRoots: [wt, ...env.extraWritable], heavyPatterns: project?.heavy_patterns ?? [], blockedPatterns: env.blocked,
         envMine: env.envMine, userMcp: env.userMcp, approval: env.approval, superRelaxed: env.superRelaxed,
         resume, env: bound?.env, priority: team.priority, standing: team.lifetime === 'standing', label: role.name,
-        maxBudgetUsd: team.budget_usd ? Math.max(0.5, team.budget_usd - (store.getTeam(teamId)?.cost_usd ?? 0)) : null,
+        maxBudgetUsd: team.budget_usd ? Math.max(0.5, team.budget_usd - (store.getTeam(teamId)?.cost_usd ?? 0)) + store.sessionCostOf(agent.id, resume) : null,
         provider, toolPreset: role.tools,
       });
       const turn = (resume: string | null, h: TurnHandle) => this.deps.runner.runTurn(specOf(resume), h);

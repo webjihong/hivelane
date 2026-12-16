@@ -600,4 +600,22 @@ ALTER TABLE scripts ADD COLUMN run_in TEXT NOT NULL DEFAULT 'panel';
 CREATE INDEX script_runs_recent ON script_runs(id DESC);
 `,
   },
+  {
+    // 비용 증분 기록: 에이전트별 세션·마지막 누적액 · 과거 비용 재계산의 원래 값(되돌리기용)
+    id: 16,
+    name: 'cost_increments',
+    sql: `
+ALTER TABLE agents ADD COLUMN cost_session TEXT;
+ALTER TABLE agents ADD COLUMN cost_session_total REAL NOT NULL DEFAULT 0;
+CREATE TABLE cost_recalc (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  old REAL NOT NULL,
+  new REAL NOT NULL,
+  note TEXT,
+  at TEXT NOT NULL
+);
+`,
+  },
 ];

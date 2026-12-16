@@ -398,7 +398,9 @@ export class AgentRunner {
     if (m.type === 'result') {
       c.result.subtype = m.subtype;
       c.result.ok = m.subtype === 'success' && !m.is_error;
-      c.result.costUsd = m.total_cost_usd ?? 0;
+      // total_cost_usd 는 세션 누적액 — 이번 턴에 새로 쓴 돈(증분)만 더한다(예전엔 누적액을 통째로 더해 비용이 부풀었다)
+      const sessionTotal = m.total_cost_usd ?? 0;
+      c.result.costUsd = store.costDelta(spec.agent.id, m.session_id ?? null, sessionTotal);
       c.result.sessionId = m.session_id;
       if (m.subtype === 'success') c.result.text = m.result;
       else c.result.error = m.subtype === 'error_max_budget_usd' ? st('예산 상한에 도달했습니다') : st('실행 오류: {code}', { code: m.subtype });
@@ -406,7 +408,7 @@ export class AgentRunner {
       const billedIn = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
       store.addAgentUsage(spec.agent.id, { cost: c.result.costUsd, inTok: billedIn, outTok: u.output_tokens ?? 0, context: c.result.contextTokens });
       if (c.teamId) store.addTeamCost(c.teamId, c.result.costUsd);
-      store.addAgentEvent({ agent_id: spec.agent.id, team_id: c.teamId, kind: 'result', body: `${c.result.ok ? st('턴 완료') : c.result.error ?? m.subtype} · $${c.result.costUsd.toFixed(3)} · ${st('{n}턴', { n: m.num_turns })}` });
+      store.addAgentEvent({ agent_id: spec.agent.id, team_id: c.teamId, kind: 'result', body: `${c.result.ok ? st('턴 완료') : c.result.error ?? m.subtype} · $${c.result.costUsd.toFixed(3)} (${st('누적')} $${sessionTotal.toFixed(3)}) · ${st('{n}턴', { n: m.num_turns })}` });
     }
   }
 }

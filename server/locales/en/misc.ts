@@ -226,4 +226,9 @@ export default {
   '슈퍼 권한': 'super permission',
   '항상 허락': 'always allowed',
   '총괄 터미널 실행': 'Lead ran in terminal',
+  // 비용 증분 기록·재계산
+  '누적': 'total',
+  '비용 기록을 다시 계산했습니다: 이 조직 ${old} → ${new}. 예전엔 턴마다 세션 누적액을 통째로 더해 비용이 부풀어 있었습니다(이제 새로 쓴 만큼만 더함). 원래 값은 보관돼 있어 되돌릴 수 있습니다.': 'Costs were recalculated: this organization ${old} → ${new}. Previously each turn added the whole session running total again, inflating costs (now only the new spend is added). The original values are kept and can be restored.',
+  '예산 상한에 걸려 있던 팀: {list}': 'Teams that had hit their budget cap: {list}',
+  '비용 재계산을 되돌렸습니다({n}건)': 'Cost recalculation reverted ({n} items)',
 } as Record<string, string>;

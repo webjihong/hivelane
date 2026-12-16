@@ -1,6 +1,7 @@
 import { API_VERSION } from '../../shared/apiVersion.ts';
 import { localClaudeBin } from '../mcp/claudeai.ts';
 import { bins } from '../binaries.ts';
+import { revertCostRecalc } from '../costRecalc.ts';
 import { VERSION } from '../version.ts';
 import { expandFrom, purgeMessages } from '../purge.ts';
 import { setSuper, superView } from '../teams/superPerm.ts';
@@ -836,6 +837,14 @@ export function createApp(d: AppDeps): Hono<Env> {
     if (!b) throw new HttpError(404, 'no binaries');
     void b.ensure(name).catch(() => undefined);
     return c.json(b.status());
+  });
+
+  // 비용 재계산(cost_recalc) 내역·되돌리기 — 원래 값은 cost_recalc 표에 남아 있다
+  app.get('/api/costs/recalc', (c) => c.json({ done: store.getKv<string | null>('cost_recalc:v1', null), rows: store.db.prepare('SELECT kind, ref, old, new, note, at FROM cost_recalc ORDER BY id').all() }));
+  app.post('/api/costs/recalc/revert', (c) => {
+    localOnly(c);
+    const n = revertCostRecalc(store);
+    return c.json({ ok: true, reverted: n, message: st('비용 재계산을 되돌렸습니다({n}건)', { n }) });
   });
 
   app.get('/api/update', (c) => { if (!d.updates) throw new HttpError(404, 'no update checker'); return c.json(d.updates.view()); });

@@ -4,7 +4,8 @@ import { st } from './i18n.ts';
 import { diskVersion, VERSION } from './version.ts';
 import { SERVER_EN } from './locales/en/index.ts';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { mkdirSync } from 'node:fs';
 import { serve } from '@hono/node-server';
 import { ensureDirs, loadConfig } from './config.ts';
 import { openDb } from './db/index.ts';
@@ -41,6 +42,7 @@ import { Binaries, initBinaries } from './binaries.ts';
 import { findTmux, realTmux, TerminalManager } from './terminals.ts';
 import { attachTerminalWs } from './http/termws.ts';
 import { setStepNames } from './agents/guard.ts';
+import { recalcCosts, type RecalcSummary } from './costRecalc.ts';
 import { TermRun } from './termRun.ts';
 import { leadNotify } from './notify/route.ts';
 
@@ -58,6 +60,33 @@ initBinaries(binaries);
 if (binaries.needsDownload('claude')) void binaries.ensure('claude').catch(() => undefined);
 const store = new Store(openDb(cfg.dbPath));
 initServerI18n(() => store.getSettings().lang ?? 'ko', SERVER_EN);
+// 비용 과대 기록 바로잡기(한 번만): 세션 누적액을 턴마다 통째로 더하던 것을 증분으로 다시 계산 — 먼저 DB 를 백업한다
+if (!store.getKv<string | null>('cost_recalc:v1', null)) {
+  try {
+    const bak = join(cfg.home, 'backups', `pre-cost-recalc-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+    mkdirSync(dirname(bak), { recursive: true });
+    await store.db.backup(bak);
+    const r = recalcCosts(store);
+    if (r) noticeCostRecalc(r, bak);
+  } catch (e) { log.error('비용 재계산 실패(원래 값 그대로)', e); }
+}
+function noticeCostRecalc(r: RecalcSummary, bak: string): void {
+  const tot = (xs: { old: number; new: number }[]) => xs.reduce((a, x) => [a[0]! + x.old, a[1]! + x.new], [0, 0]);
+  const [to, tn] = tot(r.teams);
+  const notes = r.agents.filter((x) => x.note).length + r.workRuns.filter((x) => x.note).length;
+  log.warn(`비용 재계산: 팀 ${r.teams.length}개 $${to!.toFixed(2)} → $${tn!.toFixed(2)} · 에이전트 ${r.agents.length}개 · 작업 기록 ${r.workRuns.length}개 · 다시 계산 불가 ${notes}건 · 백업 ${bak}`);
+  for (const t of [...r.teams].sort((a, b) => b.old - a.old).slice(0, 20)) log.info(`  ${t.id} ${t.name.slice(0, 40)}: $${t.old.toFixed(2)} → $${t.new.toFixed(2)}${t.note ? ` (${t.note})` : ''}`);
+  if (r.budgetHits.length) log.warn(`예산 상한에 걸려 있던 팀(재계산 전 기준): ${r.budgetHits.map((b) => `${b.name.slice(0, 30)} $${b.old.toFixed(0)}/${b.budget} → $${b.new.toFixed(2)}`).join(' · ')}`);
+  const orgOfAgent = store.db.prepare('SELECT org_id FROM agents WHERE id = ?');
+  for (const o of store.listOrgs()) {
+    const mine = r.teams.filter((t) => (t.org_id ?? 'o-default') === o.id);
+    const po = r.agents.filter((a) => !a.team_id && (orgOfAgent.get(a.id) as { org_id: string | null } | undefined)?.org_id === o.id);
+    if (!mine.length && !po.length) continue;
+    const [mo, mn] = tot([...mine, ...po]);
+    const hits = r.budgetHits.filter((b) => mine.some((t) => t.id === b.id));
+    store.addChat({ org_id: o.id, role: 'event', tone: 'warn', body: st('비용 기록을 다시 계산했습니다: 이 조직 ${old} → ${new}. 예전엔 턴마다 세션 누적액을 통째로 더해 비용이 부풀어 있었습니다(이제 새로 쓴 만큼만 더함). 원래 값은 보관돼 있어 되돌릴 수 있습니다.', { old: mo!.toFixed(2), new: mn!.toFixed(2) }) + (hits.length ? `\n${st('예산 상한에 걸려 있던 팀: {list}', { list: hits.map((h) => `${h.name} ($${h.old.toFixed(0)} → $${h.new.toFixed(2)} / $${h.budget})`).join(', ') })}` : '') });
+  }
+}
 seedTemplates(store);
 const notifier = new AppNotifier(store, cfg.home);
 store.initSeenBaseline();

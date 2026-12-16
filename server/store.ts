@@ -4,6 +4,7 @@ import { progressView } from './progress.ts';
 import type { DB } from './db/index.ts';
 import { bus, type AgentEventRow, type ChatRow } from './bus.ts';
 import { newId, nowIso, parseJson } from './util.ts';
+import { costStep } from './costRecalc.ts';
 import {
   DEFAULT_SETTINGS,
   type AgentDetail, type AgentState, type KnowledgeView, type AgentView, type ChatView, type Model, type Priority, type Project,
@@ -383,6 +384,22 @@ export class Store {
   deleteAgent(id: string): void {
     this.db.prepare('DELETE FROM agents WHERE id = ?').run(id);
     bus.changed('agent');
+  }
+  /**
+   * 결과의 total_cost_usd(세션 누적액) → 이번 턴에 새로 쓴 돈(증분). 세션 기준을 함께 갱신한다.
+   * 같은 세션이면 이번 − 이전, 세션이 바뀌거나 누적액이 줄면 이번 값 전체(server/costRecalc.ts costStep).
+   */
+  costDelta(agentId: string, session: string | null, total: number): number {
+    const r = this.db.prepare('SELECT cost_session, cost_session_total FROM agents WHERE id = ?').get(agentId) as { cost_session: string | null; cost_session_total: number } | undefined;
+    const d = costStep(r ? { session: r.cost_session, total: r.cost_session_total } : null, session, total);
+    if (r) this.db.prepare('UPDATE agents SET cost_session = ?, cost_session_total = ? WHERE id = ?').run(session, Math.max(0, total || 0), agentId);
+    return d;
+  }
+  /** 이 세션을 이어갈 때 SDK 가 셀 누적액의 시작점(예산 상한 계산용) */
+  sessionCostOf(agentId: string, session: string | null): number {
+    if (!session) return 0;
+    const r = this.db.prepare('SELECT cost_session, cost_session_total FROM agents WHERE id = ?').get(agentId) as { cost_session: string | null; cost_session_total: number } | undefined;
+    return r && r.cost_session === session ? r.cost_session_total : 0;
   }
   addAgentUsage(id: string, u: { cost: number; inTok: number; outTok: number; context: number }): void {
     this.db.prepare('UPDATE agents SET cost_usd = cost_usd + ?, tokens_in = tokens_in + ?, tokens_out = tokens_out + ?, context_tokens = ?, updated_at = ? WHERE id = ?')
