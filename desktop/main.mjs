@@ -446,7 +446,22 @@ app.on('activate', () => void openMain());
 app.on('before-quit', () => { quitting = true; const p = readPops(); p.open = [...pops.keys()]; writePops(p); });
 app.on('window-all-closed', () => { /* 메뉴 막대에 남는다 */ });
 
+/**
+ * 점검·시험용 숨김 모드(HIVELANE_TEST_HIDDEN=1): 사용자 화면에 아무것도 보이지 않게 —
+ * Dock 아이콘 숨김 · 메뉴 막대 아이콘 없음 · 창은 투명(opacity 0)·마우스 통과 · 포커스를 빼앗지 않음.
+ * 창은 「보이는」 상태로 두어(xterm 은 숨긴 창에서 그리기를 멈춤) 화면 시험(CDP)은 그대로 된다.
+ */
+if (process.env.HIVELANE_TEST_HIDDEN) {
+  process.env.HIVELANE_NO_TRAY = '1';
+  process.env.HIVELANE_NO_SERVICE = '1';
+  BrowserWindow.prototype.show = BrowserWindow.prototype.showInactive;
+  BrowserWindow.prototype.focus = function () { /* 시험: 포커스 안 뺏음 */ };
+  app.focus = () => {};
+  app.on('browser-window-created', (_e, w) => { w.setOpacity(0); w.setIgnoreMouseEvents(true); w.setSkipTaskbar(true); });
+}
+
 app.whenReady().then(async () => {
+  if (process.env.HIVELANE_TEST_HIDDEN) app.dock?.hide();
   Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]));
   // 점검·시험용 HIVELANE_NO_TRAY=1 이면 메뉴 막대 아이콘을 띄우지 않는다(시험용 앱이 사용자 메뉴 막대에 쌓이지 않게)
   if (!process.env.HIVELANE_NO_TRAY) tray = new Tray(icon('idle')); // @2x 는 자동으로 고른다
