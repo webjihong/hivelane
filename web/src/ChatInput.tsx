@@ -5,6 +5,7 @@ import { t } from './i18n.ts';
 import { addAttTo, loadDraft, saveDraft, switchDraft, type Att, type DraftState } from './drafts.ts';
 import { QuoteChip, setQuote, useQuote } from './Quote.tsx';
 import { saveQuote, withQuote } from './quotes.ts';
+import { comboOf, keysOf, prettyKey } from './shortcuts.ts';
 
 
 function toBase64(f: Blob): Promise<string> {
@@ -15,11 +16,14 @@ function toBase64(f: Blob): Promise<string> {
  * 지시·질문 입력칸: Enter 보내기 · Shift+Enter 줄바꿈 · Esc/취소로 진행 중인 응답 취소 ·
  * 이미지 붙여넣기·끌어놓기·첨부(에이전트가 Read 도구로 본다).
  */
-export function ChatInput({ placeholder, label, button = t('보내기'), working = false, onSend, onCancel, cancelLabel = t('취소'), draftKey, typeTarget = false }: {
+export type SendMode = 'queue' | 'inject' | 'first';
+
+export function ChatInput({ placeholder, label, button = t('보내기'), working = false, onSend, onCancel, cancelLabel = t('취소'), draftKey, typeTarget = false, modes = false }: {
   /** AI 탭에서 아무 글자나 치면 이 입력창으로(typeToInput.ts) */
   typeTarget?: boolean;
   placeholder: string; label: string; button?: string; working?: boolean; /** 이 값별로 쓰다 만 글을 남긴다(예: 'po', 'team:<id>') */ draftKey?: string;
-  onSend: (text: string) => Promise<boolean>; onCancel?: () => Promise<unknown>; cancelLabel?: string;
+  onSend: (text: string, mode?: SendMode) => Promise<boolean>; onCancel?: () => Promise<unknown>; cancelLabel?: string;
+  /** 생각 중일 때 보내는 방식 고르기(보내기 ▾ · ⌘Enter 지금 반영 · ⇧⌘Enter 먼저 처리) */ modes?: boolean;
 }) {
   // 초안은 입력창(draftKey)마다 따로: 키가 바뀌면(조직 전환·다른 팀) 지금 글을 원래 키에 두고 새 키의 초안을 읽는다
   const [d, setD] = useState<DraftState>(() => ({ key: draftKey, ...loadDraft(draftKey) }));
@@ -66,7 +70,8 @@ export function ChatInput({ placeholder, label, button = t('보내기'), working
       else setAtts((a) => [...a, img && name === t('이미지') ? { ...att, name: t('이미지{n}', { n: a.length + 1 }) } : att]);
     }
   };
-  const send = async () => {
+  const [menu, setMenu] = useState(false);
+  const send = async (mode?: SendMode) => {
     const v = text.trim();
     if ((!v && !atts.length) || sending || uploading) return;
     const body = withQuote(quote, [v, ...atts.map(attMarkup)].filter(Boolean).join('\n\n'));
@@ -74,7 +79,7 @@ export function ChatInput({ placeholder, label, button = t('보내기'), working
     if (body.length > 100_000) { toast(t('글이 너무 깁니다({n}자). 한 번에 10만 자까지 보낼 수 있습니다. 나눠 보내거나 파일로 첨부하세요.', { n: body.length.toLocaleString() }), 'crit'); return; }
     const k = keyRef.current;
     setSending(true);
-    const ok = await onSend(body);
+    const ok = await onSend(body, working && modes ? mode : undefined);
     setSending(false);
     // 보낸 입력창의 초안만 지운다(보내는 사이 다른 입력창으로 갔으면 그쪽 글은 그대로)
     if (ok) { if (k === keyRef.current) { setD((x) => ({ ...x, text: '', atts: [] })); setQuote(k, null); requestAnimationFrame(grow); } else { saveDraft(k, { text: '', atts: [] }); saveQuote(k, null); } }
@@ -82,7 +87,13 @@ export function ChatInput({ placeholder, label, button = t('보내기'), working
   const cancel = async () => { if (onCancel && working) await onCancel(); };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return; // 한글 조합 중 Enter 는 글자 확정
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); return; }
+    // 생각 중일 때: ⌘Enter = 지금 작업에 반영 · ⇧⌘Enter = 멈추고 먼저(설정 › 단축키에서 바꿈)
+    if (working && modes) {
+      const combo = comboOf(e.nativeEvent);
+      if (combo && keysOf('chat.inject').includes(combo)) { e.preventDefault(); void send('inject'); return; }
+      if (combo && keysOf('chat.first').includes(combo)) { e.preventDefault(); void send('first'); return; }
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey) { e.preventDefault(); void send(); return; }
     if (e.key === 'Escape') {
       if (working && onCancel) { e.preventDefault(); void cancel(); }
       else if (atts.length) { e.preventDefault(); setAtts(() => []); }
@@ -116,7 +127,19 @@ export function ChatInput({ placeholder, label, button = t('보내기'), working
         {/* 진행 중이고 새로 쓴 게 없으면 보내기 자리에 취소. 쓰는 중이면 보내기(진행 중에도 추가 지시 가능) */}
         {working && onCancel && !text.trim() && !atts.length
           ? <button className="btn ci-send ci-cancel" type="button" onClick={() => void cancel()} title="Esc">{cancelLabel}</button>
-          : <button className="btn primary ci-send" type="button" disabled={sending || uploading > 0 || (!text.trim() && !atts.length)} onClick={() => void send()}>{button}</button>}
+          : working && modes ? (
+            <span className="ci-split">
+              <button className="btn primary ci-send" type="button" disabled={sending || uploading > 0 || (!text.trim() && !atts.length)} onClick={() => void send()} title={t('지금 일이 끝나면 차례대로 처리')}>{button}</button>
+              <button className="btn primary ci-more" type="button" aria-label={t('보내는 방식')} aria-expanded={menu} disabled={sending || uploading > 0 || (!text.trim() && !atts.length)} onClick={() => setMenu((v) => !v)}>▾</button>
+              {menu && (
+                <span className="ci-menu" role="menu" onMouseLeave={() => setMenu(false)}>
+                  <button type="button" role="menuitem" onClick={() => { setMenu(false); void send(); }}>🕒 {t('보내기(차례대로)')}<kbd>Enter</kbd></button>
+                  <button type="button" role="menuitem" onClick={() => { setMenu(false); void send('inject'); }}>＋ {t('지금 작업에 반영')}<kbd>{keysOf('chat.inject').map(prettyKey)[0] ?? ''}</kbd></button>
+                  <button type="button" role="menuitem" onClick={() => { setMenu(false); void send('first'); }}>⏸ {t('멈추고 먼저 처리')}<kbd>{keysOf('chat.first').map(prettyKey)[0] ?? ''}</kbd></button>
+                </span>
+              )}
+            </span>
+          ) : <button className="btn primary ci-send" type="button" disabled={sending || uploading > 0 || (!text.trim() && !atts.length)} onClick={() => void send()}>{button}</button>}
       </div>
       <div className="ci-hint muted">{t('Enter 보내기 · Shift+Enter 줄바꿈')}{onCancel ? ` · ${t('Esc 진행 취소')}` : ''} · {t('이미지·문서 붙여넣기·끌어놓기')}</div>
     </div>

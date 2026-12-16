@@ -287,6 +287,7 @@ export function Sidebar({ snap }: { snap: StateSnapshot }) {
         <a href="#po" className={`sb-item sb-po${r.name === 'po' ? ' on' : ''}${snap.poUnread || poPending ? ' loud' : ''}`}>
           <span className={`sdot ${snap.poBusy ? 'run' : 'idle'}`} aria-label={snap.poBusy ? t('생각 중') : t('대기')} />
           <span className="sb-name">{t('총괄')}</span>
+          {(() => { const n = snap.poByOrg?.[org]?.queue?.items.filter((i) => i.state === 'queued').length ?? 0; return n > 0 ? <span className="sb-badge q" title={t('생각 중에 보낸 메시지 대기')}>{t('대기 {n}', { n })}</span> : null; })()}
           {poPending > 0 ? <span className="sb-badge ask">{t('제안 {n}', { n: poPending })}</span> : snap.poUnread > 0 ? <span className="sb-badge">{snap.poUnread}</span> : <span className={`sb-note ${snap.poBusy ? 't-run' : 't-muted'}`}>{snap.poBusy ? t('생각 중') : t('대기')}</span>}
         </a>
 

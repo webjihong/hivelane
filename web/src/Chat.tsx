@@ -5,17 +5,18 @@ import { poDraftKey } from './drafts.ts';
 import { ApprovalBatch, McpActionButton } from './Connections.tsx';
 import { ProgressStrip } from './Progress.tsx';
 import { FinishTeamButton } from './Reopen.tsx';
-import type { ChatView, Model, Priority, ProposalView, RunMode, StateSnapshot, TemplateRole } from '../../shared/types.ts';
+import type { ChatView, Model, PoQueueView, Priority, ProposalView, RunMode, StateSnapshot, TemplateRole } from '../../shared/types.ts';
 import { MODEL_LABEL } from './art.ts';
 import { act, api, chat, currentOrg, proposalOutcome, refreshChat, refreshState, useBox } from './store.ts';
 import { MODE_LABEL, RichText, hhmm, safeHref } from './ui.tsx';
 import { KnowledgeDrawer } from './Knowledge.tsx';
-import { ChatInput } from './ChatInput.tsx';
+import { ChatInput, type SendMode } from './ChatInput.tsx';
 import { NewBelow, useStickToBottom } from './stick.tsx';
 import { t } from './i18n.ts';
 import { ActivitySummary, ThinkingCard } from './TurnActivity.tsx';
 import { Safe } from './Safe.tsx';
 import { apiAtLeast, normActivity } from './compat.ts';
+import { QueueBar, queueBadge } from './QueueBar.tsx';
 
 const HINTS = [t('팀들 지금 어디까지 했어?'), t('어제 바뀐 파일 알려줘')];
 
@@ -115,9 +116,9 @@ function Links({ links }: { links: ChatView['links'] }) {
   return <div className="ev-links">{mcpActs.map((l, i) => <McpActionButton key={`m${i}`} href={l.href} label={l.label} />)}{acts.map((l, i) => <FinishTeamButton key={`a${i}`} teamId={l.href.slice('action:finish-team:'.length)} label={l.label} />)}{ok.map((l, i) => <a key={i} className="ev-link" href={l.href} {...(l.href.startsWith('http') ? { target: '_blank', rel: 'noreferrer' } : {})}>{l.label}</a>)}</div>;
 }
 
-function Row({ c, snap, outcome }: { c: ChatView; snap: StateSnapshot; outcome: Record<string, 'approved' | 'rejected'> }) {
+function Row({ c, snap, outcome, q }: { c: ChatView; snap: StateSnapshot; outcome: Record<string, 'approved' | 'rejected'>; q?: PoQueueView }) {
   if (c.role === 'event') return <div className={`c ev ${c.tone ?? ''}`}><span className="mono c-t">{hhmm(c.created_at)}</span> {c.body}<Links links={c.links} /></div>;
-  if (c.role === 'user') return <div className="c user tc-qable" {...qAttrs(`#c${c.id}`, c.created_at, '사용자')}><QuotedText text={c.body} /><MsgActions><QuoteButton q={makeQuote(`#c${c.id}`, c.created_at, '사용자', c.body)} /><PurgeButton id={c.id} /></MsgActions></div>;
+  if (c.role === 'user') { const badge = queueBadge(q, c.id); return <div className="c user tc-qable" {...qAttrs(`#c${c.id}`, c.created_at, '사용자')}><QuotedText text={c.body} />{badge && <span className="q-badge">{badge}</span>}<MsgActions><QuoteButton q={makeQuote(`#c${c.id}`, c.created_at, '사용자', c.body)} /><PurgeButton id={c.id} /></MsgActions></div>; }
   const prop = c.proposal_id ? snap.proposals.find((p) => p.id === c.proposal_id) : undefined;
   const pending = prop?.status === 'pending' ? prop : undefined;
   const done = c.proposal_id && !pending ? (outcome[c.proposal_id] ?? (prop && prop.status !== 'pending' ? prop.status : undefined)) : undefined;
@@ -164,7 +165,8 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
     setSending(false);
     if (r !== undefined) setText('');
   };
-  const sendText = async (v: string) => { const r = await act(() => api('/api/chat', 'POST', { text: v })); sb.stickNow(); return r !== undefined; };
+  const sendText = async (v: string, mode?: SendMode) => { const r = await act(() => api('/api/chat', 'POST', { text: v, ...(mode ? { mode } : {}) })); sb.stickNow(); return r !== undefined; };
+  const queue = snap.poByOrg?.[org]?.queue;
 
   return (
     <QuoteKey.Provider value={poDraftKey(org)}>
@@ -183,14 +185,20 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
       <div className="tc-scroll">
       <div className="chat-body" ref={bodyRef} onScroll={sb.onScroll}>
         {rows.length === 0 && <div className="c ev">{t('총괄에게 할 일을 지시하거나 진행 상황을 물어보세요. 총괄이 팀 구성을 제안하면 여기서 승인합니다.')}</div>}
-        <QuoteSelect>{rows.map((c) => <Row key={c.id} c={c} snap={snap} outcome={outcome} />)}</QuoteSelect>
-        {snap.poBusy && <Safe what={t('생각 중 카드')}><ThinkingCard a={apiAtLeast(snap, 2) ? snap.poByOrg?.[org]?.activity ?? null : null} /></Safe>}
+        <QuoteSelect>{rows.map((c) => <Row key={c.id} c={c} snap={snap} outcome={outcome} q={queue} />)}</QuoteSelect>
       </div>
       <NewBelow show={sb.newBelow} onClick={sb.jump} />
       </div>
+      {/* 입력창 바로 위 고정 영역: 생각 중 한 줄 + 대기열(대화 스크롤과 무관하게 늘 보임) */}
+      {(snap.poBusy || (queue && (queue.items.some((i) => i.state === 'queued') || queue.resume))) && (
+        <div className="chat-dock">
+          {snap.poBusy && <Safe what={t('생각 중 카드')}><ThinkingCard a={apiAtLeast(snap, 2) ? snap.poByOrg?.[org]?.activity ?? null : null} /></Safe>}
+          <Safe what={t('대기열')} quiet><QueueBar q={queue} busy={snap.poBusy} /></Safe>
+        </div>
+      )}
       <div className="chat-f">
         <div className="hints">{HINTS.map((h) => <button key={h} className="hint" type="button" disabled={sending} onClick={() => void send(h)}>{h}</button>)}</div>
-        <ChatInput typeTarget draftKey={poDraftKey(org)} placeholder={t('총괄에게 지시하거나 질문하기')} label={t('총괄에게 보낼 메시지')} onSend={sendText} working={snap.poBusy} onCancel={() => act(() => api('/api/po/cancel', 'POST', {}), t('PO 응답을 취소했습니다'))} />
+        <ChatInput typeTarget draftKey={poDraftKey(org)} placeholder={t('총괄에게 지시하거나 질문하기')} label={t('총괄에게 보낼 메시지')} onSend={sendText} modes working={snap.poBusy} onCancel={() => act(() => api('/api/po/cancel', 'POST', {}), t('PO 응답을 취소했습니다'))} />
       </div>
     </section>
     </PurgeScope>

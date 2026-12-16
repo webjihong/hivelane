@@ -9,9 +9,11 @@ export function answerLang(): string {
   return serverLang() === 'en'
     ? `\n\n## 답 언어 (Answer language)
 - The user reads **English**. Write every answer, report, question (ask_human), plan item and report summary in English, even though these instructions are in Korean.
-- Same format as above: first line **Conclusion: …** in one sentence, then 3–6 bullet points. Keep code, file paths, commands, ids and quoted log lines as they are.`
+- Same format as above: first line **Conclusion: …** in one sentence, then 3–6 bullet points. Keep code, file paths, commands, ids and quoted log lines as they are.
+- Progress text (report_progress doing) and command descriptions (the Bash \`description\`) are shown to the user live — write them in English too.`
     : `\n\n## 답 언어
-- 사람에게 쓰는 모든 글(답·보고·질문·할 일·요약)은 한국어로 쓴다.`;
+- 사람에게 쓰는 모든 글(답·보고·질문·할 일·요약)은 한국어로 쓴다.
+- 화면에 실시간으로 보이는 진행 설명(report_progress 의 doing)과 명령 설명(Bash 의 description)도 한국어로 쓴다(예: 「PR 57 새 커밋 빌드 기다리기」).`;
 }
 
 /** 기간 표기 — 사람 작업일 금지, AI 기준(분) */

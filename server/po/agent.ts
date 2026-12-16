@@ -31,6 +31,8 @@ import { join } from 'node:path';
 import type { AccountManager } from '../accounts.ts';
 import type { TerminalManager } from '../terminals.ts';
 import type { TermRun } from '../termRun.ts';
+import type { PoQueueView } from '../../shared/types.ts';
+import { PoQueue } from './queue.ts';
 
 /** 모델이 ToolSearch 없이 바로 쓰도록 항상 로드 */
 const T: typeof tool = (n, d, s, h, x) => tool(n, d, s, h, { ...x, alwaysLoad: true });
@@ -39,7 +41,7 @@ const T: typeof tool = (n, d, s, h, x) => tool(n, d, s, h, { ...x, alwaysLoad: t
 const log = logger('po');
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
 
-type Job = { kind: 'user'; text: string } | { kind: 'events' };
+type Job = { kind: 'events' } | { kind: 'resume'; text: string };
 
 /** 팀 목록 한 줄에 붙이는 진행률(진행 중인 일만) */
 function progLine(store: Store, t: TeamRow): string {
@@ -95,6 +97,12 @@ export class PoAgent {
   /** 이번 턴에 받은 다른 조직 요청(이 턴에 팀에 맡기면 결과가 그 조직으로 자동 회신된다) */
   private fwd: XorgLink | null = null;
   private cancelled = false;
+  /** 사용자가 생각 중에 보낸 메시지 대기열(재시작 뒤에도 유지) */
+  readonly queue: PoQueue;
+  /** 지금 턴에서 처리 중인 사용자 메시지(「멈추고 먼저」 때 이어서 할 일로) */
+  private current: string[] = [];
+  /** 「멈추고 먼저」로 지금 턴을 멈추는 중 */
+  private firstInterrupt = false;
 
   /**
    * 일하는 중인 총괄의 지금 상태(화면 「생각 중」 옆): 시작 시각 · 총괄이 알린 진행(무엇·예상 분) · 지금 단계 · 최근 행동 몇 개.
@@ -122,6 +130,10 @@ export class PoAgent {
   constructor(private deps: { cfg: AppConfig; store: Store; runner: TurnRunner; orch: Orchestrator; search: Search; notifier: Notifier; onGitCleaned?: () => void; accounts?: AccountManager; orgId?: string; mcp?: { reg: McpRegistry; approvals: McpApprovals } }) {
     this.orgId = deps.orgId ?? DEFAULT_ORG;
     mkdirSync(this.workDir(), { recursive: true });
+    this.queue = new PoQueue(deps.store, this.orgId);
+    // 서버가 다시 시작됨: 처리 중이던 메시지는 다시 대기로, 대기가 있으면 이어서 처리
+    this.queue.recover();
+    if (this.queue.hasQueued() || this.queue.resume()) setTimeout(() => void this.pump(), 2000);
     bus.on('po_event', () => { if (deps.store.pendingPoEvents(this.orgId).length) this.scheduleEvents(); });
     // 서버가 꺼져 있던 동안 쌓인 사건도 처리
     if (deps.store.pendingPoEvents(this.orgId).length) this.scheduleEvents();
@@ -147,11 +159,38 @@ export class PoAgent {
     return !!t && (t.org_id ?? DEFAULT_ORG) === this.orgId;
   }
 
-  /** 사용자 → 총괄 */
-  say(textIn: string): void {
-    this.chat({ role: 'user', body: textIn });
-    this.jobs.push({ kind: 'user', text: textIn });
+  /** 사용자 → 총괄(생각 중이면 대기열 · mode: 차례대로 / 지금 작업에 반영 / 멈추고 먼저) */
+  say(textIn: string, mode: 'queue' | 'inject' | 'first' = 'queue'): void {
+    const row = this.chat({ role: 'user', body: textIn });
+    // 쉬고 있으면 방식과 상관없이 바로 처리
+    this.queue.add(row.id, textIn, this.busy ? mode : 'queue');
+    bus.changed('po');
+    if (this.busy && mode === 'first') void this.interruptForFirst();
     void this.pump();
+  }
+
+  private pendingResume(): PoQueueView['resume'] { return this.firstInterrupt ? null : this.queue.resume(); }
+
+  /** 대기열 단추: 지금 반영 · 먼저 · 취소 · 고치기 */
+  queueAction(id: number, action: 'inject' | 'first' | 'queue' | 'cancel' | 'edit', text?: string): boolean {
+    let ok: boolean;
+    if (action === 'cancel') { ok = this.queue.cancel(id); if (ok) this.chat({ role: 'event', body: st('대기 중이던 메시지를 취소함'), tone: 'info' }); }
+    else if (action === 'edit') ok = !!text?.trim() && this.queue.editText(id, text.trim());
+    else { ok = this.queue.setMode(id, action); if (ok && action === 'first' && this.busy) void this.interruptForFirst(); }
+    bus.changed('po');
+    if (ok && !this.busy) void this.pump();
+    return ok;
+  }
+  queueReorder(ids: number[]): void { this.queue.reorder(ids); bus.changed('po'); }
+  /** 「멈추고 먼저」 뒤 멈췄던 일을 이어서 하지 않기 */
+  skipResume(): boolean { if (!this.queue.resume()) return false; this.queue.setResume(null); this.chat({ role: 'event', body: st('멈췄던 일은 이어서 하지 않기로 함'), tone: 'info' }); bus.changed('po'); return true; }
+
+  /** 지금 턴을 안전하게 멈추고(이어서 할 일을 남김) 먼저 처리할 메시지로 */
+  private async interruptForFirst(): Promise<void> {
+    if (!this.busy || !this.handle || this.firstInterrupt) return;
+    if (!this.queue.resume() && this.current.length) this.queue.setResume({ text: this.current.join('\n'), doing: this.progress?.doing ?? null, at: new Date().toISOString() });
+    this.firstInterrupt = true;
+    await this.handle.interrupt();
   }
 
   private scheduleEvents(): void {
@@ -173,13 +212,27 @@ export class PoAgent {
     if (this.running) return;
     this.running = true;
     try {
-      while (this.jobs.length) {
-        // 연속된 사용자 메시지·사건은 한 턴에 묶는다
-        const batch = this.jobs.splice(0);
-        const userTexts = batch.filter((j): j is { kind: 'user'; text: string } => j.kind === 'user').map((j) => j.text);
+      while (this.jobs.length || this.queue.hasQueued() || this.pendingResume()) {
+        // 먼저 처리할 것이 있으면 그것만 · 아니면 대기 메시지·사건을 한 턴에 묶는다
+        const first = this.queue.hasFirst();
+        const resumeJob = !first && !this.queue.hasQueued() ? this.pendingResume() : null;
+        const batch = first ? [] : this.jobs.splice(0);
+        const users = resumeJob ? [] : this.queue.takeBatch();
+        const userTexts = users.map((u) => u.text);
+        if (resumeJob) {
+          // 「멈추고 먼저」 뒤 멈췄던 일 자동 이어서
+          this.queue.setResume(null);
+          userTexts.push(`(이어서 할 일 — 사용자가 다른 메시지를 먼저 처리하라고 해서 잠시 멈췄던 일이다. 멈춘 지점부터 이어서 끝까지 해라)\n${resumeJob.text}${resumeJob.doing ? `\n멈출 때 하던 일: ${resumeJob.doing}` : ''}`);
+          this.chat({ role: 'event', body: st('▶ 멈췄던 일을 이어서 합니다'), tone: 'info' });
+        }
         const events = batch.some((j) => j.kind === 'events') ? this.deps.store.pendingPoEvents(this.orgId) : [];
-        if (!userTexts.length && !events.length) continue;
+        if (!userTexts.length && !events.length) { this.queue.finishTurn(); continue; }
+        this.current = userTexts;
+        bus.changed('po');
         await this.turn(userTexts, events);
+        this.current = [];
+        this.queue.finishTurn();
+        bus.changed('po');
       }
     } finally { this.running = false; }
   }
@@ -239,7 +292,20 @@ export class PoAgent {
         allowedTools: ['Read', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', ...PO_TOOL_NAMES, ...(ext?.allowed ?? [])], additionalDirectories: [...projects.map((p) => p.path), cfg.uploadsDir], writableRoots: [this.workDir()],
         blockedPatterns: [...PO_GIT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY,
         mcpServers: { hivelane: poMcpServer(impl), ...(ext?.servers ?? {}) }, toolsImpl: impl, settingSources: [], resume, env: bound?.env, label: 'PO', priority: 'urgent', standing: true,
+        // 「지금 작업에 반영」: 다음 도구 경계에 사용자 직접 지시로 끼워 전달
+        injectContext: () => {
+          const xs = this.queue.takeInject();
+          if (!xs.length) return null;
+          bus.changed('po');
+          return `사용자 직접 지시(진행 중 추가 — 멈추지 말고 지금 작업에 반영해 계속하라):\n${xs.map((x) => `- ${forAgent(cfg, x.text)}`).join('\n')}`;
+        },
       }, handle);
+      if (this.firstInterrupt) {
+        this.firstInterrupt = false;
+        const r = this.queue.resume();
+        this.chat({ role: 'event', body: st('⏸ 먼저 처리할 메시지가 있어 지금 하던 일을 잠시 멈춤{rest}', { rest: r ? ` · ${st('끝나면 이어서 합니다')}` : '' }), tone: 'info' });
+        return;
+      }
       if (this.cancelled) {
         this.cancelled = false;
         this.chat({ role: 'event', body: st('사용자가 총괄 응답을 취소함'), tone: 'info' });
@@ -355,8 +421,9 @@ export class PoAgent {
 
   /** 사용자가 진행 중인 총괄 응답을 취소: 대기 중인 메시지도 버린다. 돌고 있지 않으면 false. */
   async cancel(): Promise<boolean> {
-    const had = this.busy || this.jobs.length > 0;
-    this.jobs = this.jobs.filter((j) => j.kind === 'events');
+    const had = this.busy || this.queue.hasQueued();
+    this.queue.cancelAll();
+    bus.changed('po');
     if (!this.handle) return had;
     this.cancelled = true;
     await this.handle.interrupt();

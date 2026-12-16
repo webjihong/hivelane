@@ -1659,3 +1659,36 @@ body.tf-moving, body.tf-moving * { cursor: grabbing !important; user-select: non
 .pop-tab .pop-tab-x { padding: 3px 6px 3px 0; color: var(--muted); }
 
 .pop-cant { display: flex; flex-direction: column; gap: 8px; padding: 16px; color: var(--fg); }
+
+/* 총괄 대기열 · 입력창 위 고정 영역 */
+.chat-dock { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 6px 16px 0; border-top: 1px solid var(--line); background: var(--bg); max-height: 45vh; overflow: auto; }
+.chat-dock .ta-card { max-width: none; margin: 0; }
+.qbar { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 4px 8px; font-size: 13px; }
+.qbar-h { all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 0; }
+.qbar-h:focus-visible { outline: 2px solid var(--accent); border-radius: 6px; }
+.qbar-peek { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qbar-tog { margin-left: auto; color: var(--muted); }
+.qbar-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: calc(3 * 34px + 8px); overflow: auto; }
+.qbar-it { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 2px 4px; border-radius: 8px; }
+.qbar-it:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.qbar-it.drag { opacity: .5; }
+.qbar-n { flex: none; width: 1.6em; height: 1.6em; border-radius: 50%; display: grid; place-items: center; font-size: 11px; background: color-mix(in srgb, var(--fg) 10%, transparent); cursor: grab; }
+.qbar-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qbar-mode { margin-left: 6px; font-style: normal; font-size: 11px; color: var(--accent); }
+.qbar-acts { flex: none; display: flex; gap: 4px; }
+.qbar-acts .btn.sm { padding: 1px 6px; font-size: 12px; }
+.qbar-edit { flex: 1; display: flex; gap: 6px; align-items: flex-start; }
+.qbar-edit textarea { flex: 1; font: inherit; font-size: 13px; }
+.qbar-resume { display: flex; align-items: center; gap: 8px; color: var(--warn, #b7791f); }
+.q-badge { display: inline-block; margin-top: 4px; font-size: 11px; opacity: .85; }
+.c.user .q-badge { color: inherit; }
+.q-flash { outline: 2px solid var(--accent); outline-offset: 2px; transition: outline-color .6s; }
+.ci-split { position: relative; display: inline-flex; }
+.ci-split .ci-send { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.ci-more { border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 0 8px; margin-left: 1px; }
+.ci-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; min-width: 230px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.ci-menu button { all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 6px; font-size: 13px; color: var(--fg); }
+.ci-menu button:hover, .ci-menu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.ci-menu kbd { margin-left: auto; font: 11px ui-monospace, Menlo, monospace; color: var(--muted); }
+.sb-badge.q { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--fg); }
+@media (max-width: 760px) { .chat-dock { padding: 4px 8px 0; max-height: 40vh; } .qbar-acts .btn.sm { padding: 1px 5px; } }

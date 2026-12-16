@@ -8,6 +8,7 @@ import { DEFAULT_ORG } from '../store.ts';
 import type { TerminalManager } from '../terminals.ts';
 import { PoAgent } from './agent.ts';
 import type { TermRun } from '../termRun.ts';
+import type { PoQueueView } from '../../shared/types.ts';
 
 type Deps = ConstructorParameters<typeof PoAgent>[0];
 
@@ -34,7 +35,8 @@ export class PoHub {
     return a;
   }
 
-  say(text: string, orgId?: string | null): void { this.get(orgId).say(text); }
+  say(text: string, orgId?: string | null, mode?: 'queue' | 'inject' | 'first'): void { this.get(orgId).say(text, mode); }
+  queueOf(orgId: string): PoQueueView | undefined { return this.agents.get(orgId)?.queue.view(); }
   cancel(orgId?: string | null): Promise<boolean> { return this.get(orgId).cancel(); }
 
   /** 어느 총괄이든 일하는 중인가(서버 재시작 판단용) */

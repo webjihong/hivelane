@@ -22,6 +22,8 @@ export const DEFAULTS: ShortcutDef[] = [
   { id: 'nav.switch', group: 'general', label: 'AI ↔ 터미널 전환', keys: ['Mod+J'] },
   { id: 'nav.settings', group: 'general', label: '설정 열기', keys: ['Mod+,'] },
   ...Array.from({ length: 9 }, (_, i) => ({ id: `org.${i + 1}`, group: 'ai' as const, label: `조직 ${i + 1}로 전환`, keys: [`Mod+${i + 1}`] })),
+  { id: 'chat.inject', group: 'ai', label: '생각 중에 보낼 때: 지금 작업에 반영', keys: ['Mod+Enter'] },
+  { id: 'chat.first', group: 'ai', label: '생각 중에 보낼 때: 멈추고 먼저 처리', keys: ['Mod+Shift+Enter'] },
   { id: 'team.next', group: 'ai', label: '다음 팀 채널', keys: ['Mod+Alt+↓'] },
   { id: 'team.prev', group: 'ai', label: '이전 팀 채널', keys: ['Mod+Alt+↑'] },
   { id: 'term.new', group: 'terminal', label: '새 터미널(같은 그룹)', keys: ['Mod+T'] },

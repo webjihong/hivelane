@@ -226,6 +226,13 @@ export default {
   '슈퍼 권한': 'super permission',
   '항상 허락': 'always allowed',
   '총괄 터미널 실행': 'Lead ran in terminal',
+  // 총괄 대기열
+  '대기 중이던 메시지를 취소함': 'Cancelled a queued message',
+  '멈췄던 일은 이어서 하지 않기로 함': 'Will not resume the paused work',
+  '▶ 멈췄던 일을 이어서 합니다': '▶ Resuming the paused work',
+  '⏸ 먼저 처리할 메시지가 있어 지금 하던 일을 잠시 멈춤{rest}': '⏸ Paused the current work to handle a message first{rest}',
+  '끝나면 이어서 합니다': 'will resume afterwards',
+  '이미 처리됐거나 없는 메시지입니다': 'This message was already handled or does not exist',
   // 비용 증분 기록·재계산
   '누적': 'total',
   '비용 기록을 다시 계산했습니다: 이 조직 ${old} → ${new}. 예전엔 턴마다 세션 누적액을 통째로 더해 비용이 부풀어 있었습니다(이제 새로 쓴 만큼만 더함). 원래 값은 보관돼 있어 되돌릴 수 있습니다.': 'Costs were recalculated: this organization ${old} → ${new}. Previously each turn added the whole session running total again, inflating costs (now only the new spend is added). The original values are kept and can be restored.',
