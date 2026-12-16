@@ -13,6 +13,9 @@ if (location.protocol === 'file:') {
     setLang: (lang) => ipcRenderer.invoke('hl:setLang', lang),
     binaries: () => ipcRenderer.invoke('hl:binaries'),
     binariesRetry: (name) => ipcRenderer.invoke('hl:binariesRetry', name),
+    // 떠 있는 창이 서버에 못 붙었을 때 안내 화면(pop-error.html)
+    popRetry: () => ipcRenderer.invoke('hl:popRetry'),
+    popClose: () => ipcRenderer.invoke('hl:popClose'),
   });
 }
 
@@ -32,5 +35,6 @@ if (location.protocol === 'http:' && location.hostname === '127.0.0.1') {
     popReopen: (on) => ipcRenderer.invoke('hl:popReopen', on),
     onPops: (cb) => { const f = (_e, keys) => cb(keys); ipcRenderer.on('hl:pops', f); return () => ipcRenderer.removeListener('hl:pops', f); },
     onRun: (cb) => { const f = (_e, run) => cb(run); ipcRenderer.on('hl:addRun', f); return () => ipcRenderer.removeListener('hl:addRun', f); },
+    onPopFallback: (cb) => { const f = (_e, key) => cb(key); ipcRenderer.on('hl:popFallback', f); return () => ipcRenderer.removeListener('hl:popFallback', f); },
   });
 }

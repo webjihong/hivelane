@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
 import { PopApp } from './PopApp.tsx';
 import { popMode } from './desktop.ts';
+import { freshURL } from './reloadUrl.ts';
 import { connect, refreshChat, refreshState } from './store.ts';
 import { applyPrefs, loadPrefs } from './themes.ts';
 import { installPullToRefresh } from './pull.ts';
@@ -50,7 +51,7 @@ async function checkBuild(): Promise<void> {
     const j = await (await fetch('/api/health', { cache: 'no-store' })).json() as { build?: string | null };
     if (!j.build || j.build === myBuild || sessionStorage.getItem('hl-reload-for') === j.build) return;
     sessionStorage.setItem('hl-reload-for', j.build);
-    location.replace(`/?b=${encodeURIComponent(j.build.replace(/^.*index-|\.js$/g, ''))}${location.hash}`);
+    location.replace(freshURL(location.search, location.hash, 'b', j.build.replace(/^.*index-|\.js$/g, '')));
   } catch { /* 서버 재시작 중이면 다음에 */ }
 }
 document.addEventListener('visibilitychange', () => void checkBuild());

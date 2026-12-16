@@ -341,12 +341,65 @@ function openPop(key, opts = {}) {
   w.on('moved', () => savePop(key)); w.on('resized', () => savePop(key));
   w.on('closed', () => { pops.delete(key); notifyPops(); if (!quitting) { const p = readPops(); p.open = (p.open ?? []).filter((k) => k !== key); writePops(p); } });
   w.once('ready-to-show', () => { w.showInactive(); if (!opts.background) w.focus(); });
+  guardPop(key, w);
   pops.set(key, w);
   notifyPops();
   void w.loadURL(popURL(key));
   const p = readPops(); p.open = [...new Set([...(p.open ?? []), key])]; writePops(p);
   return w;
 }
+/**
+ * 떠 있는 창이 언제나 「그 터미널/실행 패널 전용 화면」이게:
+ * - 주소에서 ?pop= 이 빠진 채 이동하면(옛 화면의 새로 불러오기 등) 전용 주소로 되돌린다(1분에 3번까지)
+ * - 서버에 못 붙으면(재시작·꺼짐) 앱 전체 화면 대신 안내(pop-error.html)를 보여 주고, 서버가 돌아오면 저절로 다시 연다
+ * - 터미널 창이 12초 안에 「전용 화면으로 떴다」(popReady)를 알리지 않으면 옛 화면(서버) → 창을 닫고 메인 창의 앱 안 떠 있는 창으로 대신
+ */
+/** @type {Set<string>} */ const popReadyKeys = new Set();
+function guardPop(key, w) {
+  let fixes = []; let waitTimer = null; let readyTimer = null;
+  const wc = w.webContents;
+  const stop = () => { if (waitTimer) clearInterval(waitTimer); if (readyTimer) clearTimeout(readyTimer); waitTimer = readyTimer = null; };
+  const showError = () => {
+    if (w.isDestroyed()) return;
+    void w.loadFile(join(HERE, 'pop-error.html'), { query: { lang: LANG } });
+    if (waitTimer) return;
+    waitTimer = setInterval(async () => { if (w.isDestroyed()) return stop(); if (await healthy()) { clearInterval(waitTimer); waitTimer = null; void w.loadURL(popURL(key)); } }, 2000);
+  };
+  wc.on('did-navigate', (_e, url) => {
+    if (!url.startsWith(BASE)) return;
+    if (!/[?&]pop=/.test(url)) {
+      const now = Date.now(); fixes = fixes.filter((t) => now - t < 60_000);
+      if (fixes.length < 3) { fixes.push(now); void w.loadURL(popURL(key)); } else showError();
+      return;
+    }
+    // 터미널 창: 전용 화면이 떴는지 확인(옛 서버 화면에는 PopApp 이 없음)
+    if (key.startsWith('term:')) {
+      popReadyKeys.delete(key);
+      if (readyTimer) clearTimeout(readyTimer);
+      readyTimer = setTimeout(() => { readyTimer = null; if (!w.isDestroyed() && !popReadyKeys.has(key)) popFallback(key); }, 12_000);
+    }
+  });
+  wc.on('did-fail-load', (_e, code, _desc, url, isMain) => { if (isMain && code !== -3 && String(url).startsWith(BASE)) showError(); });
+  w.on('closed', stop);
+}
+/** 앱 시작 때 지난번 터미널 창 다시 열기 — 서버를 최대 2분 기다리고, 이제 없는 터미널은 열지 않고 목록에서 지운다 */
+async function restorePops() {
+  if (!(await waitHealthy(120_000))) return;
+  let alive = null;
+  try { const r = await fetch(`${BASE}/api/state`, { signal: AbortSignal.timeout(5000) }); if (r.ok) { const j = await r.json(); if (j.terminals?.terminals) alive = new Set(j.terminals.terminals.map((t) => t.id)); } } catch { /* 모르면 그대로 연다 */ }
+  const p = readPops();
+  const keep = (p.open ?? []).filter((k) => !k.startsWith('term:') || !alive || alive.has(k.slice(5)));
+  if (keep.length !== (p.open ?? []).length) { p.open = keep; writePops(p); }
+  for (const k of keep) if (k.startsWith('term:')) openPop(k, { background: true });
+}
+/** 옛 서버 화면이라 독립 창을 못 그림 → 창을 닫고 메인 창에 「앱 안 떠 있는 창으로」 */
+function popFallback(key) {
+  const w = pops.get(key);
+  if (w && !w.isDestroyed()) w.close();
+  if (win && !win.isDestroyed()) win.webContents.send('hl:popFallback', key);
+}
+ipcMain.handle('hl:popRetry', (e) => { const k = popKeyOf(e); const w = k ? pops.get(k) : null; if (w && !w.isDestroyed()) void w.loadURL(popURL(k)); });
+
 /** 메인 창에 지금 떠 있는 창 목록(터미널 화면이 그 칸을 「떠 있는 창에서 보는 중」으로 — 두 곳에서 크기 다툼 없게) */
 function notifyPops() { if (win && !win.isDestroyed()) win.webContents.send('hl:pops', [...pops.keys()]); }
 /** 메인 창이 앞으로 오면 떠 있는 창을 그 위로(「Hivelane 위에」) */
@@ -361,7 +414,7 @@ ipcMain.handle('hl:popRun', (_e, runId, name) => {
   else { pendingRuns.push(run); openPop('runs', { title: L('실행 패널', 'Run panel'), background: true }); }
   return true;
 });
-ipcMain.handle('hl:popReady', (e) => { const k = popKeyOf(e); if (k === 'runs') { const r = pendingRuns; pendingRuns = []; return r; } return []; });
+ipcMain.handle('hl:popReady', (e) => { const k = popKeyOf(e); if (k) popReadyKeys.add(k); if (k === 'runs') { const r = pendingRuns; pendingRuns = []; return r; } return []; });
 ipcMain.handle('hl:popCloseKey', (_e, key) => { const w = pops.get(String(key)); if (w && !w.isDestroyed()) w.close(); });
 ipcMain.handle('hl:popClose', (e) => { const k = popKeyOf(e); if (k) pops.get(k)?.close(); });
 ipcMain.handle('hl:popDock', async (e, hash) => { const k = popKeyOf(e); if (k) pops.get(k)?.close(); if (typeof hash === 'string' && hash.startsWith('#')) await openAt(hash); });
@@ -403,7 +456,7 @@ app.whenReady().then(async () => {
   setInterval(() => void refreshTray(), 5000);
   await openMain();
   // 지난번에 열려 있던 떠 있는 창을 같은 자리에 다시(설정으로 끔 · 실행 패널은 지난 실행을 보여 줄 게 없으니 빼고)
-  if (readPops().reopen !== false && (await healthy())) for (const k of readPops().open ?? []) if (k.startsWith('term:')) openPop(k, { background: true });
+  if (readPops().reopen !== false && (readPops().open ?? []).some((k) => k.startsWith('term:'))) void restorePops();
   // 점검용: HIVELANE_CAPTURE=파일.png 이면 창을 찍어 저장하고 끝낸다(화면 확인 자동화)
   if (process.env.HIVELANE_CAPTURE) {
     await sleep(Number(process.env.HIVELANE_CAPTURE_WAIT ?? 4000));

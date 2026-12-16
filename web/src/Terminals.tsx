@@ -276,6 +276,8 @@ export function TermPane({ id }: { id: string }) {
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<'connecting' | 'open' | 'closed' | 'exited'>('connecting');
   const [retry, setRetry] = useState(0);
+  /** 끊긴 뒤 저절로 다시 붙기(서버 재시작 등) — 몇 번째 시도인지(붙으면 0) */
+  const tries = useRef(0);
   const [xterm, setXterm] = useState<Terminal | null>(null);
   const [searching, setSearching] = useState(false);
 
@@ -293,16 +295,25 @@ export function TermPane({ id }: { id: string }) {
     try { fit.fit(); } catch { /* 숨겨진 상태 */ }
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/terminals/ws?id=${encodeURIComponent(id)}`);
     let exited = false;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const send = (m: unknown) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
     const sendSize = () => { try { fit.fit(); } catch { /* 무시 */ } send({ t: 'r', c: term.cols, r: term.rows }); };
-    ws.onopen = () => { setState('open'); sendSize(); term.focus(); };
+    ws.onopen = () => { tries.current = 0; setState('open'); sendSize(); term.focus(); };
     ws.onmessage = (ev) => {
       let m: { t: string; d?: string; code?: number };
       try { m = JSON.parse(String(ev.data)); } catch { return; }
       if (m.t === 'o' && m.d) term.write(m.d);
       else if (m.t === 'x') { exited = true; setState('exited'); term.write(`\r\n\x1b[2m[${t('프로세스가 끝났습니다 (코드 {code})', { code: m.code ?? 0 })}]\x1b[0m\r\n`); }
     };
-    ws.onclose = () => { if (!exited) setState('closed'); };
+    ws.onclose = () => {
+      if (exited || disposed) return;
+      setState('closed');
+      // 1·2·4초 … 최대 5초 간격으로 다시 붙는다(터미널 세션은 서버 tmux 에 그대로 있음)
+      const wait = Math.min(5000, 1000 * 2 ** Math.min(tries.current, 3));
+      tries.current += 1;
+      timer = setTimeout(() => setRetry((n) => n + 1), wait);
+    };
     // 입력: 동시 입력이 켜져 있으면 대상 칸 모두에(termTools.fanOut)
     const dataSub = term.onData((d) => fanOut(id, d));
     panes.set(id, { send: (d) => send({ t: 'i', d }), term, openSearch: () => setSearching(true) });
@@ -323,12 +334,12 @@ export function TermPane({ id }: { id: string }) {
     const ro = new ResizeObserver(() => sendSize());
     ro.observe(el);
     try { localStorage.setItem(LAST, id); } catch { /* 저장 안 됨 */ }
-    return () => { el.removeEventListener('mouseup', onMouseUp); ro.disconnect(); dataSub.dispose(); ws.close(); if (panes.get(id)?.term === term) panes.delete(id); setXterm(null); term.dispose(); };
+    return () => { disposed = true; if (timer) clearTimeout(timer); el.removeEventListener('mouseup', onMouseUp); ro.disconnect(); dataSub.dispose(); ws.close(); if (panes.get(id)?.term === term) panes.delete(id); setXterm(null); term.dispose(); };
   }, [id, retry]);
 
   return (
     <div className="tm-pane">
-      {state === 'closed' && <div className="tm-banner">{t('연결이 끊겼습니다.')} <button type="button" className="link-btn" onClick={() => { setState('connecting'); setRetry((n) => n + 1); }}>{t('다시 연결')}</button></div>}
+      {state === 'closed' && <div className="tm-banner">{t('연결이 끊겼습니다 — 다시 연결하는 중…')} <button type="button" className="link-btn" onClick={() => { tries.current = 0; setState('connecting'); setRetry((n) => n + 1); }}>{t('지금 다시 연결')}</button></div>}
       {searching && xterm && <SearchBar term={xterm} onClose={() => setSearching(false)} />}
       <div ref={host} className="tm-xterm" />
     </div>

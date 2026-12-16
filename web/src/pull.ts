@@ -4,6 +4,7 @@
  * 새로고침은 주소 뒤에 값을 붙여 크롬이 예전에 받아 둔 화면 파일을 쓰지 않게 한다.
  */
 import { t } from './i18n.ts';
+import { freshURL } from './reloadUrl.ts';
 
 const THRESHOLD = 80;
 
@@ -16,7 +17,7 @@ function scrollParent(el: Element | null): HTMLElement | null {
 }
 
 export function freshReload(): void {
-  location.replace(`/?r=${Date.now().toString(36)}${location.hash}`);
+  location.replace(freshURL(location.search, location.hash, 'r', Date.now().toString(36)));
 }
 
 export function installPullToRefresh(): void {

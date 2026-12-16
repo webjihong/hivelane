@@ -31,10 +31,13 @@ const init = (): FloatWin[] => {
   return s.open.map((id, i) => ({ id, ...(s.geo[id] ?? { right: 24 + i * 24, bottom: 80 + i * 24, ...DEF }), z: ++zTop, min: s.min.includes(id) }));
 };
 export const floats = box<FloatWin[]>(typeof localStorage === 'undefined' ? [] : init());
+// 맥 앱이 독립 창을 못 그렸다고 알리면(서버 화면이 옛 버전) 이번 실행 동안은 앱 안 떠 있는 창으로
+if (desktop && !popMode) desktop.onPopFallback?.((key) => { osPopOff = true; if (key.startsWith('term:')) floatTerm(key.slice(5)); });
 const set = (fn: (l: FloatWin[]) => FloatWin[]) => { const next = fn(floats.get()); floats.set(next); persist(next); };
 
 /** 맥 앱이면 독립 OS 창, 아니면(브라우저) 앱 안 떠 있는 창 */
-const osPop = (): boolean => !!desktop && !popMode;
+let osPopOff = false;
+const osPop = (): boolean => !!desktop && !popMode && !osPopOff;
 const nameOf = (id: string) => snapshot.get()?.terminals?.terminals.find((x) => x.id === id)?.name ?? 'Terminal';
 export const isFloating = (id: string | undefined): boolean => !!id && (floats.get().some((f) => f.id === id) || poppedTerms.get().has(id));
 /** 띄우기(이미 떠 있으면 앞으로·펼치기) — 예전 위치·크기를 기억 */

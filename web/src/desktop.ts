@@ -16,6 +16,8 @@ interface Bridge {
   popReopen(on: boolean): Promise<boolean>;
   onRun(cb: (r: { id: number; name: string }) => void): () => void;
   onPops(cb: (keys: string[]) => void): () => void;
+  /** 독립 창을 못 그렸음(옛 서버 화면) → 앱 안 떠 있는 창으로(이 기능 전 맥 앱에는 없음) */
+  onPopFallback?(cb: (key: string) => void): () => void;
 }
 const bridge = (): Bridge | null => { const d = (globalThis as { hlDesktop?: Partial<Bridge> }).hlDesktop; return d?.popTerm ? (d as Bridge) : null; };
 export const desktop = bridge();

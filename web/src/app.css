@@ -1651,3 +1651,5 @@ body.tf-moving, body.tf-moving * { cursor: grabbing !important; user-select: non
 .pop-tab.on { background: var(--accent-soft); }
 .pop-tab button { all: unset; cursor: pointer; padding: 3px 8px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
 .pop-tab .pop-tab-x { padding: 3px 6px 3px 0; color: var(--muted); }
+
+.pop-cant { display: flex; flex-direction: column; gap: 8px; padding: 16px; color: var(--fg); }

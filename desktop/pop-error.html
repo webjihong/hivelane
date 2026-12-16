@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Hivelane</title>
+<style>
+  body { margin: 0; background: #14191d; color: #dde3e8; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; -webkit-user-select: none; }
+  .h { height: 34px; -webkit-app-region: drag; border-bottom: 1px solid #2a343c; }
+  main { padding: 18px 20px; display: flex; flex-direction: column; gap: 8px; }
+  .muted { color: #8b98a3; }
+  .row { display: flex; gap: 8px; margin-top: 6px; }
+  button { font: inherit; border: 1px solid #3a4a55; background: #1d252b; color: #dde3e8; border-radius: 7px; padding: 5px 12px; cursor: pointer; }
+  .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid #3a4a55; border-top-color: #f2b33d; border-radius: 50%; animation: s 1s linear infinite; vertical-align: -1px; margin-right: 6px; }
+  @keyframes s { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="h"></div>
+<main>
+  <b id="t">This window can’t be opened right now</b>
+  <span class="muted" id="d">Can’t reach the Hivelane server (it may be restarting). It reconnects automatically when the server is back.</span>
+  <span class="muted"><span class="spin"></span><span id="w">Waiting for the server…</span></span>
+  <div class="row"><button id="retry">Retry</button><button id="close">Close</button></div>
+</main>
+<script>
+  // 떠 있는 OS 창이 서버에 붙지 못했을 때(재시작·꺼짐) — 앱 전체 화면 대신 이 안내. 서버가 돌아오면 맥 앱이 원래 화면으로 다시 연다.
+  if (new URLSearchParams(location.search).get('lang') === 'ko') {
+    document.documentElement.lang = 'ko';
+    document.getElementById('t').textContent = '지금은 이 창을 열 수 없습니다';
+    document.getElementById('d').textContent = 'Hivelane 서버에 연결할 수 없습니다(다시 시작하는 중일 수 있음). 서버가 돌아오면 저절로 다시 붙습니다.';
+    document.getElementById('w').textContent = '서버를 기다리는 중…';
+    document.getElementById('retry').textContent = '다시 시도';
+    document.getElementById('close').textContent = '닫기';
+  }
+  document.getElementById('retry').onclick = () => window.hl?.popRetry();
+  document.getElementById('close').onclick = () => window.hl?.popClose();
+</script>
+</body>
+</html>
