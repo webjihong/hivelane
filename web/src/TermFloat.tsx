@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import type { StateSnapshot, TerminalView } from '../../shared/types.ts';
 import { t } from './i18n.ts';
-import { ResizeHandles } from './Resizable.tsx';
+import { ResizeHandles, startMove, type Geo } from './Resizable.tsx';
 import { go, useBox } from './store.ts';
 import { closeFloat, fitWin, floats, focusFloat, minimizeFloat, moveFloat, pruneFloats, type FloatWin } from './termFloat.ts';
 import { TermPane } from './Terminals.tsx';
@@ -19,29 +19,15 @@ function Win({ f, v }: { f: FloatWin; v: TerminalView | undefined }) {
   useEffect(() => { const r = () => setVw({ w: window.innerWidth, h: window.innerHeight }); addEventListener('resize', r); return () => removeEventListener('resize', r); }, []);
   const g = fitWin(f, vw.w, vw.h);
   const focus = () => { focusFloat(f.id); setTimeout(() => panes.get(f.id)?.term.focus(), 0); };
-  // 머리 막대로 끌어 옮기기(오른쪽·아래 거리로 저장)
-  const startMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
-    e.preventDefault();
-    const el = e.currentTarget; el.setPointerCapture(e.pointerId);
-    const win = el.closest<HTMLElement>('.tf-win')!;
-    const sx = e.clientX; const sy = e.clientY; const r0 = g.right; const b0 = g.bottom;
-    let right = r0; let bottom = b0;
-    document.body.classList.add('tf-moving');
-    const move = (ev: PointerEvent) => {
-      right = Math.min(Math.max(0, r0 - (ev.clientX - sx)), window.innerWidth - g.w);
-      bottom = Math.min(Math.max(0, b0 - (ev.clientY - sy)), window.innerHeight - g.h);
-      win.style.right = `${right}px`; win.style.bottom = `${bottom}px`;
-    };
-    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); document.body.classList.remove('tf-moving'); moveFloat(f.id, { right: Math.round(right), bottom: Math.round(bottom) }); };
-    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
-  };
+  const winEl = (el: HTMLElement) => el.closest<HTMLElement>('.tf-win')!;
+  const geoOf = (el: HTMLElement): Geo => { const r = winEl(el).getBoundingClientRect(); return { right: Math.round(window.innerWidth - r.right), bottom: Math.round(window.innerHeight - r.bottom), w: Math.round(r.width), h: Math.round(r.height) }; };
+  const applyTo = (el: HTMLElement, x: Geo) => { const w = winEl(el); w.style.right = `${x.right}px`; w.style.bottom = `${x.bottom}px`; w.style.setProperty('--tf-w', `${x.w}px`); w.style.setProperty('--tf-h', `${x.h}px`); };
+  const ref = { el: null as HTMLElement | null };
   return (
     <div className="tf-win" data-term={f.id} style={{ right: g.right, bottom: g.bottom, zIndex: 80 + (f.z % 1000), ['--tf-w' as string]: `${g.w}px`, ['--tf-h' as string]: `${g.h}px` } as React.CSSProperties}
       onPointerDownCapture={() => { if (floats.get().reduce((m, x) => Math.max(m, x.z), 0) !== f.z) focusFloat(f.id); }} role="dialog" aria-label={t('떠 있는 터미널: {name}', { name: v?.name ?? f.id })}>
-      <ResizeHandles wVar="--tf-w" hVar="--tf-h" target={(h) => { const w = h.closest<HTMLElement>('.tf-win'); return w ? { varEl: w, box: w } : null; }}
-        onSave={(w, h) => moveFloat(f.id, { ...(w != null ? { w } : {}), ...(h != null ? { h } : {}) })} onReset={() => moveFloat(f.id, { w: 720, h: 420 })} />
-      <div className="tf-h" onPointerDown={startMove} onDoubleClick={() => minimizeFloat(f.id)} title={t('끌어서 옮기기 · 두 번 누르면 접기')}>
+      <ResizeHandles geo={() => geoOf(ref.el!)} apply={(x) => applyTo(ref.el!, x)} onSave={(x) => moveFloat(f.id, x)} onReset={() => moveFloat(f.id, { w: 720, h: 420 })} />
+      <div className="tf-h" ref={(el) => { ref.el = el; }} onPointerDown={(e) => startMove(e, () => geoOf(e.currentTarget), (x) => applyTo(ref.el!, x), (x) => moveFloat(f.id, { right: x.right, bottom: x.bottom }))} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('button')) minimizeFloat(f.id); }} title={t('끌어서 옮기기 · 두 번 누르면 접기')}>
         <span className={`tm-dot${v?.alive ? ' live' : ''}`} aria-hidden="true" />
         <b className="tf-name">{v?.name ?? f.id}</b>
         <span className="tf-kind">{kindLabel(v)}</span>

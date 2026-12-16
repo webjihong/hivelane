@@ -11,14 +11,26 @@ import { copyWithToast } from './copy.ts';
 import { t } from './i18n.ts';
 import { act, api, box, clock, go, onLive, refreshState, snapshot, toast, useBox } from './store.ts';
 import { sendTo } from './termTools.tsx';
-import { clampSize, ResizeHandles } from './Resizable.tsx';
+import { clampSize, fitGeo, ResizeHandles, startMove, type Geo } from './Resizable.tsx';
 
 /* ---------- 설정(이 기기) ---------- */
-export interface RunPrefs { collapseSec: number; fromList: boolean; /** 사용자가 끌어 정한 카드 너비·높이(px) · 없으면 너비는 화면 폭의 48%(640~960), 높이는 내용대로 */ width?: number | null; height?: number | null }
+export interface RunPrefs { collapseSec: number; fromList: boolean; /** 사용자가 끌어 정한 카드 너비·높이(px) · 없으면 너비는 화면 폭의 48%(640~960), 높이는 내용대로 */ width?: number | null; height?: number | null; /** 패널(쌓인 카드 묶음) 위치: 화면 오른쪽·아래에서의 거리 · 없으면 16·16 */ right?: number | null; bottom?: number | null }
 const PREF_KEY = 'hl.runpanel';
 export const runPrefs = box<RunPrefs>((() => { try { return { collapseSec: 5, fromList: false, ...(JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') as Partial<RunPrefs>) }; } catch { return { collapseSec: 5, fromList: false }; } })());
 /** 크기 초기화(기본 너비·내용 높이) */
-export const resetRunSize = (): void => { setRunPrefs({ width: null, height: null }); document.querySelectorAll<HTMLElement>('.rp').forEach((el) => { el.style.removeProperty('--rp-w'); el.style.removeProperty('--rp-h'); el.classList.remove('sized'); }); };
+export const resetRunSize = (): void => { setRunPrefs({ width: null, height: null, right: null, bottom: null }); document.querySelectorAll<HTMLElement>('.rp').forEach((el) => { el.style.removeProperty('--rp-w'); el.style.removeProperty('--rp-h'); el.style.removeProperty('right'); el.style.removeProperty('bottom'); el.classList.remove('sized'); }); };
+
+/** 카드 하나의 지오메트리: 위치·너비는 패널(묶음), 높이는 그 카드 */
+function cardGeo(card: HTMLElement): Geo {
+  const rp = card.closest<HTMLElement>('.rp')!;
+  const r = rp.getBoundingClientRect();
+  return { right: Math.round(window.innerWidth - r.right), bottom: Math.round(window.innerHeight - r.bottom), w: Math.round(r.width), h: Math.round(card.getBoundingClientRect().height) };
+}
+function applyGeo(card: HTMLElement, g: Geo, size: boolean): void {
+  const rp = card.closest<HTMLElement>('.rp')!;
+  rp.style.right = `${g.right}px`; rp.style.bottom = `${g.bottom}px`;
+  if (size) { rp.style.setProperty('--rp-w', `${g.w}px`); rp.style.setProperty('--rp-h', `${g.h}px`); rp.classList.add('sized'); }
+}
 export function setRunPrefs(p: Partial<RunPrefs>): void { const n = { ...runPrefs.get(), ...p }; runPrefs.set(n); try { localStorage.setItem(PREF_KEY, JSON.stringify(n)); } catch { /* 저장 안 됨 */ } }
 
 /* ---------- 열린 카드 ---------- */
@@ -77,6 +89,7 @@ function RunCard({ c }: { c: Card }) {
   const now = useBox(clock);
   const prefs = useBox(runPrefs);
   const pre = useRef<HTMLPreElement>(null);
+  const cardEl = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let alive = true;
     const load = () => api<ScriptRunView>(`/api/script-runs/${c.id}`).then((r) => { if (!alive) return; setRun(r); if (r.finished_at || !out) setOut(r.output ?? ''); }).catch(() => {});
@@ -103,10 +116,10 @@ function RunCard({ c }: { c: Card }) {
   const status = !run ? t('시작 중…') : run.waiting ? t('차례 기다림(무거운 명령)') : !done ? t('실행 중 {t}', { t: took }) : ok ? t('성공 · {t}', { t: took }) : run.exit_code === 130 ? t('멈춤 · {t}', { t: took }) : t('실패 · 코드 {code} · {t}', { code: String(run.exit_code), t: took });
   if (c.chip) return <button type="button" className={`rp-chip ${ok ? 'ok' : fail ? 'bad' : 'run'}`} onClick={() => patch(c.id, { chip: false })} title={t('펼치기')}>{ok ? '✓' : fail ? '✕' : '●'} {name} <span className="mono">{took}</span></button>;
   return (
-    <div className={`rp-card ${ok ? 'ok' : fail ? 'bad' : 'run'}${c.big ? ' big' : ''}`} role="status" aria-live="polite">
-      {!c.big && <ResizeHandles wVar="--rp-w" hVar="--rp-h" target={(h) => { const card = h.closest<HTMLElement>('.rp-card'); const rp = h.closest<HTMLElement>('.rp'); if (rp && !rp.classList.contains('sized')) rp.classList.add('sized'); return card && rp ? { varEl: rp, box: card } : null; }}
-        onSave={(w, hh) => setRunPrefs({ ...(w != null ? { width: w } : {}), ...(hh != null ? { height: hh } : {}) })} onReset={resetRunSize} />}
-      <div className="rp-h">
+    <div ref={cardEl} className={`rp-card ${ok ? 'ok' : fail ? 'bad' : 'run'}${c.big ? ' big' : ''}`} role="status" aria-live="polite">
+      {!c.big && <ResizeHandles geo={() => cardGeo(cardEl.current!)} apply={(g) => applyGeo(cardEl.current!, g, true)} onSave={(g) => setRunPrefs({ width: g.w, height: g.h, right: g.right, bottom: g.bottom })} onReset={resetRunSize} />}
+      <div className="rp-h" onPointerDown={(e) => { if (!c.big) startMove(e, () => cardGeo(cardEl.current!), (g) => applyGeo(cardEl.current!, g, false), (g) => setRunPrefs({ right: g.right, bottom: g.bottom })); }}
+        onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('button')) resetRunSize(); }} title={c.big ? undefined : t('끌어서 옮기기 · 두 번 누르면 기본 위치·크기')}>
         <span className={`rp-dot ${ok ? 'ok' : fail ? 'bad' : run?.waiting ? 'wait' : 'run'}`} aria-hidden="true">{ok ? '✓' : fail ? '✕' : ''}</span>
         <b className="rp-name" title={run?.command}>▶ {name}</b>
         <span className="rp-st">{status}</span>
@@ -171,11 +184,13 @@ export function RunPanel({ snap }: { snap: StateSnapshot }) {
   useEffect(() => { const f = () => setTick((n) => n + 1); addEventListener('resize', f); return () => removeEventListener('resize', f); }, []);
   const fit = clampSize(prefs0.width ?? null, prefs0.height ?? null);
   const prefs = { ...prefs0, width: fit.w, height: fit.h };
+  // 위치는 화면 안으로(창이 줄었을 때)
+  const pos = prefs0.right != null || prefs0.bottom != null ? fitGeo({ right: prefs0.right ?? 16, bottom: prefs0.bottom ?? 16, w: Math.min(fit.w ?? Math.max(640, Math.min(960, window.innerWidth * 0.48)), window.innerWidth * 0.9), h: Math.min(fit.h ?? 120, window.innerHeight * 0.85) }, window.innerWidth, window.innerHeight) : null;
   if (!list.length && !rec) return null;
   const chips = list.filter((c) => c.chip);
   const open = list.filter((c) => !c.chip);
   return (
-    <div className={`rp${prefs.height ? ' sized' : ''}`} aria-label={t('실행 패널')} style={{ ...(prefs.width ? { '--rp-w': `${prefs.width}px` } : {}), ...(prefs.height ? { '--rp-h': `${prefs.height}px` } : {}) } as React.CSSProperties}>
+    <div className={`rp${prefs.height ? ' sized' : ''}`} aria-label={t('실행 패널')} style={{ ...(prefs.width ? { '--rp-w': `${prefs.width}px` } : {}), ...(prefs.height ? { '--rp-h': `${prefs.height}px` } : {}), ...(pos ? { right: pos.right, bottom: pos.bottom } : {}) } as React.CSSProperties}>
       {rec && <Recent />}
       {open.map((c) => <RunCard key={c.id} c={c} />)}
       <div className="rp-chips">

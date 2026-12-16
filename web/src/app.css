@@ -1552,24 +1552,27 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin-left: 4p
 .kb-cols h3 { margin: 8px 0 4px; font-size: 13px; }
 .kb-row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 13px; border-bottom: 1px dashed var(--line); }
 /* 실행 패널(RunPanel.tsx) — 오른쪽 아래 카드 · 휴대폰은 아래 시트 */
-.rp { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: min(var(--rp-w, clamp(640px, 48vw, 960px)), 90vw, calc(100vw - 32px)); pointer-events: none; padding: 6px 0 0 6px; }
+.rp { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: min(var(--rp-w, clamp(640px, 48vw, 960px)), 90vw, calc(100vw - 32px)); pointer-events: none; padding: 6px; box-sizing: content-box; }
 .rp { max-height: calc(100vh - 32px); overflow-y: auto; overflow-x: visible; }
 .rp.sized .rp-card:not(.big) { height: min(var(--rp-h, auto), 85vh); }
 .rp.sized .rp-card:not(.big) .rp-out { flex: 1; max-height: none; min-height: 0; }
 .rp-card { position: relative; flex: none; }
 /* 크기 손잡이(Resizable.tsx): 왼쪽 가장자리 · 위쪽 가장자리 · 왼쪽 위 모서리 */
 .rz { position: absolute; z-index: 3; pointer-events: auto; }
-.rz-l { left: -4px; top: 10px; bottom: 0; width: 8px; cursor: ew-resize; }
-.rz-t { top: -4px; left: 10px; right: 0; height: 8px; cursor: ns-resize; }
-.rz-tl { left: -5px; top: -5px; width: 14px; height: 14px; cursor: nwse-resize; }
-.rz-l:hover { background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
-.rz-t:hover { background: linear-gradient(to bottom, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
-.rz-tl:hover { background: radial-gradient(circle at 6px 6px, var(--accent) 3px, transparent 4px); }
-body.rz-dragging-w, body.rz-dragging-w * { cursor: ew-resize !important; user-select: none; }
-body.rz-dragging-h, body.rz-dragging-h * { cursor: ns-resize !important; user-select: none; }
-body.rz-dragging-wh, body.rz-dragging-wh * { cursor: nwse-resize !important; user-select: none; }
+.rz-l { left: -4px; top: 10px; bottom: 10px; width: 8px; cursor: ew-resize; }
+.rz-r { right: -4px; top: 10px; bottom: 10px; width: 8px; cursor: ew-resize; }
+.rz-t { top: -4px; left: 10px; right: 10px; height: 8px; cursor: ns-resize; }
+.rz-b { bottom: -4px; left: 10px; right: 10px; height: 8px; cursor: ns-resize; }
+.rz-tl, .rz-tr, .rz-bl, .rz-br { width: 14px; height: 14px; }
+.rz-tl { left: -5px; top: -5px; cursor: nwse-resize; } .rz-br { right: -5px; bottom: -5px; cursor: nwse-resize; }
+.rz-tr { right: -5px; top: -5px; cursor: nesw-resize; } .rz-bl { left: -5px; bottom: -5px; cursor: nesw-resize; }
+.rz-l:hover, .rz-r:hover { background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
+.rz-t:hover, .rz-b:hover { background: linear-gradient(to bottom, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
+.rz-tl:hover, .rz-tr:hover, .rz-bl:hover, .rz-br:hover { background: radial-gradient(circle at center, var(--accent) 3px, transparent 4px); }
+body.rz-dragging, body.rz-dragging * { cursor: var(--drag-cursor, default) !important; user-select: none; }
+.rp-card:not(.big) > .rp-h { cursor: grab; user-select: none; }
 .rp > * { pointer-events: auto; }
-.rp-card, .rp-recent { width: 100%; background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); overflow: hidden; display: flex; flex-direction: column; }
+.rp-card, .rp-recent { width: 100%; background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); overflow: clip; overflow-clip-margin: 8px; display: flex; flex-direction: column; }
 .rp-card.ok { border-left-color: var(--good); } .rp-card.bad { border-left-color: var(--crit); }
 .rp-card.big { position: fixed; inset: 2vh 1.5vw; width: auto; z-index: 70; }
 .rp-h { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 13px; min-width: 0; }

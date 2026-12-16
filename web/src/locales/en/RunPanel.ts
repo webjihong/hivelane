@@ -1,5 +1,6 @@
 /** RunPanel.tsx */
 export default {
+  '끌어서 옮기기 · 두 번 누르면 기본 위치·크기': 'Drag to move · double-click for the default position and size',
   '끌어서 너비 조절 · 두 번 누르면 기본 너비': 'Drag to resize · double-click for the default width',
   '패널 너비 조절': 'Resize panel',
   '터미널 그룹이 없습니다 · 터미널 화면에서 그룹을 먼저 만드세요': 'No terminal group · create one on the terminal screen first',

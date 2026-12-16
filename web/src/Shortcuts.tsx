@@ -180,7 +180,7 @@ function RunPanelPrefs({ ro }: { ro: boolean }) {
       <h3>{t('실행 패널')}</h3>
       <div className="small muted">{t('명령 조각·스크립트를 단축키로 실행하면 지금 화면 오른쪽 아래(휴대폰은 아래 시트)에 실행 과정과 결과가 뜹니다 · 「최근 실행」은 ⇧⌘R')}</div>
       <label className="row small" style={{ gap: 6 }}>{t('성공하면 이 초 뒤 칩으로 접기(0 = 안 접음)')} <input type="number" min={0} max={600} value={p.collapseSec} disabled={ro} style={{ width: 70 }} onChange={(e) => setRunPrefs({ collapseSec: Math.max(0, Math.min(600, Math.round(Number(e.target.value) || 0))) })} /></label>
-      <div className="row small" style={{ gap: 8 }}>{t('카드 크기: {size}', { size: p.width || p.height ? `${p.width ? `${p.width}px` : t('기본 너비')} × ${p.height ? `${p.height}px` : t('내용 높이')}` : t('기본(화면 폭 48%)') })} <span className="muted">{t('카드 왼쪽·위 가장자리나 왼쪽 위 모서리를 끌어 바꿈')}</span>{!ro && (p.width || p.height) && <button className="btn" type="button" onClick={() => { resetRunSize(); toast(t('실행 패널 크기를 기본으로 되돌렸습니다'), 'good'); }}>{t('크기 초기화')}</button>}</div>
+      <div className="row small" style={{ gap: 8 }}>{t('카드 크기: {size}', { size: p.width || p.height ? `${p.width ? `${p.width}px` : t('기본 너비')} × ${p.height ? `${p.height}px` : t('내용 높이')}` : t('기본(화면 폭 48%)') })} <span className="muted">{t('카드 머리를 끌어 옮기고, 네 변·네 모서리를 끌어 크기를 바꿈')}</span>{!ro && (p.width || p.height || p.right != null || p.bottom != null) && <button className="btn" type="button" onClick={() => { resetRunSize(); toast(t('실행 패널 위치·크기를 기본으로 되돌렸습니다'), 'good'); }}>{t('위치·크기 초기화')}</button>}</div>
       <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={p.fromList} disabled={ro} onChange={(e) => setRunPrefs({ fromList: e.target.checked })} />{t('터미널의 명령 조각 목록에서 「바로 실행」 조각을 눌러도 실행 패널에서(끄면 지금 터미널에 입력)')}</label>
     </div>
   );
