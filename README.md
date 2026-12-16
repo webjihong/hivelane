@@ -129,6 +129,14 @@ The **Terminal** icon on the far left (under AI) opens a terminal that lives in 
 
 <img src="docs/images/en/terminal-split.png" alt="Three terminals of one group split side by side and top to bottom" width="900" />
 
+- **Float a terminal** (⧉ or ⇧⌘P): keep it visible on any screen. In the Mac app it's a real window you can put on another monitor, above Hivelane or above all apps (📌), back in the same place after a restart.
+- **Run panel**: run a snippet or script with a shortcut and watch it in a card over whatever you're looking at — live colored output, success/failure with the last error line, stop, run again, open in terminal, and **Recent runs** (⇧⌘R).
+- **Shortcuts** for almost everything (Settings › Shortcuts, ⌘/ for help), including a key per snippet or script.
+
+<img src="docs/images/en/run-panel.png" alt="Run panel cards over the Lead chat: a passed test run, a failed type check with its error line, a running dev server log" width="900" />
+
+<img src="docs/images/en/terminal-float.png" alt="A terminal floated over the Lead chat" width="900" />
+
 For details, see [User guide › Terminal](docs/GUIDE.md#10-terminal).
 
 ### 10. Organizations: one Lead per area of work
@@ -158,6 +166,8 @@ See [User guide › Settings](docs/GUIDE.md#7-settings).
 - **Image generation for teams**: teams can create icons, sprites and concept art with Codex on your Mac (ChatGPT subscription, no API key), saved straight into their work folder, with daily limits and a log per call. See [User guide › Image generation](docs/GUIDE.md#11-image-generation-codex).
 
   <img src="docs/images/en/image-gen.png" alt="Settings › Image generation (Codex): enable, limits, who can use it, recent images" width="900" />
+- **Attach documents**: PDF, text, CSV, JSON, code and Office files (docx, xlsx, pptx) go to the Lead or a team like images — paste, drop or the clip button.
+- **Smaller, safer backups**: uploads stream to your NAS or S3 at any size; cleanup patches and the search index are left out unless you turn them on.
 - **Chat tools**: ask a follow-up about any message or a selected part of it (**↩**), delete messages for good, including the AI's memory of them (🗑), and see what the Lead is doing, for how long and how much is left while it thinks.
 - **Token gauge per account**: the usage at the top belongs to the AI account used where you're looking. Hover to see all accounts.
 - **Updates**: Hivelane checks for new versions; Homebrew installs update with one **Update now** button.

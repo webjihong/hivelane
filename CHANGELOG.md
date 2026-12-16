@@ -5,6 +5,60 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3). The middle number goes up only for big features; smaller features, improvements and fixes go up the last number.
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.6.0 — 2026-12-16
+
+### Upgrade notes
+- **Restart the server after upgrading.** The run panel, document attachments, backup options and the new Lead activity card need the new server. Until then a yellow **Server restart needed** banner appears at the top and the new parts stay off.
+- **Separate windows for floating terminals and the run panel need this version of the Mac app.** Run `brew upgrade --cask hivelane`, or install the DMG. Older apps and browsers use in-app floating windows instead.
+- **Backups are smaller by default.**
+  - Worktree cleanup patches (`archive/`) and the semantic search index are no longer included. Turn them back on in Settings › Backup.
+  - The search index is rebuilt automatically after a restore.
+  - New cleanup patches leave out binaries, data folders and large files, and keep a list of what they left out.
+
+### Added
+- **Shortcuts:** a new Settings › Shortcuts screen lists every action, with search, change and reset.
+  - **Defaults:** ⌘/ for help, ⌘1–9 for organizations, ⇧⌘L for the Lead chat, ⌘J to switch AI ↔ terminal, ⌥⌘↓/↑ for team channels.
+  - **Terminal:** ⌘T new, ⌘D / ⇧⌘D split, ⇧⌘] / [ tabs, ⇧⌘W close, ⌘F search, ⇧⌘S snippets, ⇧⌘P float.
+  - **Snippets and scripts:** each one can get its own key.
+  - **Clashes:** you're warned, and the key moves to the new action.
+  - **Rules:** in text boxes and terminals only ⌘ combinations count, and Ctrl combinations always go to the shell.
+- **Type straight into the chat:** on the Lead chat or a team channel, any letter you type goes into the input box, even if you haven't clicked it.
+- **Run panel:** snippets and scripts started by shortcut show their progress and result in a card over the current screen.
+  - **Status:** running, waiting for a heavy-command slot, success, or failure with the exit code and the last error line highlighted.
+  - **Output:** live, with ANSI colours.
+  - **Buttons:** stop, enlarge, copy, open in terminal, run again.
+  - **Successes:** fold into a chip after a few seconds. **Failures:** stay open and notify you.
+  - **Placement:** move the card by its header and resize it from any edge or corner. Position and size are saved.
+  - **Recent runs (⇧⌘R):** reopen past output, even after a restart.
+  - **Interactive commands** (vim, ssh logins, REPLs …) open in a terminal tab instead.
+  - **Masking:** tokens and secrets in the output are hidden.
+- **Floating terminals:** ⧉ on a terminal, or ⇧⌘P, floats it.
+  - **Same session:** it stays usable on any screen and is the same tmux session, not a new shell.
+  - **In the Mac app:** it's a real window you can put anywhere, including other monitors. By default it stays above Hivelane; 📌 keeps it above all apps. Windows reopen in the same place after a restart.
+  - **Run panel in the Mac app:** one window with a tab per run.
+- **Document attachments:** attach PDF, text, CSV, JSON, code, docx, xlsx and pptx to the Lead or a team, by clip button, drag or paste.
+  - The Lead and teams read them directly. Office files also get a plain-text copy.
+  - Attachments are removed when you delete the message.
+- **Lead activity card:** while the Lead thinks you see one card with the elapsed time, what it's doing in plain words and the time left.
+  - A small timeline of its actions opens from the card.
+  - When the Lead answers, a line like "6 actions · 1m 12s" stays above the answer.
+- **Remote access guide:** a new chapter 13 (English and Korean) covers:
+  - phone setup from start to finish, and the owner account
+  - what works remotely, and troubleshooting
+  - Tailscale subnet routers and exit nodes, and a command cheat sheet
+  - A help link was added to Settings › Remote access.
+
+### Changed
+- **Backups stream to WebDAV and S3,** so file size no longer matters. Previously a backup over 2 GiB failed.
+- **Patch viewer:** shows which files were left out of a cleanup patch.
+
+### Fixed
+- **"e.steps is not iterable" screen error:** happened when the screen was rebuilt before the server restarted.
+  - The screen now reads server data defensively, and errors are contained to the part that failed.
+  - A server/screen version check shows the restart banner.
+  - A test catches data-shape changes made without a version bump.
+- **Huge patches:** a patch of several GB could break the patch viewer and the Lead's patch reading. Only the beginning is read now.
+
 ## 1.5.0 — 2026-12-15
 
 ### Upgrade notes
