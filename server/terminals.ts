@@ -433,7 +433,8 @@ export class TerminalManager {
     else if (l.tmux && this.tmux) {
       this.tmux.run(['send-keys', '-t', id, '-l', text]);
       if (enter) this.tmux.run(['send-keys', '-t', id, 'Enter']);
-    }
+    }    // 입력만 해 두면(총괄 terminal_type) 그 줄은 「치는 중」 — terminal_run 이 덮어쓰지 않게
+    this.typing.set(id, !enter && !!text);
   }
 
   /**
@@ -534,7 +535,29 @@ export class TerminalManager {
     return { ...l.view };
   }
 
-  write(id: string, data: string): void { this.get(id).pty?.write(data); }
+  /** 사람이 입력 줄에 글자를 친 채 Enter 를 안 눌렀는가(총괄 terminal_run 이 끼어들지 않게) */
+  private typing = new Map<string, boolean>();
+  write(id: string, data: string): void {
+    this.get(id).pty?.write(data);
+    // Enter·Ctrl+C·Ctrl+U(줄 지우기)·Ctrl+D 면 비었음 · 그 밖의 글자(화살표·마우스 같은 제어 순서 제외)면 치는 중
+    if (/[\r\x03\x15\x04]/.test(data)) this.typing.set(id, false);
+    else if (!data.startsWith('\x1b') && /[^\x00-\x1f\x7f]/.test(data)) this.typing.set(id, true);
+    else if (data === '\x7f' || data === '\b') { /* 지우기 — 끝까지 지웠는지는 몰라 그대로 */ }
+  }
+  isTyping(id: string): boolean { return this.typing.get(id) === true; }
+
+  /** 총괄 terminal_run 이 쓰는 터미널 쪽 길 */
+  termHost(): import('./termRun.ts').TermHost {
+    const gname = (gid: string) => this.groups().find((g) => g.id === gid)?.name ?? '';
+    return {
+      info: (id) => { const l = this.live.get(id); return l ? { id, name: l.view.name, kind: l.view.kind ?? 'local', target: l.view.target ?? null, cwd: l.view.cwd, alive: l.view.alive, groupName: gname(l.view.groupId) } : null; },
+      preset: (id) => { for (const g of this.groups()) { const it = (g.items ?? []).find((x) => x.id === id); if (it) return { id, groupId: g.id, name: it.name, kind: it.kind ?? 'local', target: it.target ?? null, cwd: it.cwd ? (isAbsolute(it.cwd) ? it.cwd : join(g.cwd, it.cwd)) : g.cwd, groupName: g.name }; } return null; },
+      open: async (presetId) => { const p = this.groups().find((g) => (g.items ?? []).some((x) => x.id === presetId)); if (!p) throw new TermError('저장된 항목이 없습니다', 404); return (await this.create({ groupId: p.id, presetId })).id; },
+      isTyping: (id) => this.isTyping(id),
+      typeInto: (id, text, enter) => { this.typeInto(id, text, enter); this.typing.set(id, false); },
+      readText: (id, n) => this.readText(id, n),
+    };
+  }
 
   resize(id: string, cols: number, rows: number): void {
     const l = this.get(id);

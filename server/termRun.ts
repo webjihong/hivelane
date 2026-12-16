@@ -1,0 +1,199 @@
+/**
+ * 총괄이 사용자 터미널에서 명령을 「허락받고」 실행하기(terminal_run).
+ * - 바로 실행하지 않고 허락 카드를 띄운다: 어느 터미널·서버(운영 강조)·폴더·명령 전체(비밀값 가림)·이유.
+ * - 선택지: 이번만 · 이 작업 동안 같은 명령 · 이 터미널에서 이 명령 항상 · 거절. 위험 명령은 「항상」 없음(매번).
+ * - 슈퍼 권한이면 돈 관련이 아닌 한 자동 — 단 운영 서버(SSH)는 슈퍼 권한이어도 매번(조직 설정 autoProdTerminal 로 풂),
+ *   「강제 push·영구 삭제 차단」(safeDestructive)이 켜져 있으면 위험 명령도 매번 묻는다.
+ * - 허락되면 그 터미널에 입력 + Enter, 끝 표시(종료 코드)가 나올 때까지 기다려 마지막 출력을 돌려준다(사용자 화면에도 그대로).
+ *   비밀번호·y/n 같은 입력을 기다리며 멈추면 「입력 대기 — 사용자가 직접」으로 돌려준다.
+ * - 사용자가 그 터미널 입력 줄에 무언가 치는 중이면 실행하지 않는다.
+ * - 감사 기록(permit_log kind 'terminal_run') + 총괄 대화 한 줄.
+ */
+import { randomBytes } from 'node:crypto';
+import type { McpApprovalView } from '../shared/types.ts';
+import { redactSecrets } from '../shared/stepTitle.ts';
+import type { Store } from './store.ts';
+import { superOf, isMoneyText } from './teams/superPerm.ts';
+import { newId, nowIso, truncate } from './util.ts';
+import { bus } from './bus.ts';
+import { st } from './i18n.ts';
+
+/** 터미널 쪽에서 필요한 것(TerminalManager 가 채움 · 테스트는 가짜) */
+export interface TermHost {
+  info(id: string): { id: string; name: string; kind: string; target: string | null; cwd: string; alive: boolean; groupName: string } | null;
+  preset(id: string): { id: string; groupId: string; name: string; kind: string; target: string | null; cwd: string; groupName: string } | null;
+  open(presetId: string): Promise<string>;
+  isTyping(id: string): boolean;
+  typeInto(id: string, text: string, enter: boolean): void;
+  readText(id: string, lines: number): string;
+}
+
+export type RunChoice = 'once' | 'session' | 'tool' | 'deny';
+export interface RunRequest { orgId: string; target: string; command: string; reason: string; session: string; timeoutSec?: number; lines?: number }
+export interface RunResult { status: 'done' | 'denied' | 'busy' | 'input' | 'timeout' | 'error'; text: string; code?: number | null }
+
+/** 되돌리기 어렵거나 서비스가 멈추는 명령 — 「항상 허락」 불가, 매번 묻는다 */
+const DANGER = [
+  /\brm\s+(-[a-zA-Z]*[rRf][a-zA-Z]*\s+)+/, // rm -rf · rm -r · rm -f
+  /\b(drop\s+(database|schema|table)|truncate(\s+table)?\s+\w|delete\s+from\s+\w+\s*(;|$))/i,
+  /\b(reboot|shutdown|halt|poweroff)\b/,
+  /\bkill(all)?\s+(-9|-KILL|-SIGKILL)\b/,
+  /\b(systemctl|service)\s+(\S+\s+)?(restart|stop|reload|disable|kill)\b|\b(service)\s+\S+\s+(restart|stop)\b/,
+  /\bgit\b[^|;&]*\bpush\b[^|;&]*(\s-f\b|--force|--delete|\s:\S)/,
+  /\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f)/,
+  /(^|[^>&2])>(?!>|&|\s*\/dev\/null)\s*[\w./~$]/, // > 로 덮어쓰기(>> · 2>&1 · > /dev/null 제외)
+  /\b(mkfs|dd\s+if=|fdisk|parted)\b/,
+  /\b(docker|podman)\s+(rm|rmi|system\s+prune|volume\s+rm)\b|\bkubectl\s+(delete|drain|scale)\b/,
+  /(deploy|release|publish)[^|;&]*(prod|production|운영)|\b(db:prod|prod:sync)\b|--prod\b/i,
+  /\bchmod\s+-R\b|\bchown\s+-R\b/,
+];
+export const isDangerous = (cmd: string): boolean => DANGER.some((re) => re.test(cmd));
+/** 운영 서버로 보이는 대상(이름·주소·그룹 이름) */
+export const isProdTarget = (...s: (string | null | undefined)[]): boolean => /(^|[^a-z])(prod|production|live|운영)([^a-z]|$)/i.test(s.filter(Boolean).join(' '));
+
+const GRANTS = (org: string) => `termrun:grants:${org}`;
+interface Grant { key: string; command: string; by: string; at: string }
+interface Pending { view: McpApprovalView; req: RunRequest; key: string; resolve: (c: RunChoice) => void }
+
+export class TermRun {
+  private pending = new Map<string, Pending>();
+  private sessions = new Map<string, Set<string>>();
+  constructor(private d: {
+    store: Store; host: () => TermHost | null;
+    /** 총괄 대화에 카드·한 줄 */ chat?: (orgId: string, m: { body: string; tone?: 'warn' | 'good'; links?: { label: string; href: string }[] }) => void;
+    /** 휴대폰 알림(사람만 답할 일) */ notify?: (orgId: string, title: string, body: string) => void;
+    sleep?: (ms: number) => Promise<void>; now?: () => number;
+  }) {}
+
+  list(orgId?: string): McpApprovalView[] { return [...this.pending.values()].map((p) => p.view).filter((v) => !orgId || v.org_id === orgId); }
+  has(id: string): boolean { return this.pending.has(id); }
+
+  /** 사람이 고른 것(카드 단추·묶음 답) — 위험 명령의 「항상」은 「이번만」으로 */
+  answer(id: string, choice0: string, by = '사용자'): boolean {
+    const p = this.pending.get(id);
+    if (!p) return false;
+    let c: RunChoice = choice0 === 'deny' || choice0 === 'deny_tool' ? 'deny' : choice0 === 'session' ? 'session' : choice0 === 'tool' || choice0 === 'auto' ? 'tool' : 'once';
+    if (p.view.cls === 'danger' && c !== 'deny') c = 'once';
+    this.pending.delete(id);
+    if (c === 'tool') {
+      const g = this.d.store.getKv<Grant[]>(GRANTS(p.req.orgId), []);
+      if (!g.some((x) => x.key === p.key && x.command === p.req.command.trim())) this.d.store.setKv(GRANTS(p.req.orgId), [...g, { key: p.key, command: p.req.command.trim(), by, at: nowIso() }]);
+    }
+    if (c === 'session') this.sess(p.req.session).add(`${p.key}\n${p.req.command.trim()}`);
+    p.resolve(c);
+    bus.changed('mcp');
+    return true;
+  }
+
+  private sess(k: string): Set<string> { let s = this.sessions.get(k); if (!s) { s = new Set(); this.sessions.set(k, s); if (this.sessions.size > 50) this.sessions.delete(this.sessions.keys().next().value!); } return s; }
+  /** 항상 허락 목록(설정 화면·테스트) */
+  grants(orgId: string): Grant[] { return this.d.store.getKv<Grant[]>(GRANTS(orgId), []); }
+  revoke(orgId: string, key: string, command: string): void { this.d.store.setKv(GRANTS(orgId), this.grants(orgId).filter((g) => !(g.key === key && g.command === command))); }
+
+  private audit(orgId: string, subject: string, decision: string, by: string, reason: string): void {
+    this.d.store.db.prepare('INSERT INTO permit_log (org_id, team_id, kind, subject, decision, by, reason, scope, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)')
+      .run(orgId, '-', 'terminal_run', truncate(redactSecrets(subject), 500), decision, by, truncate(redactSecrets(reason), 500), nowIso());
+  }
+
+  /** 허락 → 실행 → 결과. 허락이 안 나면 그 이유를 돌려준다 */
+  async run(req: RunRequest, signal?: AbortSignal): Promise<RunResult> {
+    const host = this.d.host();
+    if (!host) return { status: 'error', text: '터미널 기능이 없습니다.' };
+    const cmd = req.command.trim();
+    if (!cmd) return { status: 'error', text: '명령이 비었습니다.' };
+    if (/[\r\n]/.test(cmd)) return { status: 'error', text: '한 줄 명령만 실행할 수 있습니다(여러 단계는 && 로 잇거나 나눠서 요청).' };
+    if (!req.reason?.trim()) return { status: 'error', text: '이유(reason)를 적어야 허락 카드를 띄울 수 있습니다.' };
+    // 대상: 열린 터미널 또는 저장된 항목(허락 뒤 연다)
+    const open = host.info(req.target);
+    const pre = open ? null : host.preset(req.target);
+    if (!open && !pre) return { status: 'error', text: `터미널이 없습니다: ${req.target} (terminal_list 로 확인)` };
+    if (open && !open.alive) return { status: 'error', text: '끝난 터미널입니다. 새로 열어야 합니다.' };
+    const src = open ?? pre!;
+    const { kind, target, name, cwd, groupName: group } = src;
+    const key = kind === 'ssh' || kind === 'tunnel' ? `ssh:${target}` : `local:${cwd}`;
+    const prod = (kind === 'ssh' || kind === 'tunnel') && isProdTarget(name, target, group);
+    const danger = isDangerous(cmd);
+    const money = isMoneyText(cmd);
+    const where = kind === 'ssh' || kind === 'tunnel' ? `SSH ${target}${prod ? ` · ⚠ ${st('운영 서버')}` : ''}` : `${st('로컬')} · ${cwd}`;
+    const subject = `${name} (${where}) $ ${cmd}`;
+
+    // 허락: 항상 허락 · 이 작업 동안 · 슈퍼 권한 · 아니면 카드
+    let how: string | null = null;
+    const sup = superOf(this.d.store, req.orgId);
+    if (!danger && this.grants(req.orgId).some((g) => g.key === key && g.command === cmd)) how = 'always';
+    else if (!danger && this.sess(req.session).has(`${key}\n${cmd}`)) how = 'session';
+    else if (sup && !money && (!prod || sup.autoProdTerminal) && !(danger && sup.safeDestructive)) how = 'super';
+    if (!how) {
+      const id = newId('tr');
+      const view: McpApprovalView = {
+        id, org_id: req.orgId, team_id: null, who: 'po', service: 'terminal', label: `${name} · ${where}`, tool: 'terminal_run', cls: danger ? 'danger' : 'write',
+        preview: `${redactSecrets(cmd)}\n\n${st('이유')}: ${redactSecrets(req.reason.trim())}${danger ? `\n⚠ ${st('되돌리기 어렵거나 서비스가 멈출 수 있는 명령 — 매번 허락')}` : ''}${pre ? `\n${st('(이 항목은 아직 열려 있지 않음 — 허락하면 새 터미널로 연다)')}` : ''}`,
+        created_at: nowIso(), options: danger ? ['once', 'deny'] : ['once', 'session', 'tool', 'deny'],
+      };
+      const choice = await new Promise<RunChoice>((resolve) => {
+        this.pending.set(id, { view, req, key, resolve });
+        signal?.addEventListener('abort', () => { if (this.pending.delete(id)) { bus.changed('mcp'); resolve('deny'); } }, { once: true });
+        bus.changed('mcp');
+        const opts = view.options!;
+        const L: Record<string, string> = { once: st('이번만 실행'), session: st('이 작업 동안 같은 명령 허락'), tool: st('이 터미널에서 이 명령 항상 허락'), deny: st('거절') };
+        this.d.chat?.(req.orgId, { tone: 'warn', body: `${st('총괄이 터미널 「{name}」({where})에서 명령을 실행하려 합니다{danger}. 허락할까요?', { name, where, danger: danger ? st(' (위험 명령)') : '' })}\n\n\`\`\`\n${redactSecrets(cmd)}\n\`\`\`\n${st('이유')}: ${redactSecrets(req.reason.trim())}`, links: opts.map((o) => ({ label: L[o]!, href: `action:mcp:${id}:${o}` })) });
+        this.d.notify?.(req.orgId, prod ? st('⚠ 운영 서버 명령 허락 필요') : st('터미널 명령 허락 필요'), `${name} · ${truncate(redactSecrets(cmd), 120)}`);
+      });
+      if (choice === 'deny') {
+        this.audit(req.orgId, subject, 'denied', '사용자', req.reason);
+        this.d.chat?.(req.orgId, { tone: 'warn', body: `${st('거절함')} · ${name} · ${truncate(redactSecrets(cmd), 160)}` });
+        return { status: 'denied', text: '사용자가 거절했습니다. 다른 방법을 찾거나 사용자에게 직접 실행을 부탁하세요.' };
+      }
+      how = choice === 'tool' ? 'approved-always' : choice === 'session' ? 'approved-session' : 'approved-once';
+    }
+
+    // 실행
+    let id = open?.id ?? null;
+    try { if (!id) { id = await host.open(pre!.id); await (this.d.sleep ?? sleep)(2500); } } catch (e) { return { status: 'error', text: `터미널을 열지 못했습니다: ${e instanceof Error ? e.message : String(e)}` }; }
+    if (host.isTyping(id)) {
+      this.audit(req.orgId, subject, `${how}-busy`, how === 'super' ? '슈퍼 권한' : '사용자', '사용자가 입력 중이라 실행 안 함');
+      return { status: 'busy', text: '사용자가 그 터미널 입력 줄에 무언가 치는 중이라 실행하지 않았다. 잠시 뒤 다시 요청하거나 사용자에게 물어라.' };
+    }
+    const r = await this.exec(host, id, cmd, req.timeoutSec ?? 120, req.lines ?? 60, signal);
+    this.audit(req.orgId, subject, how, how === 'super' ? '슈퍼 권한' : how === 'always' || how === 'session' ? '허락 기록' : '사용자', r.status === 'done' ? `exit ${r.code}` : r.status);
+    const res = r.status === 'done' ? `exit ${r.code}` : r.status === 'input' ? st('입력 대기(사용자가 직접)') : r.status === 'timeout' ? st('시간 제한(계속 실행 중)') : r.status === 'busy' ? st('사용자 입력 중이라 안 함') : r.status;
+    const via = how === 'super' ? ` · ${st('슈퍼 권한')}` : how === 'always' ? ` · ${st('항상 허락')}` : how === 'session' ? ` · ${st('이 작업 동안 허락')}` : '';
+    this.d.chat?.(req.orgId, { tone: r.status === 'done' && r.code === 0 ? 'good' : 'warn', body: `▶ ${st('총괄 터미널 실행')} · ${name} · \`${truncate(redactSecrets(cmd), 160)}\` → ${res}${via}` });
+    return r;
+  }
+
+  /** 입력 + Enter → 끝 표시([hl:<nonce>:<종료 코드>])까지 기다림 · 입력 대기 감지 · 시간 제한 */
+  async exec(host: TermHost, id: string, cmd: string, timeoutSec: number, lines: number, signal?: AbortSignal): Promise<RunResult> {
+    const nonce = randomBytes(3).toString('hex');
+    const tag = `[hl:${nonce}:`;
+    host.typeInto(id, `${cmd}; printf '\\n${tag}%s]\\n' $?`, true);
+    const wait = this.d.sleep ?? sleep;
+    const now = this.d.now ?? Date.now;
+    const until = now() + Math.max(5, Math.min(timeoutSec, 900)) * 1000;
+    let last = ''; let still = now();
+    const done = new RegExp(`\\[hl:${nonce}:(\\d+)\\]`);
+    for (;;) {
+      if (signal?.aborted) return { status: 'error', text: '멈췄습니다.' };
+      await wait(500);
+      const scr = host.readText(id, 2000);
+      const ls = scr.split('\n');
+      const echo = ls.map((l, i) => (l.includes(`${tag}%s]`) ? i : -1)).filter((i) => i >= 0).pop() ?? -1;
+      const endIdx = ls.findIndex((l, i) => i > echo && done.test(l));
+      if (endIdx >= 0) {
+        const code = Number(ls[endIdx]!.match(done)![1]);
+        const out = ls.slice(echo + 1, endIdx).join('\n').replace(/\n+$/, '');
+        return { status: 'done', code, text: `exit ${code}\n${tail(out, lines) || '(출력 없음)'}` };
+      }
+      if (scr !== last) { last = scr; still = now(); }
+      const body = echo >= 0 ? ls.slice(echo + 1).join('\n') : scr;
+      const lastLine = body.split('\n').map((x) => x.trim()).filter(Boolean).pop() ?? '';
+      if (now() - still > 4000 && /(password|passphrase|암호|비밀번호|\(y\/n\)|\[y\/n\]|yes\/no|\(yes\/no|continue\?|계속하시겠|press .*(key|enter)|otp|verification code|인증 ?번호)[^\n]{0,30}$/i.test(lastLine)) {
+        return { status: 'input', text: `입력 대기 — 사용자가 직접 입력해야 한다(비밀번호·확인 등). 마지막 화면:\n${tail(body, 15)}` };
+      }
+      if (now() > until) return { status: 'timeout', text: `시간 제한(${timeoutSec}초)까지 끝나지 않았다 — 터미널에서 계속 실행 중. 지금까지 출력:\n${tail(body, lines)}` };
+    }
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const tail = (s: string, n: number): string => { const t = s.split('\n').slice(-Math.max(1, Math.min(n, 400))).join('\n'); return redactSecrets(t.length > 8000 ? t.slice(-8000) : t); };

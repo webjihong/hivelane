@@ -109,4 +109,6 @@ export default {
   "더 보기": "More",
   "접기": "Collapse",
   "복사": "Copy",
+  '운영 서버(SSH) 터미널에서 총괄이 실행하는 명령도 묻지 않기(기본: 슈퍼 권한이어도 매번 허락)': 'Also skip asking for commands the Lead runs in production (SSH) terminals (default: ask every time, even with super permission)',
+  '「돈 빼고 전부」를 원하면 위 두 칸을 끄세요. 끄면 그 행동도 묻지 않고 실행됩니다.': 'For “everything except money”, turn off the two boxes above. Those actions then run without asking.',
 } as Record<string, string>;

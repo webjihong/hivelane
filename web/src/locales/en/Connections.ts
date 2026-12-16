@@ -160,4 +160,7 @@ export default {
   "모두 거절": "Deny all",
   "이 연결 전체 항상 허락(위험 제외)": "Always allow this connection (except risky)",
   "조직마다 따로 · 「연결 전체 항상 허락」도 위험 항목(결제·배포·SQL·삭제·임의 실행)은 매번 묻습니다 · 되돌리면 다음부터 다시 묻습니다": "Per organization · even “Always allow this connection” still asks every time for risky items (payments, deploys, SQL, deletes, running code) · revert to be asked again",
+  '이번만 실행': 'Run this once',
+  '이 작업 동안 같은 명령 허락': 'Allow this command for this task',
+  '이 터미널에서 이 명령 항상 허락': 'Always allow this command in this terminal',
 } as Record<string, string>;

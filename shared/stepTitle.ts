@@ -56,6 +56,7 @@ function hivelaneTitle(name: string, i: In, lang: Lang, names: StepNames): strin
     case 'forward_to_org': return ko ? `${s(i.org)} 조직에 전달` : `Forwarding to ${s(i.org)}`;
     case 'terminal_check': return ko ? `${term(s(i.target))}에서 점검: ${commandGist(s(i.command))}` : `Checking on ${term(s(i.target))}: ${commandGist(s(i.command))}`;
     case 'terminal_read': return ko ? `${term(s(i.terminal_id))} 읽기` : `Reading ${term(s(i.terminal_id))}`;
+    case 'terminal_run': return ko ? `${term(s(i.target))}에서 실행: ${commandGist(s(i.command))}` : `Running on ${term(s(i.target))}: ${commandGist(s(i.command))}`;
     case 'terminal_type': return ko ? `${term(s(i.terminal_id))}에 입력: ${commandGist(s(i.command))}` : `Typing in ${term(s(i.terminal_id))}: ${commandGist(s(i.command))}`;
     case 'scan_git_cleanup': case 'git_cleanup': { const p = s(i.project); return p ? `${toolLabel(`mcp__hivelane__${name}`)[lang]}: ${p}` : null; }
     case 'list_teams': { const st = s(i.state); return st ? (ko ? `팀 목록 보기: ${st}` : `Listing teams: ${st}`) : null; }
@@ -107,7 +108,7 @@ export function stepTitle(tool: string, input: unknown, lang: Lang = 'ko', names
 /** 펼쳐 볼 원문(짧게·비밀값 가림) — Bash·터미널 명령만 */
 export function stepDetail(tool: string, input: unknown): string | null {
   const i = (input && typeof input === 'object' ? input : {}) as In;
-  const cmd = tool === 'Bash' ? s(i.command) : /__terminal_(check|type)$/.test(tool) ? s(i.command) : '';
+  const cmd = tool === 'Bash' ? s(i.command) : /__terminal_(check|type|run)$/.test(tool) ? s(i.command) : '';
   if (!cmd) return null;
   const c = redactSecrets(cmd);
   return c.length > 400 ? `${c.slice(0, 399)}…` : c;

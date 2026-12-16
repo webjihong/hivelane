@@ -14,7 +14,7 @@ import { nowIso, truncate } from '../util.ts';
 import { redact } from '../mcp/index.ts';
 
 export type SuperDuration = '1h' | 'today' | '7d' | 'forever';
-export interface SuperState { on: boolean; until: string | null; safeSecrets: boolean; safeDestructive: boolean; by: string; at: string }
+export interface SuperState { on: boolean; until: string | null; safeSecrets: boolean; safeDestructive: boolean; by: string; at: string; /** 운영 서버(SSH) 터미널 실행(terminal_run)도 자동 — 기본 끔(매번 허락) */ autoProdTerminal?: boolean }
 const KEY = (org: string) => `super:${org}`;
 
 /** 지금 켜진 슈퍼 권한(없거나 기한이 지났으면 null · 지났으면 이때 끈다) */
@@ -39,17 +39,18 @@ export function untilFor(d: SuperDuration, now = new Date()): string | null {
   const end = new Date(now); end.setHours(23, 59, 59, 999); return end.toISOString();
 }
 
-export function setSuper(store: Store, orgId: string, p: { on: boolean; duration?: SuperDuration; safeSecrets?: boolean; safeDestructive?: boolean; by: string }): SuperState {
+export function setSuper(store: Store, orgId: string, p: { on: boolean; duration?: SuperDuration; safeSecrets?: boolean; safeDestructive?: boolean; autoProdTerminal?: boolean; by: string }): SuperState {
   const cur = store.getKv<SuperState | null>(KEY(orgId), null);
   const next: SuperState = {
     on: p.on,
     until: p.on ? (p.duration ? untilFor(p.duration) : cur?.on ? cur.until : untilFor('1h')) : null,
     safeSecrets: p.safeSecrets ?? cur?.safeSecrets ?? true,
     safeDestructive: p.safeDestructive ?? cur?.safeDestructive ?? true,
+    autoProdTerminal: p.autoProdTerminal ?? cur?.autoProdTerminal ?? false,
     by: p.by, at: nowIso(),
   };
   store.setKv(KEY(orgId), next);
-  logSuper(store, orgId, null, p.on ? 'super_on' : 'super_off', p.on ? `슈퍼 권한 켬(기한 ${next.until ?? '계속'} · 비밀값 외부 전송 차단 ${next.safeSecrets ? '켬' : '끔'} · 강제 push·영구 삭제 차단 ${next.safeDestructive ? '켬' : '끔'})` : '슈퍼 권한 끔', p.on ? 'on' : 'off', p.by);
+  logSuper(store, orgId, null, p.on ? 'super_on' : 'super_off', p.on ? `슈퍼 권한 켬(기한 ${next.until ?? '계속'} · 비밀값 외부 전송 차단 ${next.safeSecrets ? '켬' : '끔'} · 강제 push·영구 삭제 차단 ${next.safeDestructive ? '켬' : '끔'} · 운영 서버 터미널 실행 자동 ${next.autoProdTerminal ? '켬' : '끔'})` : '슈퍼 권한 끔', p.on ? 'on' : 'off', p.by);
   bus.changed('org');
   return next;
 }

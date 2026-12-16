@@ -41,6 +41,8 @@ import { Binaries, initBinaries } from './binaries.ts';
 import { findTmux, realTmux, TerminalManager } from './terminals.ts';
 import { attachTerminalWs } from './http/termws.ts';
 import { setStepNames } from './agents/guard.ts';
+import { TermRun } from './termRun.ts';
+import { leadNotify } from './notify/route.ts';
 
 const cfg = loadConfig();
 ensureDirs(cfg);
@@ -147,9 +149,12 @@ const tmuxBin = findTmux();
 const terminals = new TerminalManager({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'terminals' }), tmux: tmuxBin ? realTmux(tmuxBin, join(cfg.home, 'tmux'), `hivelane-${cfg.port}`) : null, home: cfg.home });
 // 행동 제목에 팀·터미널 이름(「결제팀 팀에 전달」 · 「web-1에서 점검」)
 setStepNames({ team: (id) => store.getTeam(id)?.name ?? null, terminal: (id) => terminals.list().find((t) => t.id === id)?.name ?? null });
+// 총괄이 허락받고 터미널에서 실행(terminal_run): 허락 카드(총괄 대화 + 승인 목록) · 휴대폰 알림 · 감사 기록
+const termRun = new TermRun({ store, host: () => terminals.termHost(), chat: (orgId, m) => void store.addChat({ org_id: orgId, role: 'event', ...m }), notify: (orgId, title, body) => leadNotify(store, notifier, orgId, { title, body, level: 'crit', url: `/?org=${orgId}#po`, tag: `termrun-${orgId}` }) });
+po.termRun = termRun;
 po.terminals = terminals; // 총괄이 터미널을 보고 점검할 수 있게(읽기·읽기 전용 점검·입력만)
 try { terminals.restore(); } catch (e) { log.warn('tmux 터미널 되찾기 실패', e); }
-const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, accounts, backups, updates, terminals, imageGen, mcp });
+const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, accounts, backups, updates, terminals, termRun, imageGen, mcp });
 const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (info) => {
   log.info(`Hivelane 관제실 http://${cfg.host}:${info.port} · 데이터 ${cfg.home}`);
 });

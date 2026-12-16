@@ -377,6 +377,9 @@ function Grants({ grants, conns, orgs, ro }: { grants: McpGrantView[]; conns: Mc
 export const CHOICE_LABEL: Record<NonNullable<McpApprovalView['options']>[number], string> = {
   once: '이번만 허락', session: '이 작업 동안 허락', tool: '이 도구 항상 허락', conn: '이 연결 전체 항상 허락', deny: '거절', deny_tool: '이 도구 항상 거절',
 };
+/** 총괄 터미널 실행(terminal_run) 카드의 선택지 이름 */
+const TERM_LABEL: Partial<Record<string, string>> = { once: '이번만 실행', session: '이 작업 동안 같은 명령 허락', tool: '이 터미널에서 이 명령 항상 허락', deny: '거절' };
+export const choiceLabel = (a: McpApprovalView, o: string): string => (a.service === 'terminal' ? TERM_LABEL[o] ?? o : CHOICE_LABEL[o as keyof typeof CHOICE_LABEL]);
 const optionsOf = (a: McpApprovalView) => a.options ?? (a.cls === 'danger' ? ['once', 'tool', 'deny', 'deny_tool'] as const : ['once', 'session', 'tool', 'conn', 'deny', 'deny_tool'] as const);
 const answerOne = (id: string, choice: string) => act(async () => { await api(`/api/mcp/approvals/${id}`, 'POST', { choice }); await loadMcp(); });
 
@@ -389,7 +392,7 @@ function Approvals({ list, snap }: { list: McpApprovalView[]; snap: StateSnapsho
         <div key={a.id} className="mc-ap">
           <div className="small">{a.who === 'po' ? t('총괄') : snap.teams.find((tm) => tm.id === a.team_id)?.name ?? a.team_id} · <b>{a.label}</b> · <span className="mono">{a.tool}</span> · <span className={`mc-tool ${a.cls}`}>{t(CLS_LABEL[a.cls])}</span></div>
           <pre className="mc-prev">{a.preview}</pre>
-          <div className="row">{optionsOf(a).map((o) => <button key={o} className={`btn${o === 'once' ? ' primary' : ''}`} type="button" onClick={() => void answerOne(a.id, o)}>{t(CHOICE_LABEL[o])}</button>)}</div>
+          <div className="row">{optionsOf(a).map((o) => <button key={o} className={`btn${o === 'once' ? ' primary' : ''}`} type="button" onClick={() => void answerOne(a.id, o)}>{t(choiceLabel(a, o))}</button>)}</div>
         </div>
       ))}
     </div>

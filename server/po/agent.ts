@@ -30,6 +30,7 @@ import { progressView } from '../progress.ts';
 import { join } from 'node:path';
 import type { AccountManager } from '../accounts.ts';
 import type { TerminalManager } from '../terminals.ts';
+import type { TermRun } from '../termRun.ts';
 
 /** 모델이 ToolSearch 없이 바로 쓰도록 항상 로드 */
 const T: typeof tool = (n, d, s, h, x) => tool(n, d, s, h, { ...x, alwaysLoad: true });
@@ -69,7 +70,7 @@ export interface PoTools {
   updateStanding(teamId: string, p: { name?: string; brief?: string; check_command?: string | null; check_interval_sec?: number | null; project?: string | null; template_id?: string }): Promise<string>;
   endStanding(teamId: string, reason: string): Promise<string>;
   scanGitCleanup(project: string): Promise<string>;
-  terminalList(): string; terminalRead(id: string, lines?: number): string; terminalCheck(target: string, command: string): Promise<string>; terminalType(id: string, text: string): string;
+  terminalList(): string; terminalRead(id: string, lines?: number): string; terminalCheck(target: string, command: string): Promise<string>; terminalType(id: string, text: string): string; terminalRun(target: string, command: string, reason: string, timeoutSec?: number): Promise<string>;
   gitCleanup(p: { project: string; ids: string[]; discard_changes?: boolean; reason: string }): Promise<string>;
   finishTeam(teamId: string): string;
   sendToTeam(teamId: string, msg: string): string; approvePermission(teamId: string, reason: string, scope: 'once' | 'task'): Promise<string>; denyPermission(teamId: string, reason: string): Promise<string>; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; reportProgress(doing: string, etaMin?: number | null): string; archiveTeam(teamId: string, reason: string): Promise<string>;
@@ -87,6 +88,8 @@ export class PoAgent {
   private progress: { doing: string; eta_min: number | null; at: string } | null = null;
   /** 터미널(서버 index 에서 넣는다) — 총괄이 보고·읽기 전용 점검·입력만 */
   terminals: TerminalManager | null = null;
+  /** 허락받고 터미널에서 실행(terminal_run) */
+  termRun: TermRun | null = null;
   /** 이번 총괄 턴에 사용자 메시지가 있는가(직속 팀 생성·종료는 사용자가 시킨 턴에만) */
   private userTurn = false;
   /** 이번 턴에 받은 다른 조직 요청(이 턴에 팀에 맡기면 결과가 그 조직으로 자동 회신된다) */
@@ -458,6 +461,14 @@ ${chat}
           return '입력만 해 두었다. 사용자가 터미널에서 확인하고 Enter 를 눌러야 실행된다.';
         } catch (e) { return e instanceof Error ? e.message : String(e); }
       },
+      terminalRun: async (target, command, reason, timeoutSec) => {
+        if (!this.termRun) return '터미널 기능이 없습니다.';
+        try {
+          const r = await this.termRun.run({ orgId: this.orgId, target, command, reason, session: this.busySince ?? 'idle', timeoutSec }, this.handle?.abort.signal);
+          const head = { done: '실행했다', denied: '실행하지 않았다(거절)', busy: '실행하지 않았다(사용자 입력 중)', input: '실행했지만 입력을 기다리며 멈췄다', timeout: '실행했지만 시간 제한까지 끝나지 않았다', error: '실행하지 못했다' }[r.status];
+          return `${head}.\n${r.text}`;
+        } catch (e) { return e instanceof Error ? e.message : String(e); }
+      },
       systemStatus: async () => {
         const meter = new CpuMeter();
         await new Promise((r) => setTimeout(r, 1000));
@@ -598,7 +609,7 @@ ${chat}
   }
 }
 
-const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'forward_to_org', 'finish_team'].map((n) => `mcp__hivelane__${n}`);
+const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'terminal_run', 'forward_to_org', 'finish_team'].map((n) => `mcp__hivelane__${n}`);
 
 /** 총괄의 Bash 는 진단·조회용. 프로세스 종료·시스템 변경은 사람 몫. */
 /** 총괄은 어느 브랜치든 PR 만들기·병합·고치기·닫기를 할 수 있다. 저장소·릴리스 만들기·지우기는 계속 막는다 */
@@ -668,6 +679,7 @@ function poMcpServer(impl: PoTools) {
     T('terminal_read', '열린 터미널의 최근 출력(글자만). 사용자가 터미널에 띄워 둔 로그·에러를 볼 때', { terminal_id: z.string(), lines: z.number().int().min(1).max(2000).optional() }, async (a) => text(impl.terminalRead(a.terminal_id, a.lines))),
     T('terminal_check', '터미널의 서버(SSH)나 폴더(로컬)에서 읽기만 하는 점검 명령을 따로 실행하고 결과를 받는다(사용자 화면에는 안 찍힘). 허용: uptime·df·free·top -b·ps·systemctl status·journalctl·docker ps/logs·kubectl get/describe/logs·tail·grep·ss·curl -I 등. 바꾸는 명령(재시작·삭제·쓰기·;·&&·>)은 거절된다. target = 열린 터미널 id 또는 저장된 SSH 항목 id(tp-…). SSH 는 사용자가 그 서버에 로그인해 둔 연결이나 키를 쓴다', { target: z.string(), command: z.string().max(1000) }, async (a) => text(await impl.terminalCheck(a.target, a.command))),
     T('terminal_type', '고치는 명령(재시작·배포 등)이 필요할 때: 사용자의 터미널에 명령을 입력만 해 둔다(Enter 는 누르지 않음). 사용자가 확인하고 실행한다. 왜 필요한지 대화에 먼저 설명할 것', { terminal_id: z.string(), command: z.string().max(2000) }, async (a) => text(impl.terminalType(a.terminal_id, a.command))),
+    T('terminal_run', '고치는 명령(재시작·배포·설치·설정 바꾸기 등)을 사용자 터미널에서 실행한다. 바로 실행하지 않고 사용자에게 허락 카드를 띄우고, 허락되면 입력+Enter 후 끝날 때까지 기다려 종료 코드와 마지막 출력을 돌려준다(사용자 화면에도 보임). target = 열린 터미널 id 또는 저장된 항목 id(tp-…, 열려 있지 않으면 허락 뒤 연다). reason = 사용자가 카드에서 볼 이유(필수). 한 줄 명령만. 비밀번호 입력 등으로 멈추면 사용자가 직접 해야 한다고 알린다. 읽기만 하는 점검은 terminal_check 를 쓴다', { target: z.string(), command: z.string().min(1).max(2000), reason: z.string().min(3).max(500), timeout_sec: z.number().int().min(5).max(900).optional() }, async (a) => text(await impl.terminalRun(a.target, a.command, a.reason, a.timeout_sec))),
   ];
   return createSdkMcpServer({ name: 'hivelane', version: VERSION, tools });
 }

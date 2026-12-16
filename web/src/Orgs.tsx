@@ -359,10 +359,11 @@ function SuperCard({ o, s, ro }: { o: OrgView; s: SuperS | null | undefined; ro:
   const [dur, setDur] = useState<'1h' | 'today' | '7d' | 'forever'>('1h');
   const [secrets, setSecrets] = useState(s?.safeSecrets ?? true);
   const [destr, setDestr] = useState(s?.safeDestructive ?? true);
+  const [prodTerm, setProdTerm] = useState(s?.autoProdTerminal ?? false);
   const on = !!s?.on;
   const turnOn = () => {
     if (!confirm(t('「{org}」에 슈퍼 권한을 켤까요?\n\n돈이 오가는 일(결제·구매·구독·송금·환불·결제 수단·유료 플랜·광고비)만 빼고, 팀·총괄의 모든 권한 요청(명령 승인·임시 권한·외부 연결 쓰기·브라우저 행동·push·릴리스·배포)을 묻지 않고 허용합니다. 모든 자동 허용은 기록됩니다.', { org: o.name }))) return;
-    void putSuper(o.id, { on: true, duration: dur, safeSecrets: secrets, safeDestructive: destr }, t('슈퍼 권한을 켰습니다'));
+    void putSuper(o.id, { on: true, duration: dur, safeSecrets: secrets, safeDestructive: destr, autoProdTerminal: prodTerm }, t('슈퍼 권한을 켰습니다'));
   };
   return (
     <div className={`super-card${on ? ' on' : ''}`}>
@@ -376,7 +377,8 @@ function SuperCard({ o, s, ro }: { o: OrgView; s: SuperS | null | undefined; ro:
       <div className="super-sub small">
         <label className="chk"><input type="checkbox" disabled={ro} checked={on ? s!.safeSecrets : secrets} onChange={(e) => (on ? void putSuper(o.id, { on: true, safeSecrets: e.target.checked }) : setSecrets(e.target.checked))} />{t('비밀값·토큰을 밖으로 보내는 행동은 계속 막기')}</label>
         <label className="chk"><input type="checkbox" disabled={ro} checked={on ? s!.safeDestructive : destr} onChange={(e) => (on ? void putSuper(o.id, { on: true, safeDestructive: e.target.checked }) : setDestr(e.target.checked))} />{t('강제·삭제 push, 보호 브랜치 push, 되돌리기 어려운 삭제(루트 rm -rf·DB drop)는 계속 막기')}</label>
-        <span className="muted">{t('「돈 빼고 전부」를 원하면 두 칸을 끄세요. 끄면 그 행동도 묻지 않고 실행됩니다.')}</span>
+        <label className="chk"><input type="checkbox" disabled={ro} checked={on ? !!s!.autoProdTerminal : prodTerm} onChange={(e) => (on ? void putSuper(o.id, { on: true, autoProdTerminal: e.target.checked }) : setProdTerm(e.target.checked))} />{t('운영 서버(SSH) 터미널에서 총괄이 실행하는 명령도 묻지 않기(기본: 슈퍼 권한이어도 매번 허락)')}</label>
+        <span className="muted">{t('「돈 빼고 전부」를 원하면 위 두 칸을 끄세요. 끄면 그 행동도 묻지 않고 실행됩니다.')}</span>
       </div>
     </div>
   );

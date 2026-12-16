@@ -60,6 +60,7 @@ const HIVELANE: Record<string, ToolLabel> = {
   terminal_read: L('🖥️', '터미널 읽기', 'Reading a terminal'),
   terminal_check: L('🖥️', '서버 점검', 'Checking a server'),
   terminal_type: L('⌨️', '터미널 입력', 'Typing in a terminal'),
+  terminal_run: L('▶️', '터미널에서 실행(허락 받음)', 'Running in a terminal (with permission)'),
   report_progress: L('📍', '진행 알림', 'Reporting progress'),
   // 팀
   set_plan: L('🗂️', '계획 세우기', 'Making a plan'),

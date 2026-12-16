@@ -7,6 +7,7 @@ import { bus } from '../bus.ts';
 import { DEFAULT_ORG } from '../store.ts';
 import type { TerminalManager } from '../terminals.ts';
 import { PoAgent } from './agent.ts';
+import type { TermRun } from '../termRun.ts';
 
 type Deps = ConstructorParameters<typeof PoAgent>[0];
 
@@ -27,6 +28,7 @@ export class PoHub {
     if (!a) {
       a = new PoAgent({ ...this.deps, orgId: id });
       a.terminals = this.term;
+      a.termRun = this.tr;
       this.agents.set(id, a);
     }
     return a;
@@ -41,6 +43,8 @@ export class PoHub {
   activityOf(orgId: string): PoActivity | null { return this.agents.get(orgId)?.activity() ?? null; }
 
   set terminals(t: TerminalManager | null) { this.term = t; for (const a of this.agents.values()) a.terminals = t; }
+  private tr: TermRun | null = null;
+  set termRun(r: TermRun | null) { this.tr = r; for (const a of this.agents.values()) a.termRun = r; }
 
   async stop(): Promise<void> { await Promise.all([...this.agents.values()].map((a) => a.stop())); }
 
