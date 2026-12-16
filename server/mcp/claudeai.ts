@@ -23,6 +23,7 @@ import { st } from '../i18n.ts';
 import { logger } from '../log.ts';
 import type { Store } from '../store.ts';
 import { nowIso } from '../util.ts';
+import { binPath } from '../binaries.ts';
 
 const log = logger('claudeai');
 
@@ -154,7 +155,7 @@ async function listViaSdk(env: Record<string, string>): Promise<{ name: string; 
   let release!: () => void;
   const hold = new Promise<void>((r) => { release = r; });
   async function* idle(): AsyncGenerator<never> { await hold; }
-  const q = query({ prompt: idle(), options: { cwd: tmpdir(), settingSources: [], strictMcpConfig: false, env: { ...process.env, ...env, ENABLE_CLAUDEAI_MCP_SERVERS: 'true', CLAUDE_CODE_ARTIFACT: '0' } } });
+  const q = query({ prompt: idle(), options: { cwd: tmpdir(), settingSources: [], strictMcpConfig: false, ...(binPath('claude') ? { pathToClaudeCodeExecutable: binPath('claude')! } : {}), env: { ...process.env, ...env, ENABLE_CLAUDEAI_MCP_SERVERS: 'true', CLAUDE_CODE_ARTIFACT: '0' } } });
   try {
     // 연결 목록은 비동기로 붙는다: claudeai 항목이 2초 동안 그대로면 끝(최대 25초)
     let last = '';

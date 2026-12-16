@@ -10,6 +10,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ImageGenConfig, ImageGenRecord, ImageGenView } from '../shared/types.ts';
 import { logger } from './log.ts';
+import { binPath } from './binaries.ts';
 import type { Store } from './store.ts';
 
 const log = logger('imagegen');
@@ -127,6 +128,8 @@ export class ImageGen {
     codexHome?: string;
     spawn?: Spawner;
     findCodex?: () => string | null;
+    /** Hivelane 이 받아 둔 codex(시험용 바꿔 끼우기) */
+    binPath?: () => string | null;
     now?: () => Date;
   }) {}
 
@@ -148,7 +151,8 @@ export class ImageGen {
   codexPath(): string | null {
     const c = this.config().codexPath;
     if (c) return c;
-    return (this.d.findCodex ?? findCodex)();
+    // 이 맥에 설치된 codex 가 있으면 그것 → 없으면 Hivelane 이 받아 둔 것(~/.hivelane/bin)
+    return (this.d.findCodex ?? findCodex)() ?? (this.d.binPath ?? (() => binPath('codex')))();
   }
 
   /** 이 팀이 도구를 쓸 수 있나 */

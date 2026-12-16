@@ -1475,6 +1475,10 @@ pre.mc-scopes { white-space: pre-wrap; max-height: 160px; overflow: auto; }
 .super-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 7px 16px; background: var(--crit); color: #fff; font-size: 13px; position: sticky; top: 0; z-index: 20; }
 .super-bar .btn { background: #fff; color: var(--crit); border-color: #fff; padding: 2px 10px; }
 .restart-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 7px 16px; background: var(--warn-soft, #fff4d6); color: var(--fg); border-bottom: 1px solid var(--warn, #d9a400); font-size: 13px; position: sticky; top: 0; z-index: 19; }
+.bin-bar { background: var(--accent-soft, #e3f2f3); border-bottom-color: var(--accent, #0b7480); }
+.bin-bar.err { background: var(--crit-soft, #fbe4e1); border-bottom-color: var(--crit, #c0392b); }
+.bin-bar .bin-prog { display: inline-block; vertical-align: middle; width: 140px; height: 6px; margin-left: 8px; border-radius: 3px; background: color-mix(in srgb, var(--fg) 12%, transparent); overflow: hidden; }
+.bin-bar .bin-prog > i { display: block; height: 100%; background: var(--accent, #0b7480); transition: width .4s; }
 .safe-err { font-size: 11px; }
 .org-dot.super { box-shadow: 0 0 0 3px var(--crit); }
 .super-card { border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; }

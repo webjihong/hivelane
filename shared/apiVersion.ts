@@ -5,5 +5,6 @@
  *
  * 1 = 이 값을 보내기 전의 서버(필드 없음)
  * 2 = 총괄 행동 카드(PoActivity.steps/total · ChatView.activity) — 3e0ec37
+ * 3 = AI 실행 파일 상태(StateSnapshot.binaries · 맥 앱 지연 내려받기)
  */
-export const API_VERSION = 2;
+export const API_VERSION = 3;

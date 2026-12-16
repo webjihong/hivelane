@@ -6,18 +6,13 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { AuthLoginView, LoginInfo } from '../../shared/types.ts';
 import { logger } from '../log.ts';
+import { binPath } from '../binaries.ts';
 
 const log = logger('auth');
 
-/** 팀이 쓰는 것과 같은 claude(SDK 에 들어 있는 것). 없으면 PATH 의 claude */
+/** 팀이 쓰는 것과 같은 claude(SDK 패키지에 든 것 · 맥 앱은 ~/.hivelane/bin 에 받아 둔 것). 없으면 PATH 의 claude */
 export function claudeBin(): string {
-  try {
-    const req = createRequire(import.meta.url);
-    const pkg = req.resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/package.json`);
-    const p = join(dirname(pkg), 'claude');
-    if (existsSync(p)) return p;
-  } catch { /* 없음 */ }
-  return 'claude';
+  return binPath('claude') ?? 'claude';
 }
 
 /** OSC 8 링크·ANSI 색 걷기 */

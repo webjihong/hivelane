@@ -36,7 +36,48 @@ async function refresh() {
       const r = await window.hl.tailscale();
       $('msg').className = r.ok ? 'msg' : 'msg err';
       $('msg').textContent = r.ok ? L(`휴대폰에서: ${r.url ?? '(tailscale serve status 확인)'}`, `On your phone: ${r.url ?? '(see tailscale serve status)'}`) : L(`연결 실패: ${r.error}`, `Connection failed: ${r.error}`);
-      void refresh();
+      /* ---------- AI 실행 파일(Claude Code) 받기 — 서버가 받고 이 화면은 진행만 보여 준다 ---------- */
+const mb = (n) => (n / 1048576).toFixed(0);
+function left(b) {
+  if (!b.startedAt || !b.total || b.got <= 0) return '';
+  const sec = (Date.now() - Date.parse(b.startedAt)) / 1000;
+  const rate = b.got / Math.max(1, sec);
+  const s = Math.max(0, Math.round((b.total - b.got) / Math.max(1, rate)));
+  return s >= 60 ? L(` · 약 ${Math.ceil(s / 60)}분 남음`, ` · about ${Math.ceil(s / 60)} min left`) : L(` · 약 ${s}초 남음`, ` · about ${s}s left`);
+}
+function showBin(b) {
+  const bar = $('bar-bin');
+  if (!b) return;
+  if (b.state === 'ok') {
+    mark('s-bin', 'ok'); bar.hidden = true; $('b-bin').replaceChildren();
+    $('d-bin').textContent = L(`준비됨 (버전 ${b.version ?? '?'}${b.source === 'installed' ? ' · 설치된 패키지' : ''})`, `Ready (version ${b.version ?? '?'}${b.source === 'installed' ? ' · installed package' : ''})`);
+  } else if (b.state === 'error') {
+    mark('s-bin', 'need'); bar.hidden = true;
+    $('d-bin').textContent = L(`받지 못했습니다: ${b.error ?? ''} — 인터넷 연결을 확인하고 「다시 시도」를 누르세요. 회사망에서 막히면 가이드의 「수동 설치」를 따르세요. 관제실은 그대로 열 수 있고, AI 실행만 받을 때까지 기다립니다.`, `Download failed: ${b.error ?? ''} — Check your internet connection and click “Retry”. If your network blocks it, follow “Manual install” in the guide. You can still open the control room; only AI runs wait until it is downloaded.`);
+    $('b-bin').replaceChildren(button(L('다시 시도', 'Retry'), async () => { const r = await window.hl.binariesRetry('claude'); showBin(r?.claude ?? null); if (await waitBinaries()) await window.hl.open(); }), button(L('수동 설치', 'Manual install'), () => window.hl.link(L('https://github.com/webjihong/hivelane/blob/main/docs/ko/MAC_APP.md#ai-executables', 'https://github.com/webjihong/hivelane/blob/main/docs/MAC_APP.md#ai-executables'))));
+  } else {
+    mark('s-bin', null); bar.hidden = false;
+    bar.firstElementChild.style.width = b.total ? `${Math.min(100, (b.got / b.total) * 100).toFixed(1)}%` : '0%';
+    $('d-bin').textContent = b.state === 'downloading'
+      ? L(`내려받는 중 ${mb(b.got)} / ${b.total ? mb(b.total) : '?'} MB${left(b)}`, `Downloading ${mb(b.got)} / ${b.total ? mb(b.total) : '?'} MB${left(b)}`)
+      : L('받기를 기다리는 중…', 'Waiting to download…');
+    $('b-bin').replaceChildren();
+  }
+}
+/** 서버가 Claude 실행 파일을 받을 때까지(실패면 false — 다시 시도·수동 설치 안내를 남긴다) */
+async function waitBinaries() {
+  for (;;) {
+    const all = await window.hl.binaries();
+    const b = all?.claude ?? null;
+    if (!all) return true; // 옛 서버(이 기능 없음) — 바로 열기
+    showBin(b);
+    if (b?.state === 'ok') return true;
+    if (b?.state === 'error') { $('msg').textContent = ''; return false; }
+    await new Promise((r) => setTimeout(r, 700));
+  }
+}
+
+void refresh().then(async () => { const all = await window.hl.binaries(); if (all?.claude) showBin(all.claude); });
     }));
   } else {
     $('d-ts').textContent = L(`휴대폰에서: ${s.tailscale}`, `On your phone: ${s.tailscale}`);
@@ -61,7 +102,14 @@ async function install() {
   $('msg').className = 'msg';
   $('msg').textContent = L('서버를 설치하고 켜는 중… (최대 30초)', 'Installing and starting the server… (up to 30 seconds)');
   const r = await window.hl.install();
-  if (r.ok) { $('msg').textContent = L('서버가 켜졌습니다.', 'Server started.'); await window.hl.open(); return; }
+  if (r.ok) {
+    $('msg').textContent = L('서버가 켜졌습니다. AI 실행 파일을 받는 중…', 'Server started. Downloading the AI executable…');
+    if (await waitBinaries()) { await window.hl.open(); return; }
+    btn.disabled = false;
+    btn.textContent = L('관제실 열기', 'Open control room');
+    btn.onclick = () => window.hl.open();
+    return;
+  }
   $('msg').className = 'msg err';
   $('msg').textContent = L(`서버가 응답하지 않습니다. ${r.error ?? ''}\n기록: ${r.log}/launchd.err.log`, `The server is not responding. ${r.error ?? ''}\nLog: ${r.log}/launchd.err.log`);
   btn.disabled = false;

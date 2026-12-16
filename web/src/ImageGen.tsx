@@ -72,7 +72,7 @@ export function ImageGenSection({ snap: scoped, ro }: { snap: StateSnapshot; ro:
           <Row label={t('하루 상한')} sub={t('모든 팀 합계 · 넘으면 거절')} htmlFor="ig-day"><Num id="ig-day" value={c.dailyLimit} min={0} max={500} unit={t('장')} disabled={ro} onSave={(x) => void save({ dailyLimit: x })} /></Row>
           <Row label={t('호출당 상한')} htmlFor="ig-call"><Num id="ig-call" value={c.perCallMax} min={1} max={8} unit={t('장')} disabled={ro} onSave={(x) => void save({ perCallMax: x })} /></Row>
           <Row label={t('시간 제한')} sub={t('호출 한 번(줄 서서 기다리는 시간 제외)')} htmlFor="ig-to"><Num id="ig-to" value={c.timeoutSec} min={30} max={1800} unit={t('초')} disabled={ro} onSave={(x) => void save({ timeoutSec: x })} /></Row>
-          <Row label={t('codex 경로')} sub={v.codexPath ? t('지금 쓰는 것: {p}', { p: v.codexPath }) : t('찾지 못했습니다 — ChatGPT 앱이나 Codex CLI 를 설치하세요')} htmlFor="ig-path">
+          <Row label={t('codex 경로')} sub={v.codexPath ? (/\/\.hivelane\/bin\//.test(v.codexPath) ? t('Hivelane 이 받아 둔 codex 를 씁니다: {p}', { p: v.codexPath }) : t('이 맥에 설치된 codex 를 씁니다: {p} — 따로 받지 않습니다(다른 것을 쓰려면 경로를 적으세요)', { p: v.codexPath })) : c.enabled ? t('공식 배포처(npm)에서 Codex 를 내려받는 중이거나 받지 못했습니다 — 맨 위 안내를 보세요') : t('이 맥에 설치된 codex 가 없습니다 — 켜면 공식 배포처(npm)에서 Codex 를 내려받습니다(약 155MB)')} htmlFor="ig-path">
             <input id="ig-path" className="mono" disabled={ro} value={path} placeholder={t('비우면 자동 감지')} onChange={(e) => setPath(e.target.value)} onBlur={() => { if ((c.codexPath ?? '') !== path.trim()) void save({ codexPath: path.trim() || null }); }} />
           </Row>
         </div>

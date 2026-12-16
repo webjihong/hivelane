@@ -13,6 +13,8 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import type { AuthLoginView, LoginInfo, ToolPreset, UsageView, UsageWindow } from '../../shared/types.ts';
 import { logger } from '../log.ts';
+import { binPath, bins, ensureBin } from '../binaries.ts';
+import { findCodex } from '../imagegen.ts';
 import type { Store } from '../store.ts';
 import { truncate } from '../util.ts';
 import { stripAnsi } from '../po/auth.ts';
@@ -32,7 +34,14 @@ function cliEnv(env?: Record<string, string>): NodeJS.ProcessEnv {
   return { ...process.env, ...env, NO_COLOR: '1' };
 }
 
-function spawnCodex(args: string[], env?: Record<string, string>): ChildProcess {
+/** 쓸 codex 실행 파일(받지는 않음): 설치된 패키지·받아 둔 것 → 이 맥에 설치된 codex(ChatGPT 앱·Homebrew 등) */
+export function codexExe(): string | null { return binPath('codex') ?? findCodex(); }
+/** 없으면 받고 나서(맥 앱 · 사람이 로그인하거나 Codex 팀이 일할 때만) */
+async function needCodex(onWait?: () => void): Promise<string | null> { return codexExe() ?? ensureBin('codex', onWait); }
+
+function spawnCodex(args: string[], env?: Record<string, string>, exe: string | null = codexExe()): ChildProcess {
+  // 실행 파일을 바로(맥 앱은 ~/.hivelane/bin 에 받아 둔 것) — 없으면 예전처럼 node 로 런처(js)를
+  if (exe) return spawn(exe, args, { cwd: tmpdir(), stdio: ['pipe', 'pipe', 'pipe'], env: cliEnv(env) });
   const js = codexJs();
   if (!js) throw new Error(st('Codex 가 설치돼 있지 않습니다(npm install 로 @openai/codex-sdk 설치)'));
   return spawn(process.execPath, [js, ...args], { cwd: tmpdir(), stdio: ['pipe', 'pipe', 'pipe'], env: cliEnv(env) });
@@ -40,7 +49,10 @@ function spawnCodex(args: string[], env?: Record<string, string>): ChildProcess 
 
 /** codex app-server 에 JSON-RPC 몇 개를 보내고 답을 모은다. */
 async function appServer(env: Record<string, string> | undefined, calls: { method: string; params?: unknown }[], timeoutMs = 20_000): Promise<Record<string, { result?: unknown; error?: { message?: string } }>> {
-  const p = spawnCodex(['app-server'], env);
+  // 사용량 읽기만으로는 받지 않는다(첫 실행에 Codex 를 받지 않게) — 없으면 「아직 없음」
+  const exe = codexExe();
+  if (!exe && bins()) throw new Error(st('Codex 실행 파일이 아직 없습니다(로그인하거나 이미지 생성을 켜면 내려받습니다)'));
+  const p = spawnCodex(['app-server'], env, exe);
   const out: Record<string, { result?: unknown; error?: { message?: string } }> = {};
   return new Promise((resolve, reject) => {
     let buf = '';
@@ -128,8 +140,19 @@ export class CodexLogin {
   private timer: NodeJS.Timeout | null = null;
   constructor(private opts: { env?: Record<string, string>; onDone: () => void }) {}
 
+  private fetching = false;
   start(): AuthLoginView {
-    if (this.child) return this.view;
+    if (this.child || this.fetching) return this.view;
+    // 맥 앱: codex 를 아직 안 받았으면 먼저 받고(진행은 상단 표시) 이어서 로그인
+    if (!codexExe() && bins()) {
+      this.fetching = true;
+      this.view = { phase: 'waiting', url: null, output: st('Codex 실행 파일을 내려받는 중입니다…'), startedAt: new Date().toISOString(), error: null, userCode: null };
+      void needCodex().then(
+        () => { this.fetching = false; this.start(); this.opts.onDone(); },
+        (e: unknown) => { this.fetching = false; this.view = { ...this.view, phase: 'failed', error: e instanceof Error ? e.message : String(e) }; this.opts.onDone(); },
+      );
+      return this.view;
+    }
     const child = spawnCodex(['login', '--device-auth'], this.opts.env);
     this.child = child;
     this.view = { phase: 'waiting', url: null, output: '', startedAt: new Date().toISOString(), error: null, userCode: null };
@@ -151,7 +174,7 @@ export class CodexLogin {
 
   async apiKey(key: string): Promise<AuthLoginView> {
     this.cancel(st('API 키로 로그인합니다'));
-    const p = spawnCodex(['login', '--with-api-key'], this.opts.env);
+    const p = spawnCodex(['login', '--with-api-key'], this.opts.env, await needCodex());
     const out: string[] = [];
     p.stdout?.on('data', (b: Buffer) => out.push(b.toString()));
     p.stderr?.on('data', (b: Buffer) => out.push(b.toString()));
@@ -201,7 +224,8 @@ export async function runCodexTurn(store: Store, spec: CodexTurnSpec, handle: Tu
   handle.codex = true;
   try {
     const { Codex } = await import('@openai/codex-sdk');
-    const codex = new Codex({ env: { ...(process.env as Record<string, string>), ...spec.env } });
+    const exe = await needCodex(() => store.updateAgent(agentId, { current_step: st('AI 실행 파일 내려받는 중') }));
+    const codex = new Codex({ ...(exe ? { codexPathOverride: exe } : {}), env: { ...(process.env as Record<string, string>), ...spec.env } });
     const extra = (spec.writableRoots ?? []).filter((d) => d !== spec.cwd);
     const opts = {
       workingDirectory: spec.cwd, sandboxMode: sandbox, approvalPolicy: 'never' as const, skipGitRepoCheck: true,

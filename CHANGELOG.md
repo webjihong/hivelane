@@ -5,6 +5,30 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3). The middle number goes up only for big features; smaller features, improvements and fixes go up the last number.
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.7.0 — 2026-12-16
+
+### Upgrade notes
+- **Smaller Mac app: the DMG is 443MB → 131MB.** The AI executables are no longer bundled.
+  - **On first run** the app downloads Claude Code: about 150MB, about 310MB unpacked. An internet connection is required.
+  - **Codex** (about 155MB) is downloaded only when you turn on image generation. It is not downloaded at all if codex is already on this Mac (ChatGPT app, Homebrew …).
+- **When upgrading an installed app**, the server downloads Claude Code once when it starts. Until it finishes, Lead and team runs wait; the screens and records stay usable.
+- **Restart the server after upgrading.** The download banner needs the new server.
+- **Installs from source are unaffected.** They keep using the executables in `node_modules`.
+
+### Added
+- **On-demand AI executables:** downloaded only from the official npm registry, at the exact version this app was built with.
+  - **Verification:** each file is checked against the sha512 fingerprint in the app's lock data. A mismatch is discarded, never used.
+  - **Storage:** files go to `~/.hivelane/bin/<package>@<version>/`. Only the current version is kept.
+  - **Version changes:** when an update needs a new version, only that version is downloaded and the old one is removed.
+  - **Interruptions:** an interrupted download resumes where it stopped.
+  - **Running:** the executable permission is set and any quarantine flag is cleared. The executables keep their Anthropic / OpenAI Developer ID signatures.
+- **First-time setup:** a new **AI executable (Claude Code)** step shows MB, MB total and time left, then opens the control room.
+- **Download banner:** progress shows at the top of the control room, with **Retry** on failure.
+- **Manual install** for blocked networks: put the downloaded file in place and click Retry, and it is verified and unpacked offline. See the Mac app guide, section 1-12.
+
+### Fixed
+- **Mac app language setting:** the server now saves the language chosen on the setup screen. The request was being refused before.
+
 ## 1.6.0 — 2026-12-16
 
 ### Upgrade notes

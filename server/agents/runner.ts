@@ -13,6 +13,7 @@ import type { Priority, Provider, ToolPreset } from '../../shared/types.ts';
 import { runCodexTurn } from './codex.ts';
 
 import { localClaudeBin } from '../mcp/claudeai.ts';
+import { ensureBin } from '../binaries.ts';
 
 const log = logger('runner');
 
@@ -291,6 +292,11 @@ export class AgentRunner {
     const result: TurnResult = { ok: false, subtype: 'unknown', text: '', costUsd: 0, sessionId: spec.resume ?? null, interrupted: false, error: null, contextTokens: 0 };
     let lastText = '';
     try {
+      // 맥 앱: SDK 패키지에 실행 파일이 없으니 받아 둔 것을 쓴다(아직이면 받기가 끝날 때까지 이 턴만 기다림 · 화면·기록은 그대로)
+      if (!options.pathToClaudeCodeExecutable) {
+        const exe = await ensureBin('claude', () => store.updateAgent(spec.agent.id, { current_step: st('AI 실행 파일 내려받는 중') }));
+        if (exe) options.pathToClaudeCodeExecutable = exe;
+      }
       const q = query({ prompt: spec.prompt, options });
       handle.q = q;
       for await (const m of q) this.onMessage(m, spec, { toolOwner, agentTaskUse, subByType, subLabel, teamId, result, setLastText: (t) => { lastText = t; } });

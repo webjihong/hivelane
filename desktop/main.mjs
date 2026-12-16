@@ -50,7 +50,7 @@ function setLang(l) {
 }
 /** 서버 설정에 언어를 저장(AI 답변·알림 언어 + 관제실 화면 기본 언어) */
 async function pushLang() {
-  try { await fetch(`${BASE}/api/settings`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ lang: LANG }), signal: AbortSignal.timeout(3000) }); } catch { /* 서버가 아직 없음 */ }
+  try { await fetch(`${BASE}/api/settings`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-hivelane': '1' }, body: JSON.stringify({ lang: LANG }), signal: AbortSignal.timeout(3000) }); } catch { /* 서버가 아직 없음 */ }
 }
 /** 한국어 / 영어 중 앱 언어에 맞는 글 */
 const L = (ko, en) => (LANG === 'ko' ? ko : en);
@@ -376,6 +376,9 @@ ipcMain.handle('hl:status', () => status());
 ipcMain.handle('hl:install', async () => { const r = await installService(); if (r.ok) await pushLang(); await refreshTray(); return r; });
 ipcMain.handle('hl:setLang', async (_e, l) => { setLang(l); if (await healthy()) await pushLang(); await refreshTray(); showSetup(); });
 ipcMain.handle('hl:tailscale', () => serveTailscale());
+// AI 실행 파일 받기 진행(서버가 받는다 · 이 화면은 보여 주기만)
+ipcMain.handle('hl:binaries', async () => { try { const r = await fetch(`${BASE}/api/binaries`, { signal: AbortSignal.timeout(3000) }); return r.ok ? await r.json() : null; } catch { return null; } });
+ipcMain.handle('hl:binariesRetry', async (_e, name) => { if (name !== 'claude' && name !== 'codex') return null; try { const r = await fetch(`${BASE}/api/binaries/${name}/download`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hivelane': '1' }, body: '{}', signal: AbortSignal.timeout(5000) }); return r.ok ? await r.json() : null; } catch { return null; } });
 ipcMain.handle('hl:open', () => showApp());
 ipcMain.handle('hl:focus', () => { if (!win) createWindow(); win?.show(); win?.focus(); app.focus({ steal: true }); });
 ipcMain.handle('hl:copy', (_e, text) => { clipboard.writeText(String(text)); return true; });

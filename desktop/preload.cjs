@@ -11,6 +11,8 @@ if (location.protocol === 'file:') {
     copy: (text) => ipcRenderer.invoke('hl:copy', text),
     installCLT: () => ipcRenderer.invoke('hl:installCLT'),
     setLang: (lang) => ipcRenderer.invoke('hl:setLang', lang),
+    binaries: () => ipcRenderer.invoke('hl:binaries'),
+    binariesRetry: (name) => ipcRenderer.invoke('hl:binariesRetry', name),
   });
 }
 

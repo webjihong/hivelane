@@ -13,7 +13,7 @@ import { TeamChannel } from './TeamChannel.tsx';
 import { Templates } from './Templates.tsx';
 import { lastTerminalHash, TermMain, TermSidebar } from './Terminals.tsx';
 import { api, conn, currentOrg, openAgent, route, scopeSnap, setOrg, snapshot, toasts, useBox, type Route } from './store.ts';
-import { RestartBanner } from './RestartBanner.tsx';
+import { BinariesBanner, RestartBanner } from './RestartBanner.tsx';
 import { ShortcutHost, ShortcutSettings } from './Shortcuts.tsx';
 import { RunPanel } from './RunPanel.tsx';
 import { TermFloats } from './TermFloat.tsx';
@@ -166,7 +166,7 @@ export function App() {
         <RunPanel snap={snap} />
         {!mobile && <TermFloats snap={full} />}
         {(!mobile || showList) && (term ? <TermSidebar snap={snap} cur={r.id} /> : <Sidebar snap={snap} />)}
-        {!showList && <main className="app-main"><RestartBanner snap={full} /><SuperBanner full={full} org={org} />{mobile && r.name !== 'po' && r.name !== 'team' && !term && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
+        {!showList && <main className="app-main"><RestartBanner snap={full} /><BinariesBanner snap={full} /><SuperBanner full={full} org={org} />{mobile && r.name !== 'po' && r.name !== 'team' && !term && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
       </div>
       {mobile && <BottomNav snap={snap} r={r} />}
       {agent && <AgentDrawer key={agent} id={agent} snap={snap} />}

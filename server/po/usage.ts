@@ -4,6 +4,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { LoginInfo, UsageView, UsageWindow } from '../../shared/types.ts';
 import { loginInfo } from './auth.ts';
 import { logger } from '../log.ts';
+import { binPath, bins } from '../binaries.ts';
 
 const log = logger('usage');
 
@@ -40,7 +41,7 @@ async function sdkFetch(pathToClaude?: string, env?: Record<string, string>): Pr
   let release!: () => void;
   const hold = new Promise<void>((r) => { release = r; });
   async function* idle(): AsyncGenerator<never> { await hold; }
-  const q = query({ prompt: idle(), options: { cwd: tmpdir(), settingSources: [], ...(env ? { env: { ...process.env, ...env } } : {}), ...(pathToClaude ? { pathToClaudeCodeExecutable: pathToClaude } : {}) } });
+  const q = query({ prompt: idle(), options: { cwd: tmpdir(), settingSources: [], ...(env ? { env: { ...process.env, ...env } } : {}), ...((pathToClaude ?? binPath('claude')) ? { pathToClaudeCodeExecutable: pathToClaude ?? binPath('claude')! } : {}) } });
   const timer = setTimeout(() => { release(); q.close(); }, 20_000);
   try {
     return await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
@@ -65,6 +66,7 @@ export class PlanUsage {
     this.running = (async () => {
       const login = await (this.opts.login ?? (() => loginInfo(undefined, this.opts.env)))().catch(() => null);
       try {
+        if (!this.opts.fetch && !this.opts.pathToClaude && !binPath('claude')) { const b = bins(); if (b) { void b.ensure('claude').then(() => this.refresh(), () => undefined); return; } }
         const raw = await (this.opts.fetch ?? (() => sdkFetch(this.opts.pathToClaude, this.opts.env)))();
         this.last = { ...toView(raw), login };
       } catch (e) {

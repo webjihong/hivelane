@@ -23,7 +23,7 @@ This document has two parts.
 | git (developer tools) | Required | It's fine if you don't have it. The app shows an install button the first time it runs. |
 | Tailscale | Optional | Only needed if you also want to use Hivelane from your phone. |
 
-You don't need to install Node.js or anything else. Everything is bundled inside the app.
+You don't need to install Node.js or anything else. It is bundled in the app; only the AI executable (Claude Code) is downloaded on first run (about 150MB · internet required · see 1-12).
 
 ### 1-2. Installing
 
@@ -43,14 +43,15 @@ This app isn't signed through Apple's paid program, so macOS blocks it the first
 
 ### 1-4. First-time setup: the "Get started with Hivelane" screen
 
-When you open the app for the first time, you'll see the four rows below. The dot color shows each row's status (green = ready, orange = needs action, gray = optional).
+When you open the app for the first time, you'll see the five rows below. The dot color shows each row's status (green = ready, orange = needs action, gray = optional).
 
 | Row | What to do |
 | --- | --- |
 | **git (developer tools)** | If it's orange, click **Install**. When the macOS developer tools installer appears, click "Install" and wait for it to finish (a few minutes), then click **Check again** in the app. |
 | **Claude account** | Nothing to do here. You'll log in from the control room after the server starts (see 1-5 below). |
+| **AI executable (Claude Code)** | Nothing to do. Once the server starts it downloads automatically, shows progress (MB and time left), then moves on to the control room. If it fails: **Retry** · **Manual install** (see 1-12). |
 | **Tailscale** | Skip it if you don't plan to use your phone. If you do, see 1-7 below. |
-| **Hivelane server** | Click **Install server and start** at the bottom. Within 30 seconds the window switches to the control room. |
+| **Hivelane server** | Click **Install server and start** at the bottom. Once the server starts and the AI executable is downloaded (one to a few minutes depending on your connection), the window switches to the control room. |
 
 > **What's the server?** It's the program where the AI teams actually do their work. Once installed, it starts automatically every time you turn on your Mac and keeps working in the background even if you close the app window. It shows up as **Hivelane** in System Settings › General › Login Items.
 
@@ -112,7 +113,7 @@ Hivelane checks GitHub for a new version when the server starts and every 6 hour
   1. Download the new DMG and drag it into the Applications folder as in 1-2. When asked whether to replace it, click **Replace**.
   2. Open the app and click the menu bar icon › **Restart server**. The new server takes over.
 
-Either way, once the new version is installed the server restarts on it by itself as soon as no team is working. Your records (conversations, teams, settings) stay in the `~/.hivelane` folder, so everything carries over.
+Either way, once the new version is installed the server restarts on it by itself as soon as no team is working. Your records (conversations, teams, settings) stay in the `~/.hivelane` folder, so everything carries over. If the new version uses a different version of an AI executable, the server downloads just that one when it starts (progress shows at the top · see 1-12).
 
 ### 1-10. Uninstalling
 
@@ -130,6 +131,27 @@ Either way, once the new version is installed the server restarts on it by itsel
 | Teams fail immediately | Check whether **Auth** in the status bar is red, and redo 1-5. |
 | The menu bar icon isn't visible | It can be hidden when the menu bar has many icons. Open Hivelane again from the Applications folder and the window appears. |
 | The UI is white or looks outdated | Menu bar icon › Restart server, then press `⌘ + R` in the window |
+| "Could not download the … executable" at the top | Check your connection and click **Retry**. If your network blocks it, use the manual install in 1-12 below |
+
+### 1-12. AI executables (Claude Code · Codex) <a id="ai-executables"></a>
+
+To keep the installer (DMG) small, the AI executables are not bundled in the app; they are **downloaded when needed** (internet required).
+
+| Executable | When it is downloaded | Size (download / unpacked) |
+| --- | --- | --- |
+| **Claude Code** | During first-time setup (right after the server starts) · when an app update needs a different version | about 150MB / about 310MB |
+| **Codex** | **Only when you turn on image generation.** If codex is already on this Mac (ChatGPT app, Homebrew, …), nothing is downloaded and that one is used | about 155MB / about 380MB |
+
+- **From where:** only the exact version file from the official npm registry (`registry.npmjs.org`), and it is used **only if it matches the sha512 fingerprint** recorded in this app version. Otherwise it is discarded and you are asked to retry.
+- **Where to:** `~/.hivelane/bin/<package>@<version>/` — only the current version is kept; older versions are deleted.
+- **While downloading:** the control room and records stay usable, with progress (MB and time left) shown at the top. Only Lead and team runs wait, then continue once the download finishes.
+- **If interrupted:** retrying resumes from where it stopped.
+- **If it can't download (offline or blocked network):** click **Retry** in the notice at the top. If it is still blocked, you can put the file in place by hand:
+  1. In Terminal, look up the address and name: `cat /Applications/Hivelane.app/Contents/Resources/app/dist/server/binaries.json` (`tarball` = address, `pkg`·`version` = name).
+  2. Download the file at that `tarball` address from a network where it works.
+  3. Copy it to `~/.hivelane/bin/.<pkg with / replaced by __>@<version>.tgz.part` (e.g. `~/.hivelane/bin/.@anthropic-ai__claude-agent-sdk-darwin-arm64@0.3.348.tgz.part`).
+  4. Click **Retry**. The fingerprint is checked and the file is unpacked without any network access.
+- **Installed from source** (`npm install`): none of this applies. The executables inside the packages are used as before.
 
 ---
 

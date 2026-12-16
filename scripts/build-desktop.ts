@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { specsFromLock } from '../server/binaries.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 const STAGE = join(ROOT, 'desktop', '.stage');
@@ -22,7 +23,8 @@ function mainRepoRoot(): string {
   const common = r.status === 0 ? r.stdout.trim() : '';
   return common.endsWith('/.git') ? dirname(common) : ROOT;
 }
-const OUT = join(mainRepoRoot(), 'dist', 'desktop');
+// HIVELANE_DMG_OUT: 시험 빌드를 다른 곳에(이미 낸 같은 버전 DMG 를 덮어쓰지 않게)
+const OUT = process.env.HIVELANE_DMG_OUT ?? join(mainRepoRoot(), 'dist', 'desktop');
 const require = createRequire(import.meta.url);
 
 function run(cmd: string, args: string[], cwd = ROOT): void {
@@ -57,6 +59,16 @@ writeFileSync(join(STAGE, 'package.json'), JSON.stringify({
 }, null, 2));
 // .stage 는 저장소 node_modules 와 따로 노는 폴더다(실행용 패키지만)
 run('npm', ['install', '--omit=dev', '--no-audit', '--no-fund', '--no-package-lock'], STAGE);
+
+// AI 실행 파일(Claude Code ~310MB · Codex CLI ~380MB)은 DMG 에 넣지 않는다 — 앱이 처음 쓸 때 공식 npm 레지스트리에서 받는다(server/binaries.ts).
+// 받을 정확한 버전·tarball·integrity(sha512)는 .stage 에 실제로 깔린 것(숨은 lock)에서 적어 두고, 패키지 폴더는 지운다.
+{
+  const hidden = JSON.parse(readFileSync(join(STAGE, 'node_modules', '.package-lock.json'), 'utf8')) as Parameters<typeof specsFromLock>[0];
+  const specs = specsFromLock(hidden);
+  if (!specs.claude || !specs.codex) throw new Error('.stage 에서 Claude/Codex 실행 파일 패키지 정보를 찾지 못했습니다');
+  writeFileSync(join(STAGE, 'dist', 'server', 'binaries.json'), JSON.stringify(specs, null, 2));
+  for (const s of Object.values(specs)) { rmSync(join(STAGE, 'node_modules', ...s.pkg.split('/')), { recursive: true, force: true }); console.log(`  - 뺌: ${s.pkg}@${s.version}`); }
+}
 
 console.log('3) DMG 만들기(서명 없음)');
 // electron-builder 는 개발용 의존성(설치 후에만 있다)이라 타입 없이 불러온다

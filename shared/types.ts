@@ -591,6 +591,20 @@ export interface StateSnapshot {
   /** 조직별 슈퍼 권한(켜져 있을 때만) */
   superByOrg?: Record<string, { on: boolean; until: string | null; safeSecrets: boolean; safeDestructive: boolean; by: string; at: string } | null>;
   vapidPublicKey: string | null;
+  /** AI 실행 파일(맥 앱은 내려받아 씀 · 없으면 옛 서버) */
+  binaries?: Record<'claude' | 'codex', BinaryView>;
+}
+
+/** AI 실행 파일 상태 — ok: 쓸 수 있음 · downloading: 받는 중 · missing: 아직 안 받음 · error: 받기 실패 */
+export interface BinaryView {
+  state: 'ok' | 'downloading' | 'missing' | 'error';
+  version: string | null;
+  /** installed = 설치된 패키지(소스 설치) · downloaded = ~/.hivelane/bin 에 받은 것 */
+  source: 'installed' | 'downloaded' | null;
+  got: number;
+  total: number;
+  startedAt: string | null;
+  error: string | null;
 }
 
 export interface TeamDetail {

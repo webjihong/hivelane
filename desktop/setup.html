@@ -28,6 +28,8 @@
   .lang button { border-radius: 0; padding: 4px 12px; font-size: 13px; }
   .lang button:first-of-type { border-radius: 8px 0 0 8px; }
   .lang button:last-of-type { border-radius: 0 8px 8px 0; border-left: 0; }
+  .bar { grid-column: 2 / 4; height: 6px; background: var(--bg); border-radius: 3px; overflow: hidden; margin-top: 6px; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s; }
   .lang button[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: #FFFFFF; }
 </style>
 </head>
@@ -43,6 +45,7 @@
 
   <div class="step" id="s-git"><span class="dot"></span><div class="t" data-ko="git (개발자 도구)">git (developer tools)</div><span id="b-git"></span><div class="d" id="d-git" data-ko="확인 중…">Checking…</div></div>
   <div class="step opt" id="s-claude"><span class="dot"></span><div class="t" data-ko="Claude 계정">Claude account</div><span></span><div class="d" data-ko="서버를 시작한 뒤 화면의 설정에서 로그인합니다. Claude Pro·Max 구독이나 API 키가 필요합니다.">After the server starts, log in from Settings. You need a Claude Pro/Max subscription or an API key.</div></div>
+  <div class="step" id="s-bin"><span class="dot"></span><div class="t" data-ko="AI 실행 파일 (Claude Code)">AI executable (Claude Code)</div><span id="b-bin"></span><div class="d" id="d-bin" data-ko="서버를 시작하면 공식 배포처(npm)에서 내려받습니다(약 150MB · 인터넷 필요). 받는 동안에도 나머지는 계속됩니다.">Downloaded from the official source (npm) after the server starts (about 150MB · internet needed). Setup continues while it downloads.</div><div class="bar" id="bar-bin" hidden><i></i></div></div>
   <div class="step" id="s-ts"><span class="dot"></span><div class="t" data-ko="Tailscale (선택 · 휴대폰 접속)">Tailscale (optional · phone access)</div><span id="b-ts"></span><div class="d" id="d-ts" data-ko="확인 중…">Checking…</div></div>
   <div class="step" id="s-server"><span class="dot"></span><div class="t" data-ko="Hivelane 서버">Hivelane server</div><span></span><div class="d" id="d-server" data-ko="확인 중…">Checking…</div></div>
 

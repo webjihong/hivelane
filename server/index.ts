@@ -37,6 +37,7 @@ import { ClaudeAiDirectory } from './mcp/claudeai.ts';
 import { mcpKeychain, memorySecrets } from './mcp/secrets.ts';
 import { BrowserHub } from './mcp/browser.ts';
 import { ImageGen } from './imagegen.ts';
+import { Binaries, initBinaries } from './binaries.ts';
 import { findTmux, realTmux, TerminalManager } from './terminals.ts';
 import { attachTerminalWs } from './http/termws.ts';
 
@@ -47,6 +48,11 @@ const log = logger('main');
 // 복구를 골랐으면 DB 를 열기 전에 풀어 둔 백업으로 바꿔 끼운다
 try { const r = applyPendingRestore(cfg); if (r) log.warn(`백업으로 복구함: ${r}`); } catch (e) { log.error('백업 복구 실패(지금 DB 그대로 씀)', e); }
 
+// AI 실행 파일: 맥 앱은 설치 파일에 넣지 않고 ~/.hivelane/bin 에 받아 둔다(소스 설치는 node_modules 그대로)
+const binaries = new Binaries({ home: cfg.home, onChange: () => bus.emitEvent({ type: 'state', reason: 'binaries' }) });
+initBinaries(binaries);
+// 시작할 때마다 이 앱이 요구하는 정확한 버전이 있는지 보고, 없을 때만(첫 실행·버전 바뀜) 받는다
+if (binaries.needsDownload('claude')) void binaries.ensure('claude').catch(() => undefined);
 const store = new Store(openDb(cfg.dbPath));
 initServerI18n(() => store.getSettings().lang ?? 'ko', SERVER_EN);
 seedTemplates(store);
@@ -66,6 +72,8 @@ accountsTimer.unref();
 for (const a of accounts.list()) if (a.id !== 'default') void accounts.usage(a.id).refresh();
 const runner = new AgentRunner({ store, slots, onRateLimit: () => usage.poke() });
 const imageGen = new ImageGen({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'image' }) });
+// Codex 는 이미지 생성을 켰는데 쓸 codex 가 없을 때만(첫 실행엔 받지 않음 · 버전이 바뀌면 다시)
+if (imageGen.config().enabled && !imageGen.codexPath() && binaries.needsDownload('codex')) void binaries.ensure('codex').catch(() => undefined);
 // 저장소에서 직접 도는 서버면 지금 커밋(조직 간 회신의 「반영됨」 판단용)
 const selfRoot = join(import.meta.dirname, '..');
 const runningSha = installKind() === 'source' ? headOf(selfRoot) : null;

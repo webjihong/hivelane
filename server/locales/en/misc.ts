@@ -201,4 +201,9 @@ export default {
   "총괄이 5분 안에 판단하지 못함": "The Lead did not decide within 5 minutes",
   "총괄이 시간 안에 판단하지 못해 사람에게 넘김": "The Lead did not decide in time; handed to a person",
   "지울 메시지가 없습니다": "No messages to delete",
+  // AI 실행 파일 내려받기
+  '{name}: 받을 버전 정보가 없습니다(binaries.json · package-lock)': '{name}: no version info to download (binaries.json · package-lock)',
+  '내려받기 실패(HTTP {status})': 'Download failed (HTTP {status})',
+  '검증 실패(sha512 불일치) — 받은 파일을 버렸습니다. 다시 시도하세요': 'Verification failed (sha512 mismatch) — the downloaded file was discarded. Try again',
+  '압축 안에 실행 파일이 없습니다: {exe}': 'The executable is missing from the archive: {exe}',
 } as Record<string, string>;
