@@ -14,6 +14,7 @@ import { runCodexTurn } from './codex.ts';
 
 import { localClaudeBin } from '../mcp/claudeai.ts';
 import { ensureBin } from '../binaries.ts';
+import { stepDetail } from '../../shared/stepTitle.ts';
 
 const log = logger('runner');
 
@@ -349,7 +350,7 @@ export class AgentRunner {
           const input = b.input as Record<string, unknown>;
           const cmd = b.name === 'Bash' ? String(input.command ?? '') : (input.file_path as string | undefined) ?? (input.pattern as string | undefined) ?? null;
           store.startRun({ agent_id: owner, team_id: c.teamId, tool_use_id: b.id, tool: b.name, command: cmd ? truncate(cmd, 2000) : null });
-          store.addAgentEvent({ agent_id: owner, team_id: c.teamId, kind: 'tool_use', name: b.name, body: describeTool(b.name, input) + (b.name === 'Bash' ? `\n$ ${truncate(String(input.command ?? ''), 1500)}` : '') });
+          store.addAgentEvent({ agent_id: owner, team_id: c.teamId, kind: 'tool_use', name: b.name, body: describeTool(b.name, input) + ((d) => (d ? `\n$ ${d}` : ''))(stepDetail(b.name, input)) });
           if ((b.name === 'Agent' || b.name === 'Task') && typeof input.subagent_type === 'string') {
             c.agentTaskUse.set(b.id, input.subagent_type);
             const subId = c.subByType.get(input.subagent_type);

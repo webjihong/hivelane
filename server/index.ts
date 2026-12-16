@@ -40,6 +40,7 @@ import { ImageGen } from './imagegen.ts';
 import { Binaries, initBinaries } from './binaries.ts';
 import { findTmux, realTmux, TerminalManager } from './terminals.ts';
 import { attachTerminalWs } from './http/termws.ts';
+import { setStepNames } from './agents/guard.ts';
 
 const cfg = loadConfig();
 ensureDirs(cfg);
@@ -144,6 +145,8 @@ updates.start();
 // tmux 가 있으면 터미널을 Hivelane 전용 tmux 세션에서 돌려 서버가 다시 시작해도 살린다
 const tmuxBin = findTmux();
 const terminals = new TerminalManager({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'terminals' }), tmux: tmuxBin ? realTmux(tmuxBin, join(cfg.home, 'tmux'), `hivelane-${cfg.port}`) : null, home: cfg.home });
+// 행동 제목에 팀·터미널 이름(「결제팀 팀에 전달」 · 「web-1에서 점검」)
+setStepNames({ team: (id) => store.getTeam(id)?.name ?? null, terminal: (id) => terminals.list().find((t) => t.id === id)?.name ?? null });
 po.terminals = terminals; // 총괄이 터미널을 보고 점검할 수 있게(읽기·읽기 전용 점검·입력만)
 try { terminals.restore(); } catch (e) { log.warn('tmux 터미널 되찾기 실패', e); }
 const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, accounts, backups, updates, terminals, imageGen, mcp });

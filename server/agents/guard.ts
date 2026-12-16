@@ -1,5 +1,6 @@
 import { serverLang, st } from '../i18n.ts';
 import { toolText } from '../../shared/toolNames.ts';
+import { stepTitle, type StepNames } from '../../shared/stepTitle.ts';
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
@@ -63,22 +64,12 @@ export function isHeavy(command: string, heavy: string[]): boolean {
   return matchesAny(command, heavy) !== null;
 }
 
-/** 도구 호출을 화면에 보여 줄 한 줄 요약. */
+/** 팀·터미널 id → 이름(서버가 시작할 때 넣음 · 없으면 id 그대로) */
+let stepNames: StepNames = {};
+export function setStepNames(n: StepNames): void { stepNames = n; }
+
+/** 도구 호출을 화면에 보여 줄 한 줄 요약(대상 포함 · shared/stepTitle.ts). 모르면 도구 이름. */
 export function describeTool(tool: string, input: unknown): string {
-  const i = (input ?? {}) as Record<string, unknown>;
-  const s = (v: unknown) => (typeof v === 'string' ? v : '');
-  const short = (p: string) => p.split('/').slice(-2).join('/');
-  switch (tool) {
-    case 'Bash': return st('실행: {what}', { what: s(i.description) || s(i.command).slice(0, 80) });
-    case 'Read': return st('읽기: {what}', { what: short(s(i.file_path)) });
-    case 'Write': return st('작성: {what}', { what: short(s(i.file_path)) });
-    case 'Edit': case 'MultiEdit': return st('수정: {what}', { what: short(s(i.file_path)) });
-    case 'Glob': return st('파일 찾기: {what}', { what: s(i.pattern) });
-    case 'Grep': return st('검색: {what}', { what: s(i.pattern).slice(0, 60) });
-    case 'Agent': case 'Task': return st('{who}에게 맡김: {what}', { who: s(i.subagent_type) || st('서브에이전트'), what: s(i.description) });
-    case 'TodoWrite': return st('할 일 정리');
-    case 'WebFetch': return st('웹 읽기: {what}', { what: s(i.url).slice(0, 60) });
-    default:
-      return toolText(tool, serverLang());
-  }
+  const lang = serverLang();
+  return stepTitle(tool, input, lang, stepNames) ?? toolText(tool, lang);
 }

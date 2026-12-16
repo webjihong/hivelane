@@ -108,10 +108,16 @@ code { font-family: var(--font-mono); font-size: .92em; background: var(--surfac
 .ta-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ta-toggle { align-self: flex-start; }
 .ta-tl { list-style: none; margin: 0; padding: 2px 0 0 2px; display: flex; flex-direction: column; gap: 3px; border-left: 1px solid var(--line); }
-.ta-step { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding-left: 8px; position: relative; min-width: 0; }
-.ta-step .ta-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.ta-step { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); padding-left: 8px; position: relative; min-width: 0; }
+.ta-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ta-step .ta-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-size: 12px; }
+.ta-step .ta-name.ta-link:hover { text-decoration: underline; }
 .ta-step .ta-ms { flex: none; font-variant-numeric: tabular-nums; }
-.ta-dot { position: absolute; left: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
+.ta-dot { position: absolute; left: -4px; top: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
+.ta-err { color: var(--crit); padding-left: calc(1.2em + 6px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ta-detail { display: flex; align-items: flex-start; gap: 8px; margin-left: calc(1.2em + 6px); padding: 4px 6px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.ta-detail code { flex: 1; min-width: 0; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-all; color: var(--fg); max-height: 8em; overflow: auto; }
+.ta-sub { margin-left: 4px; }
 .ta-step.run .ta-dot { background: var(--accent); animation: ta-pulse 1.2s ease-in-out infinite; }
 .ta-step.fail .ta-dot { background: var(--crit); }
 .ta-step.fail .ta-ms { color: var(--crit); }

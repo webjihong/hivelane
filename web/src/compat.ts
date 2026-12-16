@@ -25,7 +25,8 @@ export function normSteps(v: unknown): TurnStep[] {
     const tool = str(o?.tool);
     const at = str(o?.at);
     if (!o || !tool || !at) continue;
-    out.push({ tool, at, end: str(o.end), ok: typeof o.ok === 'boolean' ? o.ok : null });
+    // 옛 서버(4 전)는 제목·원문·오류가 없다 → null(화면은 도구 이름으로)
+    out.push({ tool, at, end: str(o.end), ok: typeof o.ok === 'boolean' ? o.ok : null, title: str(o.title), detail: str(o.detail), err: str(o.err) });
   }
   return out;
 }

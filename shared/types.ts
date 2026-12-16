@@ -534,7 +534,15 @@ export interface OrgMigrationDraft {
 }
 
 /** 한 턴 안의 행동 하나(도구 호출) — tool 은 원래 이름(화면이 사람 말로 바꿈) */
-export interface TurnStep { tool: string; at: string; end: string | null; ok: boolean | null }
+export interface TurnStep {
+  tool: string; at: string; end: string | null; ok: boolean | null;
+  /** 표시 제목(대상 포함 · shared/stepTitle.ts) — 없으면 도구 이름 */
+  title?: string | null;
+  /** 펼쳐 볼 원문(명령 · 짧게·비밀값 가림) */
+  detail?: string | null;
+  /** 실패면 오류 첫 줄 */
+  err?: string | null;
+}
 /** 끝난 턴의 행동 요약(답 메시지 위 「행동 n개 · 1분 12초」) */
 export interface TurnActivity { count: number; ms: number; steps: TurnStep[] }
 /** 일하는 중인 총괄의 지금 상태(화면 「생각 중」 카드) */
