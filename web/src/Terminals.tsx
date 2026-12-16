@@ -4,6 +4,7 @@
  * 터미널은 서버가 들고 있어 화면을 닫았다 열어도 이어진다(최근 출력부터 다시 그린다).
  */
 import { FitAddon } from '@xterm/addon-fit';
+import { decodeOsc52 } from './osc52.ts';
 import { copyText } from './copy.ts';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -271,6 +272,12 @@ export function TermSidebar({ snap, cur }: { snap: StateSnapshot; cur?: string }
   );
 }
 
+/** 고른 글 복사 + 「내용이 복사되었습니다」(빈칸만이면 안 함) */
+function copied(text: string): void {
+  if (!text.trim()) return;
+  void copyText(text).then((r) => { if (r !== 'empty') toast(r === 'ok' ? t('내용이 복사되었습니다') : t('복사하지 못했습니다'), r === 'ok' ? 'good' : 'crit'); });
+}
+
 /** 터미널 한 개(xterm.js) — 서버 셸에 WebSocket 으로 붙는다 */
 export function TermPane({ id }: { id: string }) {
   const host = useRef<HTMLDivElement>(null);
@@ -288,6 +295,9 @@ export function TermPane({ id }: { id: string }) {
       cursorBlink: true, fontSize: 13, lineHeight: 1.15, scrollback: 5000, allowProposedApi: false,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, "D2Coding", monospace',
       theme: { background: '#14191d', foreground: '#dde3e8', cursor: '#f2b33d', selectionBackground: '#3a4a55' },
+      // tmux 마우스 모드(휠 스크롤용)에서도 ⌥ 끌기는 이 화면에서 직접 고르기(⌘C·바로 복사)
+      macOptionClickForcesSelection: true,
+      rightClickSelectsWord: false,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -320,21 +330,27 @@ export function TermPane({ id }: { id: string }) {
     // ⌘F(맥)·Ctrl+Shift+F: 출력 검색
     term.attachCustomKeyEventHandler((e) => {
       if (e.type === 'keydown' && e.key.toLowerCase() === 'f' && (e.metaKey || (e.ctrlKey && e.shiftKey))) { e.preventDefault(); setSearching(true); return false; }
+      // ⌘C: 고른 글이 있으면 복사(없으면 그대로 — 셸에 안 감)
+      if (e.type === 'keydown' && e.metaKey && e.key.toLowerCase() === 'c' && term.hasSelection()) { e.preventDefault(); copied(term.getSelection()); return false; }
       return true;
     });
     setXterm(term);
     // 드래그(또는 두 번 눌러 단어)로 고르면 바로 복사 + 「내용이 복사되었습니다」
-    const onMouseUp = () => {
-      if (!term.hasSelection()) return;
-      const text = term.getSelection();
-      if (!text.trim()) return;
-      void copyText(text).then((r) => { if (r !== 'empty') toast(r === 'ok' ? t('내용이 복사되었습니다') : t('복사하지 못했습니다'), r === 'ok' ? 'good' : 'crit'); });
-    };
+    const onMouseUp = () => { if (term.hasSelection()) copied(term.getSelection()); };
     el.addEventListener('mouseup', onMouseUp);
+    // tmux(마우스 모드)에서 끌거나 두 번 눌러 고른 글: tmux 가 OSC 52 로 보낸다 → 클립보드 + 같은 안내
+    const osc = term.parser.registerOscHandler(52, (data) => { const text = decodeOsc52(data); if (text) copied(text); return true; });
+    // 오른쪽 클릭: 고른 글이 있으면 복사, 없으면 클립보드 붙여넣기(tmux 메뉴 대신)
+    const onContext = (e: MouseEvent) => {
+      e.preventDefault();
+      if (term.hasSelection() && term.getSelection().trim()) { copied(term.getSelection()); term.clearSelection(); return; }
+      void navigator.clipboard?.readText().then((v) => { if (v) term.paste(v); }).catch(() => toast(t('붙여넣지 못했습니다 — ⌘V 를 쓰세요'), 'crit'));
+    };
+    el.addEventListener('contextmenu', onContext, true);
     const ro = new ResizeObserver(() => sendSize());
     ro.observe(el);
     try { localStorage.setItem(LAST, id); } catch { /* 저장 안 됨 */ }
-    return () => { disposed = true; if (timer) clearTimeout(timer); el.removeEventListener('mouseup', onMouseUp); ro.disconnect(); dataSub.dispose(); ws.close(); if (panes.get(id)?.term === term) panes.delete(id); setXterm(null); term.dispose(); };
+    return () => { disposed = true; if (timer) clearTimeout(timer); el.removeEventListener('mouseup', onMouseUp); el.removeEventListener('contextmenu', onContext, true); osc.dispose(); ro.disconnect(); dataSub.dispose(); ws.close(); if (panes.get(id)?.term === term) panes.delete(id); setXterm(null); term.dispose(); };
   }, [id, retry]);
 
   return (

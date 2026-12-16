@@ -448,7 +448,8 @@ app.on('window-all-closed', () => { /* 메뉴 막대에 남는다 */ });
 
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]));
-  tray = new Tray(icon('idle')); // @2x 는 자동으로 고른다
+  // 점검·시험용 HIVELANE_NO_TRAY=1 이면 메뉴 막대 아이콘을 띄우지 않는다(시험용 앱이 사용자 메뉴 막대에 쌓이지 않게)
+  if (!process.env.HIVELANE_NO_TRAY) tray = new Tray(icon('idle')); // @2x 는 자동으로 고른다
   // 앱을 다른 곳으로 옮겼으면(경로가 바뀜) 이 앱이 등록한 서비스를 새 경로로 다시 등록한다
   // (점검·개발용 HIVELANE_NO_SERVICE=1 이면 건드리지 않음 — 다른 포트의 시험 서버에 붙여 볼 때 실제 서비스를 옮기지 않게)
   if (!process.env.HIVELANE_NO_SERVICE && existsSync(PLIST) && serviceOwner() === 'other' && readFileSync(PLIST, 'utf8').includes('ELECTRON_RUN_AS_NODE')) await installService();

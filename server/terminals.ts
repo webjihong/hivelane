@@ -98,6 +98,11 @@ export function normalizeCwd(cwd: string | null | undefined): string {
 export const TMUX_CONF = [
   'set -g status off',
   'set -g mouse on',
+  // 마우스로 끌거나 두 번 눌러 고른 글을 화면(xterm)으로 OSC 52 로 보낸다 → 화면이 클립보드에 넣고 「복사되었습니다」
+  'set -g set-clipboard on',
+  "set -as terminal-features 'xterm*:clipboard'",
+  // 오른쪽 클릭은 화면이 처리(복사·붙여넣기) — tmux 메뉴를 띄우지 않음
+  'unbind -n MouseDown3Pane',
   'set -g history-limit 20000',
   'set -g default-terminal "xterm-256color"',
   'set -ga terminal-overrides ",xterm-256color:Tc"',
@@ -121,6 +126,8 @@ export function realTmux(bin: string, home: string, socket = 'hivelane'): Tmux {
   const conf = join(home, 'tmux.conf');
   writeFileSync(conf, TMUX_CONF);
   const base = ['-L', socket, '-f', conf];
+  // 이미 떠 있는 tmux(서버 재시작에도 살아남은 세션)에도 새 설정을 적용(-f 는 tmux 가 처음 뜰 때만 읽음)
+  try { execFileSync(bin, [...base, 'source-file', conf], { timeout: 5000, stdio: 'ignore' }); } catch { /* tmux 가 아직 없음 */ }
   return {
     bin,
     base,

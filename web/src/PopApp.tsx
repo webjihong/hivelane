@@ -4,6 +4,7 @@
  */
 import { useEffect, useState } from 'react';
 import type { StateSnapshot } from '../../shared/types.ts';
+import { Toasts } from './App.tsx';
 import { desktop, popMode } from './desktop.ts';
 import { t } from './i18n.ts';
 import { RunsWindow } from './RunPanel.tsx';
@@ -60,6 +61,7 @@ export function PopApp() {
   // 맥 앱에 「이 창은 전용 화면으로 떴다」 알림(안 오면 앱이 옛 화면으로 보고 앱 안 떠 있는 창으로 바꿈)
   useEffect(() => { if (popMode?.kind === 'term') void desktop?.popReady(); }, []);
   if (!popMode) return null;
-  if (popMode.kind === 'runs') return <RunsWindow />;
-  return popMode.id ? <PopTerm id={popMode.id} snap={snap} /> : <PopCantOpen />;
+  const body = popMode.kind === 'runs' ? <RunsWindow /> : popMode.id ? <PopTerm id={popMode.id} snap={snap} /> : <PopCantOpen />;
+  // 「내용이 복사되었습니다」 같은 알림도 이 창에(예전엔 독립 창에 알림 자리가 없어 안 보였음)
+  return <>{body}<Toasts /></>;
 }

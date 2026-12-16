@@ -27,7 +27,8 @@ function useMobile(): boolean {
   return m;
 }
 
-function Toasts() {
+/** 아래 알림(맥 앱 독립 창에서도 씀 — PopApp) */
+export function Toasts() {
   const list = useBox(toasts);
   return (
     <div className="toasts" role="status" aria-live="polite">

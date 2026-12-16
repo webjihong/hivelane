@@ -37,6 +37,7 @@ export default {
   '프로세스가 끝났습니다 (코드 {code})': 'Process exited (code {code})',
   '연결이 끊겼습니다 — 다시 연결하는 중…': 'Disconnected — reconnecting…',
   '지금 다시 연결': 'Reconnect now',
+  '붙여넣지 못했습니다 — ⌘V 를 쓰세요': 'Could not paste — use ⌘V',
   '터미널 이름': 'Terminal name',
   '이 터미널은 닫혔습니다': 'This terminal was closed',
   '서버가 다시 시작했거나 누군가 닫았습니다. 왼쪽에서 다른 터미널을 고르거나 새로 여세요.': 'The server restarted or someone closed it. Pick another terminal on the left or open a new one.',
