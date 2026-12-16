@@ -1,6 +1,8 @@
 import { Component, StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
+import { PopApp } from './PopApp.tsx';
+import { popMode } from './desktop.ts';
 import { connect, refreshChat, refreshState } from './store.ts';
 import { applyPrefs, loadPrefs } from './themes.ts';
 import { installPullToRefresh } from './pull.ts';
@@ -28,7 +30,8 @@ class Guard extends Component<{ children: ReactNode }, { error: Error | null }> 
 
 const el = document.getElementById('root');
 if (!el) throw new Error('#root 가 없습니다');
-createRoot(el).render(<StrictMode><Guard><App /></Guard></StrictMode>);
+// 맥 앱의 떠 있는 OS 창(?pop=…)이면 그 부품만
+createRoot(el).render(<StrictMode><Guard>{popMode ? <PopApp /> : <App />}</Guard></StrictMode>);
 
 void refreshState();
 void refreshChat();

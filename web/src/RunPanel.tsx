@@ -11,10 +11,11 @@ import { copyWithToast } from './copy.ts';
 import { t } from './i18n.ts';
 import { act, api, box, clock, go, onLive, refreshState, snapshot, toast, useBox } from './store.ts';
 import { sendTo } from './termTools.tsx';
+import { desktop, popMode } from './desktop.ts';
 import { clampSize, fitGeo, ResizeHandles, startMove, type Geo } from './Resizable.tsx';
 
 /* ---------- 설정(이 기기) ---------- */
-export interface RunPrefs { collapseSec: number; fromList: boolean; /** 사용자가 끌어 정한 카드 너비·높이(px) · 없으면 너비는 화면 폭의 48%(640~960), 높이는 내용대로 */ width?: number | null; height?: number | null; /** 패널(쌓인 카드 묶음) 위치: 화면 오른쪽·아래에서의 거리 · 없으면 16·16 */ right?: number | null; bottom?: number | null }
+export interface RunPrefs { collapseSec: number; fromList: boolean; /** 맥 앱 실행 패널 창: 성공 뒤(collapseSec 초 후) 작게 접기 · 탭 닫기 · 그대로 */ popDone?: 'shrink' | 'close' | 'keep'; /** 사용자가 끌어 정한 카드 너비·높이(px) · 없으면 너비는 화면 폭의 48%(640~960), 높이는 내용대로 */ width?: number | null; height?: number | null; /** 패널(쌓인 카드 묶음) 위치: 화면 오른쪽·아래에서의 거리 · 없으면 16·16 */ right?: number | null; bottom?: number | null }
 const PREF_KEY = 'hl.runpanel';
 export const runPrefs = box<RunPrefs>((() => { try { return { collapseSec: 5, fromList: false, ...(JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') as Partial<RunPrefs>) }; } catch { return { collapseSec: 5, fromList: false }; } })());
 /** 크기 초기화(기본 너비·내용 높이) */
@@ -38,8 +39,14 @@ interface Card { id: number; name: string; again: (() => void) | null; chip: boo
 const cards = box<Card[]>([]);
 const recentOpen = box(false);
 export const openRun = (id: number, name: string, again: (() => void) | null = null): void => {
-  cards.set((l) => (l.some((c) => c.id === id) ? l.map((c) => (c.id === id ? { ...c, chip: false } : c)) : [...l, { id, name, again, chip: false, big: false }].slice(-6)));
+  // 맥 앱 메인 창: 실행 패널은 독립 OS 창(창 하나에 탭) · 실행 패널 창 안이나 브라우저는 여기(앱 안)
+  if (desktop && !popMode) { void desktop.popRun(id, name); return; }
+  const big = popMode?.kind === 'runs';
+  cards.set((l) => (l.some((c) => c.id === id) ? l.map((c) => (c.id === id ? { ...c, chip: false } : c)) : [...l, { id, name, again, chip: false, big }].slice(-12)));
+  activeTab.set(id);
 };
+/** 실행 패널 창(탭): 지금 보이는 실행 */
+export const activeTab = box<number | null>(null);
 const patch = (id: number, p: Partial<Card>) => cards.set((l) => l.map((c) => (c.id === id ? { ...c, ...p } : c)));
 const close = (id: number) => cards.set((l) => l.filter((c) => c.id !== id));
 
@@ -81,7 +88,7 @@ function AnsiText({ text }: { text: string }) {
   return <>{spans.map((s, i) => (s.fg == null && s.bg == null && !s.bold && !s.dim && !s.underline ? s.text : <span key={i} style={{ color: s.fg != null ? FG[s.fg] : undefined, background: s.bg != null ? FG[s.bg] : undefined, fontWeight: s.bold ? 700 : undefined, opacity: s.dim ? 0.7 : undefined, textDecoration: s.underline ? 'underline' : undefined }}>{s.text}</span>))}</>;
 }
 
-function RunCard({ c }: { c: Card }) {
+export function RunCard({ c, onDone }: { c: Card; onDone?: (ok: boolean) => void }) {
   const [run, setRun] = useState<ScriptRunView | null>(null);
   const [out, setOut] = useState('');
   const [full, setFull] = useState(false);
@@ -104,6 +111,7 @@ function RunCard({ c }: { c: Card }) {
   const ok = done && run!.exit_code === 0;
   const fail = done && !ok;
   // 성공은 몇 초 뒤 칩으로 접힘(0 이면 안 접음)
+  useEffect(() => { if (done) onDone?.(ok); }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (ok && prefs.collapseSec > 0 && !c.big) { const tm = setTimeout(() => patch(c.id, { chip: true }), prefs.collapseSec * 1000); return () => clearTimeout(tm); } return undefined; }, [ok, prefs.collapseSec, c.id, c.big]);
   useEffect(() => { if (stick && pre.current) pre.current.scrollTop = pre.current.scrollHeight; }, [out, stick, full, c.big]);
   const started = run ? Date.parse(run.started_at) : now;
@@ -204,3 +212,58 @@ export function RunPanel({ snap }: { snap: StateSnapshot }) {
 /** 단축키 등에서 「최근 실행」 열기 */
 export const toggleRecent = (): void => recentOpen.set(!recentOpen.get());
 
+
+/** 실행 패널 창(맥 앱 독립 OS 창) — 실행 여러 개는 창 하나에 탭으로(창이 너무 많아지지 않게) */
+export function RunsWindow() {
+  const list = useBox(cards);
+  const act0 = useBox(activeTab);
+  const prefs = useBox(runPrefs);
+  const [onTop, setOnTop] = useState(false);
+  const [doneOk, setDoneOk] = useState<Set<number>>(new Set());
+  const [small, setSmall] = useState(false);
+  useEffect(() => {
+    if (!desktop) return;
+    void desktop.popReady().then((rs) => rs.forEach((r) => openRun(r.id, r.name)));
+    void desktop.popState().then((s) => setOnTop(s.onTop));
+    return desktop.onRun((r) => { openRun(r.id, r.name); if (small) { setSmall(false); void desktop!.popShrink(false); } });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // 성공 뒤: 작게 접기(모두 성공이면) · 탭 닫기 · 그대로
+  useEffect(() => {
+    if (!desktop || !list.length || prefs.collapseSec <= 0 || (prefs.popDone ?? 'shrink') === 'keep') return;
+    const allOk = list.every((c) => doneOk.has(c.id));
+    const tm = setTimeout(() => {
+      if ((prefs.popDone ?? 'shrink') === 'close') {
+        const left = list.filter((c) => !doneOk.has(c.id));
+        cards.set(left);
+        if (!left.length) void desktop!.popClose();
+      } else if (allOk && !small) { setSmall(true); void desktop!.popShrink(true); }
+    }, prefs.collapseSec * 1000);
+    return () => clearTimeout(tm);
+  }, [doneOk, list.length, prefs.collapseSec, prefs.popDone]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cur = list.find((c) => c.id === act0) ?? list[list.length - 1];
+  const closeTab = (id: number) => { const left = list.filter((c) => c.id !== id); cards.set(left); if (!left.length) void desktop?.popClose(); };
+  return (
+    <div className="pop-win pop-runs">
+      <div className="pop-h" onDoubleClick={() => { if (small) { setSmall(false); void desktop?.popShrink(false); } }}>
+        <div className="pop-tabs">
+          {list.map((c) => (
+            <span key={c.id} className={`pop-tab${cur?.id === c.id ? ' on' : ''}`}>
+              <button type="button" onClick={() => { activeTab.set(c.id); if (small) { setSmall(false); void desktop?.popShrink(false); } }}>{doneOk.has(c.id) ? '✓ ' : ''}{c.name}</button>
+              <button type="button" className="pop-tab-x" aria-label={t('닫기')} onClick={() => closeTab(c.id)}>×</button>
+            </span>
+          ))}
+          {!list.length && <span className="muted small">{t('실행 기다리는 중…')}</span>}
+        </div>
+        <span className="pop-btns">
+          <button type="button" className={onTop ? 'on' : ''} title={onTop ? t('모든 앱 위에 항상 표시 끄기') : t('모든 앱 위에 항상 표시')} onClick={() => void desktop?.popTop(!onTop).then(setOnTop)}>📌</button>
+          <button type="button" title={t('최근 실행')} onClick={toggleRecent}>🕘</button>
+          <button type="button" title={t('창 닫기')} onClick={() => void desktop?.popClose()}>×</button>
+        </span>
+      </div>
+      <div className="pop-body">
+        {useBox(recentOpen) && <Recent />}
+        {cur && <RunCard key={cur.id} c={{ ...cur, big: true }} onDone={(ok) => setDoneOk((s) => { const n = new Set(s); if (ok) n.add(cur.id); return n; })} />}
+      </div>
+    </div>
+  );
+}

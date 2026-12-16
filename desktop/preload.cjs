@@ -15,5 +15,20 @@ if (location.protocol === 'file:') {
 }
 
 if (location.protocol === 'http:' && location.hostname === '127.0.0.1') {
-  contextBridge.exposeInMainWorld('hlDesktop', { focus: () => ipcRenderer.invoke('hl:focus') });
+  contextBridge.exposeInMainWorld('hlDesktop', {
+    focus: () => ipcRenderer.invoke('hl:focus'),
+    // 떠 있는 창(독립 OS 창): 터미널 띄우기 · 실행 패널(창 하나에 탭)
+    popTerm: (id, name) => ipcRenderer.invoke('hl:popTerm', id, name),
+    popRun: (runId, name) => ipcRenderer.invoke('hl:popRun', runId, name),
+    popReady: () => ipcRenderer.invoke('hl:popReady'),
+    popClose: () => ipcRenderer.invoke('hl:popClose'),
+    popCloseKey: (key) => ipcRenderer.invoke('hl:popCloseKey', key),
+    popDock: (hash) => ipcRenderer.invoke('hl:popDock', hash),
+    popTop: (on) => ipcRenderer.invoke('hl:popTop', on),
+    popState: () => ipcRenderer.invoke('hl:popState'),
+    popShrink: (small) => ipcRenderer.invoke('hl:popShrink', small),
+    popReopen: (on) => ipcRenderer.invoke('hl:popReopen', on),
+    onPops: (cb) => { const f = (_e, keys) => cb(keys); ipcRenderer.on('hl:pops', f); return () => ipcRenderer.removeListener('hl:pops', f); },
+    onRun: (cb) => { const f = (_e, run) => cb(run); ipcRenderer.on('hl:addRun', f); return () => ipcRenderer.removeListener('hl:addRun', f); },
+  });
 }

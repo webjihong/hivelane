@@ -16,6 +16,7 @@ import { TermDashboard } from './TermDashboard.tsx';
 
 import { onShortcut } from './shortcuts.ts';
 import { closeFloat, floats, floatTerm, focusFloat } from './termFloat.ts';
+import { poppedTerms } from './desktop.ts';
 import { broadcast, FilePanel, fanOut, KeysPanel, loadKeys, panes, paneText, saveText, SearchBar, SnippetsPanel, sshKeys } from './termTools.tsx';
 
 const LAST = 'hl.term.last';
@@ -365,6 +366,7 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
   const [mobile, setMobile] = useState(() => matchMedia('(max-width: 760px)').matches);
   const bc = useBox(broadcast);
   const fl = useBox(floats);
+  const pp = useBox(poppedTerms);
   const [snipOpen, setSnipOpen] = useState(false);
   const [filesFor, setFilesFor] = useState<string | null>(null);
   const filesReq = useBox(openFilesReq);
@@ -373,7 +375,7 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
   useEffect(() => { const f = () => setLayouts(loadLayouts()); addEventListener('storage', f); return () => removeEventListener('storage', f); }, []);
 
   // 떠 있는 터미널을 목록에서 열면 그 창으로 포커스
-  useEffect(() => { if (v && fl.some((f) => f.id === v.id)) focusFloat(v.id); }, [v?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (v && (fl.some((f) => f.id === v.id) || pp.has(v.id))) focusFloat(v.id); }, [v?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const groupTerms = v ? (tv?.terminals ?? []).filter((x) => x.groupId === v.groupId) : [];
   const byId = new Map(groupTerms.map((x) => [x.id, x]));
   const saved = v ? layouts[v.groupId]?.root ?? null : null;
@@ -504,7 +506,7 @@ export function TermMain({ snap, id }: { snap: StateSnapshot; id?: string }) {
             <button type="button" className="tm-ib" title={t('이 칸 빼기(터미널은 그대로)')} aria-label={t('이 칸 빼기(터미널은 그대로)')} onMouseDown={(e) => e.stopPropagation()} onClick={() => commit(removeLeaf(root, pid), pid === v.id ? leaves(removeLeaf(root, pid))[0] : undefined)}>×</button>
           </div>
         )}
-        {fl.some((f) => f.id === pid) ? (
+        {fl.some((f) => f.id === pid) || pp.has(pid) ? (
           <div className="tm-floated">
             <span>⧉ {t('떠 있는 창에서 보는 중')}</span>
             <button type="button" className="btn" onClick={() => focusFloat(pid)}>{t('창으로 가기')}</button>

@@ -13,6 +13,7 @@ import { sendTo } from './termTools.tsx';
 import { Section } from './ui.tsx';
 import { redirectTyping } from './typeToInput.ts';
 import { closeFloat, floatTerm, isFloating } from './termFloat.ts';
+import { canPop, desktop } from './desktop.ts';
 import { resetRunSize, runPrefs, runScriptPanel, runSnippetPanel, setRunPrefs, toggleRecent } from './RunPanel.tsx';
 import { allDefs, comboOf, conflictOf, DEFAULTS, dispatchKey, dynamicDefs, keysOf, onShortcut, overrides, prettyKey, resetKeys, setKeys, type ShortcutDef, type ShortcutGroup } from './shortcuts.ts';
 
@@ -181,7 +182,25 @@ function RunPanelPrefs({ ro }: { ro: boolean }) {
       <div className="small muted">{t('명령 조각·스크립트를 단축키로 실행하면 지금 화면 오른쪽 아래(휴대폰은 아래 시트)에 실행 과정과 결과가 뜹니다 · 「최근 실행」은 ⇧⌘R')}</div>
       <label className="row small" style={{ gap: 6 }}>{t('성공하면 이 초 뒤 칩으로 접기(0 = 안 접음)')} <input type="number" min={0} max={600} value={p.collapseSec} disabled={ro} style={{ width: 70 }} onChange={(e) => setRunPrefs({ collapseSec: Math.max(0, Math.min(600, Math.round(Number(e.target.value) || 0))) })} /></label>
       <div className="row small" style={{ gap: 8 }}>{t('카드 크기: {size}', { size: p.width || p.height ? `${p.width ? `${p.width}px` : t('기본 너비')} × ${p.height ? `${p.height}px` : t('내용 높이')}` : t('기본(화면 폭 48%)') })} <span className="muted">{t('카드 머리를 끌어 옮기고, 네 변·네 모서리를 끌어 크기를 바꿈')}</span>{!ro && (p.width || p.height || p.right != null || p.bottom != null) && <button className="btn" type="button" onClick={() => { resetRunSize(); toast(t('실행 패널 위치·크기를 기본으로 되돌렸습니다'), 'good'); }}>{t('위치·크기 초기화')}</button>}</div>
+      {canPop && <PopPrefs ro={ro} />}
       <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={p.fromList} disabled={ro} onChange={(e) => setRunPrefs({ fromList: e.target.checked })} />{t('터미널의 명령 조각 목록에서 「바로 실행」 조각을 눌러도 실행 패널에서(끄면 지금 터미널에 입력)')}</label>
     </div>
+  );
+}
+
+/** 맥 앱: 떠 있는 창(독립 OS 창) 설정 */
+function PopPrefs({ ro }: { ro: boolean }) {
+  const p = useBox(runPrefs);
+  const [reopen, setReopen] = useState<boolean | null>(null);
+  useEffect(() => { void desktop?.popState().then((s) => setReopen(s.reopen)); }, []);
+  return (
+    <>
+      <div className="small muted">{t('맥 앱에서는 터미널 띄우기·실행 패널이 독립 창으로 열립니다(바탕화면·다른 모니터로 옮길 수 있고 창마다 위치·크기를 기억). 기본은 Hivelane 위에, 📌 로 모든 앱 위에 항상. 브라우저에서는 앱 안 떠 있는 창으로 열립니다.')}</div>
+      <label className="row small" style={{ gap: 6 }}>{t('실행 패널 창: 성공하면')}
+        <select value={p.popDone ?? 'shrink'} disabled={ro} onChange={(e) => setRunPrefs({ popDone: e.target.value as 'shrink' | 'close' | 'keep' })}>
+          <option value="shrink">{t('작게 접기')}</option><option value="close">{t('그 탭 닫기')}</option><option value="keep">{t('그대로 두기')}</option>
+        </select></label>
+      {reopen !== null && <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={reopen} disabled={ro} onChange={(e) => void desktop?.popReopen(e.target.checked).then(setReopen)} />{t('앱을 다시 켤 때 떠 있던 터미널 창을 같은 자리에 다시 열기')}</label>}
+    </>
   );
 }

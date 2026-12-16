@@ -1,5 +1,11 @@
 /** Shortcuts.tsx · shortcuts.ts */
 export default {
+  '맥 앱에서는 터미널 띄우기·실행 패널이 독립 창으로 열립니다(바탕화면·다른 모니터로 옮길 수 있고 창마다 위치·크기를 기억). 기본은 Hivelane 위에, 📌 로 모든 앱 위에 항상. 브라우저에서는 앱 안 떠 있는 창으로 열립니다.': 'In the Mac app, floating terminals and the run panel open as separate windows (move them anywhere, including other monitors; each remembers its position and size). By default they stay above Hivelane; 📌 keeps them above all apps. In a browser they open as in-app floating windows.',
+  '실행 패널 창: 성공하면': 'Run panel window, on success:',
+  '작게 접기': 'Shrink',
+  '그 탭 닫기': 'Close that tab',
+  '그대로 두기': 'Leave as is',
+  '앱을 다시 켤 때 떠 있던 터미널 창을 같은 자리에 다시 열기': 'Reopen floating terminal windows in the same place when the app restarts',
   '위치·크기 초기화': 'Reset position and size',
   '실행 패널 위치·크기를 기본으로 되돌렸습니다': 'Run panel position and size reset to default',
   '카드 머리를 끌어 옮기고, 네 변·네 모서리를 끌어 크기를 바꿈': 'drag a card\'s header to move it, and any edge or corner to resize',

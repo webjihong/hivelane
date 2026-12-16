@@ -5,11 +5,12 @@
  * - 이미 다른 방식(개발용 npm run service:install)으로 서버가 떠 있으면 그 서버에 붙기만 한다.
  * - 서버가 없으면 처음 실행 안내 화면(setup.html)에서 점검 → 설치 → 시작.
  */
-import { app, BrowserWindow, Menu, Tray, clipboard, ipcMain, nativeImage, shell, dialog } from 'electron';
+import { app, BrowserWindow, Menu, Tray, clipboard, ipcMain, nativeImage, screen, shell, dialog } from 'electron';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
+import { fitToDisplays } from './pops.mjs';
 
 const LABEL = 'com.webjihong.hivelane';
 /** 로그인 항목에 「Hivelane」(앱 아이콘)으로 보이게 서비스를 이 앱에 묶는다 — electron-builder appId 와 같아야 한다 */
@@ -187,6 +188,8 @@ function createWindow() {
   // 창을 닫아도 앱(메뉴 막대)은 남는다. 서버는 launchd 가 따로 돌린다.
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); win?.hide(); } });
   win.on('closed', () => { win = null; });
+  win.on('focus', () => setTimeout(raisePops, 0));
+  win.webContents.on('did-finish-load', () => notifyPops());
 }
 
 async function openMain() {
@@ -298,6 +301,75 @@ async function connectPhone() {
 }
 
 
+/* ---------- 떠 있는 창(터미널 띄우기 · 실행 패널) — 맥 앱에서는 독립 OS 창 ----------
+ * 키: term:<터미널 id> · runs(실행 패널 — 창 하나에 탭). 위치·크기·모니터·「모든 앱 위」는 앱 설정 폴더(popouts.json)에 창별로 기억.
+ * 기본은 「Hivelane 위에」: 메인 창이 앞으로 오면 떠 있는 창을 그 위로 올린다(자식 창은 메인 창을 옮길 때 같이 끌려가서 쓰지 않음).
+ * 앱을 끌 때 열려 있던 창 목록을 기억했다가 다음 실행 때 같은 자리에 다시 연다(설정으로 끔).
+ */
+const POPS = join(app.getPath('userData'), 'popouts.json');
+const readPops = () => { try { return JSON.parse(readFileSync(POPS, 'utf8')); } catch { return { geo: {}, open: [], reopen: true }; } };
+const writePops = (p) => { try { mkdirSync(app.getPath('userData'), { recursive: true }); writeFileSync(POPS, JSON.stringify(p, null, 1)); } catch { /* 저장 안 됨 */ } };
+/** @type {Map<string, BrowserWindow>} */ const pops = new Map();
+/** 실행 패널 창이 준비되기 전에 온 실행(창이 뜨면 넘김) */ let pendingRuns = [];
+
+function savePop(key) {
+  const w = pops.get(key); if (!w || w.isDestroyed()) return;
+  const p = readPops();
+  const b = w.getBounds();
+  p.geo[key] = { ...b, display: screen.getDisplayMatching(b).id, onTop: w.isAlwaysOnTop() };
+  writePops(p);
+}
+function popURL(key) {
+  const [kind, id] = key.split(':');
+  return `${BASE}/?app=desktop&pop=${kind}${id ? `&id=${encodeURIComponent(id)}` : ''}#pop`;
+}
+function openPop(key, opts = {}) {
+  const have = pops.get(key);
+  if (have && !have.isDestroyed()) { have.show(); have.focus(); return have; }
+  const saved = readPops().geo[key];
+  const def = key === 'runs' ? { width: 760, height: 420 } : { width: 760, height: 460 };
+  const area = screen.getPrimaryDisplay().workArea;
+  const bounds = saved ? fitToDisplays(saved, screen.getAllDisplays(), screen.getPrimaryDisplay())
+    : { x: Math.round(area.x + area.width - def.width - 40 - pops.size * 28), y: Math.round(area.y + area.height - def.height - 60 - pops.size * 28), ...def };
+  const w = new BrowserWindow({
+    ...bounds, minWidth: 420, minHeight: 200, title: opts.title ?? 'Hivelane', titleBarStyle: 'hidden', trafficLightPosition: { x: 10, y: 11 },
+    backgroundColor: '#14191d', show: false, fullscreenable: false,
+    webPreferences: { preload: join(HERE, 'preload.cjs'), contextIsolation: true, sandbox: true },
+  });
+  if (saved?.onTop) w.setAlwaysOnTop(true, 'floating');
+  w.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
+  w.on('moved', () => savePop(key)); w.on('resized', () => savePop(key));
+  w.on('closed', () => { pops.delete(key); notifyPops(); if (!quitting) { const p = readPops(); p.open = (p.open ?? []).filter((k) => k !== key); writePops(p); } });
+  w.once('ready-to-show', () => { w.showInactive(); if (!opts.background) w.focus(); });
+  pops.set(key, w);
+  notifyPops();
+  void w.loadURL(popURL(key));
+  const p = readPops(); p.open = [...new Set([...(p.open ?? []), key])]; writePops(p);
+  return w;
+}
+/** 메인 창에 지금 떠 있는 창 목록(터미널 화면이 그 칸을 「떠 있는 창에서 보는 중」으로 — 두 곳에서 크기 다툼 없게) */
+function notifyPops() { if (win && !win.isDestroyed()) win.webContents.send('hl:pops', [...pops.keys()]); }
+/** 메인 창이 앞으로 오면 떠 있는 창을 그 위로(「Hivelane 위에」) */
+function raisePops() { for (const w of pops.values()) if (!w.isDestroyed() && w.isVisible() && !w.isMinimized()) w.moveTop(); }
+const popKeyOf = (e) => [...pops.entries()].find(([, w]) => w.webContents === e.sender)?.[0] ?? null;
+
+ipcMain.handle('hl:popTerm', (_e, id, name) => { if (/^[\w-]{1,80}$/.test(String(id))) openPop(`term:${id}`, { title: String(name ?? 'Terminal').slice(0, 60) }); return true; });
+ipcMain.handle('hl:popRun', (_e, runId, name) => {
+  const run = { id: Number(runId), name: String(name ?? '').slice(0, 80) };
+  const w = pops.get('runs');
+  if (w && !w.isDestroyed() && !w.webContents.isLoading()) { w.webContents.send('hl:addRun', run); w.showInactive(); w.moveTop(); }
+  else { pendingRuns.push(run); openPop('runs', { title: L('실행 패널', 'Run panel'), background: true }); }
+  return true;
+});
+ipcMain.handle('hl:popReady', (e) => { const k = popKeyOf(e); if (k === 'runs') { const r = pendingRuns; pendingRuns = []; return r; } return []; });
+ipcMain.handle('hl:popCloseKey', (_e, key) => { const w = pops.get(String(key)); if (w && !w.isDestroyed()) w.close(); });
+ipcMain.handle('hl:popClose', (e) => { const k = popKeyOf(e); if (k) pops.get(k)?.close(); });
+ipcMain.handle('hl:popDock', async (e, hash) => { const k = popKeyOf(e); if (k) pops.get(k)?.close(); if (typeof hash === 'string' && hash.startsWith('#')) await openAt(hash); });
+ipcMain.handle('hl:popTop', (e, on) => { const k = popKeyOf(e); const w = k ? pops.get(k) : null; if (!w) return false; w.setAlwaysOnTop(!!on, 'floating'); savePop(k); return w.isAlwaysOnTop(); });
+ipcMain.handle('hl:popState', (e) => { const k = popKeyOf(e); const w = k ? pops.get(k) : null; return { key: k, onTop: !!w?.isAlwaysOnTop(), reopen: readPops().reopen !== false }; });
+ipcMain.handle('hl:popShrink', (e, small) => { const k = popKeyOf(e); const w = k ? pops.get(k) : null; if (!w) return; const b = w.getBounds(); if (small) { w.__full = b.height; w.setBounds({ ...b, y: b.y + b.height - 44, height: 44 }); } else if (w.__full) { w.setBounds({ ...b, y: b.y + b.height - w.__full, height: w.__full }); w.__full = 0; } });
+ipcMain.handle('hl:popReopen', (_e, on) => { const p = readPops(); p.reopen = !!on; writePops(p); return p.reopen; });
+
 /* ---------- IPC (setup.html) ---------- */
 
 ipcMain.handle('hl:status', () => status());
@@ -315,17 +387,20 @@ ipcMain.handle('hl:installCLT', () => { sh('xcode-select', ['--install']); retur
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => void openMain());
 app.on('activate', () => void openMain());
-app.on('before-quit', () => { quitting = true; });
+app.on('before-quit', () => { quitting = true; const p = readPops(); p.open = [...pops.keys()]; writePops(p); });
 app.on('window-all-closed', () => { /* 메뉴 막대에 남는다 */ });
 
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]));
   tray = new Tray(icon('idle')); // @2x 는 자동으로 고른다
   // 앱을 다른 곳으로 옮겼으면(경로가 바뀜) 이 앱이 등록한 서비스를 새 경로로 다시 등록한다
-  if (existsSync(PLIST) && serviceOwner() === 'other' && readFileSync(PLIST, 'utf8').includes('ELECTRON_RUN_AS_NODE')) await installService();
+  // (점검·개발용 HIVELANE_NO_SERVICE=1 이면 건드리지 않음 — 다른 포트의 시험 서버에 붙여 볼 때 실제 서비스를 옮기지 않게)
+  if (!process.env.HIVELANE_NO_SERVICE && existsSync(PLIST) && serviceOwner() === 'other' && readFileSync(PLIST, 'utf8').includes('ELECTRON_RUN_AS_NODE')) await installService();
   await refreshTray();
   setInterval(() => void refreshTray(), 5000);
   await openMain();
+  // 지난번에 열려 있던 떠 있는 창을 같은 자리에 다시(설정으로 끔 · 실행 패널은 지난 실행을 보여 줄 게 없으니 빼고)
+  if (readPops().reopen !== false && (await healthy())) for (const k of readPops().open ?? []) if (k.startsWith('term:')) openPop(k, { background: true });
   // 점검용: HIVELANE_CAPTURE=파일.png 이면 창을 찍어 저장하고 끝낸다(화면 확인 자동화)
   if (process.env.HIVELANE_CAPTURE) {
     await sleep(Number(process.env.HIVELANE_CAPTURE_WAIT ?? 4000));

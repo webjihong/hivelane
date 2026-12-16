@@ -1,5 +1,9 @@
 /** RunPanel.tsx */
 export default {
+  '실행 기다리는 중…': 'Waiting for a run…',
+  '모든 앱 위에 항상 표시 끄기': 'Stop keeping above all apps',
+  '모든 앱 위에 항상 표시': 'Keep above all apps',
+  '창 닫기': 'Close window',
   '끌어서 옮기기 · 두 번 누르면 기본 위치·크기': 'Drag to move · double-click for the default position and size',
   '끌어서 너비 조절 · 두 번 누르면 기본 너비': 'Drag to resize · double-click for the default width',
   '패널 너비 조절': 'Resize panel',
