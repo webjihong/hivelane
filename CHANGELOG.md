@@ -5,6 +5,27 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3). The middle number goes up only for big features; smaller features, improvements and fixes go up the last number.
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.7.1 — 2026-12-16
+
+### Upgrade notes
+- **Restart the server after upgrading.** The terminal copy fix includes a new tmux setting. A restart applies it to terminals that are already open too.
+- **Upgrade the Mac app** with `brew upgrade --cask hivelane` or the DMG. The floating-window fixes (restore, error screen, waiting for the server) are in the app itself.
+
+### Fixed
+- **Copying from terminals:**
+  - **What was wrong:** dragging or double-clicking to select text in a terminal did not copy it. tmux mouse mode (kept for wheel scrolling) took the selection.
+  - **Fix:** tmux now sends the selection to the screen, which copies it and shows *Copied to clipboard*. This works in terminals, in floating windows and in the Mac app's separate windows.
+  - **New ways to copy:** ⌥+drag selects on screen and ⌘C copies. Right-click copies the selection, or pastes when nothing is selected.
+- **Mac app separate terminal windows:**
+  - **Wrong screen after a restart:** after a server restart with a new screen build, the windows could reopen as the whole app (narrow phone layout). A window now always opens its own terminal.
+  - **Server unreachable:** the window shows *can't open · retry · close* and reopens by itself when the server is back.
+  - **Reconnecting:** terminals reconnect automatically after a disconnect and show *reconnecting…*.
+  - **Restoring at launch:** the app waits for a slow-starting server before restoring windows. Terminals that were closed are dropped from the list. With an older server, windows fall back to in-app floating windows.
+- **Separate windows now show notices** such as *Copied to clipboard*.
+
+### Internal
+- A hidden test mode for the Mac app (`HIVELANE_TEST_HIDDEN=1`): no Dock or menu bar icon, invisible windows, no focus stealing. Automated tests no longer flash on screen.
+
 ## 1.7.0 — 2026-12-16
 
 ### Upgrade notes
