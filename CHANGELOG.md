@@ -5,6 +5,69 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3). The middle number goes up only for big features; smaller features, improvements and fixes go up the last number.
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.8.0 — 2026-12-17
+
+### Upgrade notes
+- **Restart the server after upgrading.** Almost everything below is on the server: the Lead queue, watches, `terminal_run`, cost records, the CPU handling and the new settings. Until then a yellow **Server restart needed** banner appears and the new parts stay off.
+- **Past costs are recalculated once, on the first restart.**
+  - The DB is backed up first to `~/.hivelane/backups/pre-cost-recalc-<time>.db`.
+  - Old values are kept and can be restored (`POST /api/costs/recalc/revert`, Mac only).
+  - Records that can no longer be recalculated keep their old value and are marked.
+  - Expect team and Lead totals to drop sharply: they had been inflated (see *Fixed*).
+- **Cost display default:** decided once on first start. It is off when every AI account is a subscription (Pro, Max) login, and on if any account uses an API key. Change it in Settings › General › **Cost display**. Budgets and caps still apply when it is off.
+- **CPU handling changed:** when only the CPU is busy, running turns are no longer cut off. New heavy commands (tests, builds) and new teams wait for a slot instead. Teams are paused only under memory pressure.
+- **Terminal approval buttons mean something new:**
+  - *Always allow this terminal (except risky commands)* now allows **every** ordinary command in that terminal, not just the same command.
+  - *For this task* also covers the whole terminal and ends with the task.
+  - Risky commands still ask every time.
+  - Production SSH servers have no *Always* button unless you turn it on per organization in Settings › Connections.
+  - Earlier "same command" allowances keep working.
+
+### Added
+- **Lead queue: keep talking while the Lead works.**
+  - Messages sent while the Lead is thinking wait in a visible queue above the input.
+  - Per message:
+    - **Add to current work** (⌘Enter): it reaches the Lead at its next tool step.
+    - **Handle first** (⇧⌘Enter): the current turn stops, and the stopped work resumes by itself afterwards (*Don't resume* cancels that).
+    - Back to *In order*, plus edit, cancel and drag to reorder.
+  - The queue survives restarts. Shortcuts can be changed in Settings › Shortcuts.
+- **Watches: long waits leave the Lead free.**
+  - The Lead registers a watch for a GitHub Actions run, PR checks, an ECS deploy or a detached terminal command, then ends its turn.
+  - Watches are checked every 30 seconds (120-minute limit by default).
+  - When one finishes, the Lead gets the result: conclusion, failed job and step, and the last log lines.
+  - Active watches show above the input (👁) and can be cancelled there.
+- **The Lead runs terminal commands with your OK (`terminal_run`).**
+  - **The approval card shows** the terminal, the local folder or SSH host (production highlighted), the full command (secrets masked) and the reason.
+  - **Choices:** once, this terminal for this task, always this terminal, or refuse.
+  - **Running:** the Lead types the command, waits for the exit code and returns the last lines.
+  - **When it stops:** if a password, a y/n prompt or a pager is waiting, it stops and hands over to you. It never runs while you are typing in that terminal.
+  - **Pagers** (less, `AWS_PAGER`…) are turned off for that command only.
+  - **Detached runs:** with `detach`, a long command runs without blocking and its result comes back as a watch event.
+  - **Batch answers:** approval cards can be answered from your phone and in batches (*Allow all N* skips risky terminal cards).
+  - **Records:** every run is in the permission log and leaves one line in the Lead chat, auto-allowed runs included.
+- **Ending a team on your condition:** tell the Lead when a team should end ("end it once the tests pass"). The condition is recorded only with your own words. The team channel shows *🏁 Auto-finish on completion: … · Cancel*, and the Lead ends the team when the report meets it.
+- **Cost display on/off** (Settings › General). When off:
+  - **Hidden:** every $ amount on screen (team header, channel, members, finished teams, overview, progress estimate).
+  - **Instructions:** the Lead and teams are told to report in AI minutes and tokens only.
+  - **Still shown:** AI time, tokens and usage gauges.
+- **Lead and team "thinking" area:**
+  - **New look:** small centered text above the input (elapsed time, what it's doing now, time left) and a thin animated line on the input's top edge.
+  - **Links:** *Actions n ▾ · Waiting n ▾ · Watching n ▾* open the timeline, queue and watches. They show ▾/▴, have tooltips, keyboard support and 32px touch targets.
+  - **Empty lists** draw no link or card.
+- **Lead actions show what they do:** each step has a title with its target, for example *Read: server/app.ts*, *Search: …* or *Ran in api: npm test*. Durations under 10 seconds show tenths of a second (*0.3 s*) instead of "0 s". Repeated steps fold into *×3*, failures show their first error line, and hovering shows the command.
+- **`send_to_team` can mark a message as a new instruction** instead of the answer to the team's pending question. The question stays open.
+- **`get_task_status` returns a summary by default**, with `detail: true` for everything. Big teams no longer overflow the output limit.
+
+### Fixed
+- **Costs were heavily over-recorded.** Claude Code reports a running total per session, and it was being added in full every turn. One team showed $6,134 against about $252 real. Only the increase is recorded now, and per-turn budget limits now account for what the session already spent.
+- **Stall alarms after waiting for you:** time spent waiting for your answer, a finish confirmation or a pause no longer counts as a stall. Before, alarms like "stalled 267 min" fired right after you answered.
+- **CPU pauses cut turns off, which then re-ran their tests.** This kept the CPU at 99%. See *Upgrade notes*.
+- **Read-only tools were refused** in Lead turns started by a background-task notification: reading a log, `gh run view`, team status… Clearly read-only tools and commands are now allowed explicitly.
+- **File-overlap alerts** compare only changes not yet merged into the base branch, between teams that are actually working. Before, hundreds of files already in `dev` were flagged.
+- **Large idle sessions:** a session over 300k tokens that sat idle for an hour now restarts from a summary instead of rewriting the whole cache.
+- **`terminal_run` with the AWS CLI** stopped in `less` and the next steps never ran.
+- **Terminal approval cards kept coming back** when the Lead varied a command slightly. See *Upgrade notes*.
+
 ## 1.7.1 — 2026-12-16
 
 ### Upgrade notes

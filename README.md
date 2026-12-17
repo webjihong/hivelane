@@ -59,11 +59,13 @@ Everything runs **on your Mac**. Your code and records never go to another serve
 
 Say something like "Payment went through, but the order still shows as awaiting payment. Please fix it," and the Lead sizes up the job and proposes a team (PM, developer, QA, reviewer, models, budget). Approve it and the team is created and starts right away. Ask "Give me a rundown of where the teams are" and you get a table (screenshot above).
 
+**Keep talking while the Lead works.** Messages you send while the Lead is thinking line up in a visible **queue** above the input. You can let one wait its turn, **add it to the current work** (⌘Enter) or **handle it first** (⇧⌘Enter; the interrupted work resumes by itself afterwards), and edit, cancel or reorder them. Long waits such as CI runs, PR checks, ECS deploys or long terminal commands go to **watches**: the Lead ends its turn and is told when they finish.
+
 ### 2. Teams work on their own while you watch
 
 <img src="docs/images/en/team-detail.png" alt="Team channel and team details: stage, what each agent is doing, summary, to-dos" width="900" />
 
-Each team has its own channel where you can see, in real time, its stage (**Plan → Build → Check → Report**), its to-do list, what each member (agent) is doing right now, and how much it has spent. Click a member to see which commands it ran and which files it changed. You can jump in at any time to give instructions directly or pause the team.
+Each team has its own channel where you can see, in real time, its stage (**Plan → Build → Check → Report**), its to-do list, what each member (agent) is doing right now, and how much it has spent (cost display can be turned off in Settings; it is off by default when every account is a subscription login). Click a member to see which commands it ran and which files it changed. You can jump in at any time to give instructions directly or pause the team.
 
 Longer jobs get a **progress bar**. Each plan step carries an estimate in AI minutes (never human work-days), and the bar fills as steps finish. It pauses while a team waits for you, and it never goes backwards. The Lead chat shows every team's bar in a foldable **In progress** strip, with teams waiting for you listed first.
 
@@ -77,7 +79,7 @@ The **Inbox** gathers only **what needs your answer**, plus the teams that are w
 
 <img src="docs/images/en/team-finish.png" alt="A task team that reported done, with an End task team button" width="900" />
 
-A task team that finishes doesn't close itself: you check the result and press **End task team** (in the team channel or the Lead chat), or just give the next instruction. Finished teams can be brought **back to task teams** later, and the Lead can create and merge GitHub PRs for you when you ask.
+A task team that finishes doesn't close itself: you check the result and press **End task team** (in the team channel or the Lead chat), or just give the next instruction. You can also tell the Lead beforehand ("end it once the tests pass"), and the team is ended automatically when its report meets that condition. Finished teams can be brought **back to task teams** later, and the Lead can create and merge GitHub PRs for you when you ask.
 
 You can hand off decisions, too. **Lead decides permission requests** (an organization option) lets the Lead allow or refuse teams' command and tool requests, giving a reason each time. Secrets, force pushes, payments and production deploys still come to you. For a busy stretch, **Super permission** allows everything except money for a set time (1 hour, today or 7 days), with a red banner while it's on. Every decision is logged.
 
@@ -99,7 +101,7 @@ You connect only from your own phone through [Tailscale](https://tailscale.com) 
 
 ### 6. Keeping your Mac from struggling: the Lead engine
 
-Every 5 seconds it measures CPU and memory and adjusts how many teams run according to three zones: **OK / Busy / Overloaded**. When things get busy it pauses the least urgent teams first, and resumes them when there's room again. Heavy commands like tests and builds run one after another from a **queue**, so several teams building at once can't freeze your Mac.
+Every 5 seconds it measures CPU and memory and adjusts how many teams run according to three zones: **OK / Busy / Overloaded**. When things get busy it pauses the least urgent teams first, and resumes them when there's room again. Heavy commands like tests and builds run one after another from a **queue**, so several teams building at once can't freeze your Mac. When only the CPU is busy, running turns are not cut off: new heavy commands and new teams wait instead. Teams are paused only under memory pressure.
 
 ### 7. Records, search and backup
 
@@ -125,7 +127,8 @@ The **Terminal** icon on the far left (under AI) opens a terminal that lives in 
 - **Tabs and drag-to-split layouts**: drag a tab onto the left, right, top or bottom of a pane to dock it. **Broadcast** types into every visible pane at once.
 - **SSH client dashboard**: a quick connect bar (`user@host`), host cards by group, card/list view, a side panel for new hosts (address, port, username, key), **SSH keys** from `~/.ssh` (permissions, fingerprint, ssh-agent, import .pem), **port forwarding** with on/off switches and a **snippets** editor. Passwords and keys are never stored in Hivelane.
 - **Files over SSH**: browse, download and upload next to the terminal.
-- **Ask the Lead to check a server**: the Lead can read your terminals and run **read-only** checks (uptime, df, logs, docker ps…) on a saved SSH server, then report what's wrong. Anything that changes the server is typed into your terminal for you to run.
+- **Ask the Lead to check a server**: the Lead can read your terminals and run **read-only** checks (uptime, df, logs, docker ps…) on a saved SSH server, then report what's wrong.
+- **Let the Lead run commands, with your OK**: the Lead can ask to run a command in one of your terminals. A card shows the terminal, the server (production highlighted), the full command and the reason. Choose *Run once*, *Allow everything in this terminal for this task* or *Always allow this terminal*. Risky commands (rm -rf, DB drop, restarts, force push, production deploys…) ask every time, and *Always* is off for production servers unless you turn it on. Long runs can be handed to a **watch** so the Lead is free while they finish.
 
 <img src="docs/images/en/terminal-split.png" alt="Three terminals of one group split side by side and top to bottom" width="900" />
 
