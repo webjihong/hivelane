@@ -24,6 +24,21 @@ const log = logger('runner');
  * claude.ai 계정 연결(Drive·Gmail 등)은 조직과 무관하게 붙으므로 늘 차단하고, 사용자 Claude Code 의 MCP(설정·플러그인)는
  * 조직이 허용한 「내 환경 그대로」 팀만 쓴다.
  */
+/**
+ * 권한 모드. 기본 dontAsk(허용 목록 밖은 거절).
+ * claude-artifacts 세션은 default + canUseTool: Claude Code 가 공유된 아티팩트 쓰기에 사람 확인을 요구하면 dontAsk 는 훅이 허락해도 거절한다(실측 2.1.341)
+ * → 그 확인은 Hivelane 게이트(허락 카드·허락 기록)를 통과한 호출(gated)에만 내주고, 나머지는 dontAsk 처럼 거절한다.
+ */
+export function permissionFor(spec: { claudeArtifacts?: boolean }, gated: Set<string>): Pick<Options, 'permissionMode' | 'canUseTool'> {
+  if (!spec.claudeArtifacts) return { permissionMode: 'dontAsk' };
+  return {
+    permissionMode: 'default',
+    canUseTool: async (tool, input, o) => (gated.has(o.toolUseID)
+      ? { behavior: 'allow', updatedInput: input }
+      : { behavior: 'deny', message: `Permission to use ${tool} has been denied because it is not pre-approved. 이 세션에 허용되지 않은 도구다.` }),
+  };
+}
+
 export function mcpIsolation(spec: { envMine?: boolean; userMcp?: boolean; claudeArtifacts?: boolean }): { options: { strictMcpConfig: boolean }; env: Record<string, string> } {
   // claude-artifacts(조직이 켠 claude.ai 계정 연결)는 CLI 내장 항목이라 strict 면 붙지 않는다 → 그 세션만 strict 를 끄고 CLAUDE_CODE_ARTIFACT=1.
   // claude.ai 연결 자동 목록(env=false)은 그대로 막고, 켠 claude.ai 연결은 mcpServers 로 하나씩 넘긴다. 세션에 없는 연결의 도구는 게이트·허용 목록이 거절한다.
@@ -145,6 +160,8 @@ export class AgentRunner {
     const subLabel = new Map<string, string>();
     for (const [k, d] of Object.entries(spec.subagents ?? {})) { subByType.set(k, d.roleAgentId); subLabel.set(k, d.roleName); }
     const agentTaskUse = new Map<string, string>(); // Agent tool_use_id → subagent_type
+    // Hivelane 게이트(허락 카드·허락 기록)를 통과한 외부 연결 호출 — Claude Code 가 따로 사람 확인을 요구해도(공유된 아티팩트 쓰기 등) 이것만 허락
+    const gated = new Set<string>();
 
     const ownerOf = (input: HookInput): string => {
       const t = (input as { agent_type?: string }).agent_type;
@@ -176,6 +193,7 @@ export class AgentRunner {
         const g = await spec.mcpGate(tool, input.tool_input, AbortSignal.any([signal, handle.abort.signal])).catch((e: unknown) => ({ allow: false as const, reason: e instanceof Error ? e.message : String(e) }));
         if (!g.allow) return deny(g.reason);
         if (handle.pauseRequested) return deny('팀이 일시정지되었습니다.');
+        if (id) gated.add(id);
       }
       const mine = toolsOf(input);
       if (!spec.envMine && !tool.startsWith('mcp__') && tool !== 'ToolSearch' && !mine.includes(tool)) {
@@ -269,7 +287,9 @@ export class AgentRunner {
       model: spec.agent.model,
       systemPrompt: { type: 'preset', preset: 'claude_code', append: spec.systemAppend },
       settingSources: spec.settingSources ?? (spec.envMine ? ['user', 'project', 'local'] : ['project', 'local']),
-      permissionMode: 'dontAsk',
+      // 기본은 dontAsk(허용 목록 밖은 거절). claude-artifacts 세션은 default + canUseTool: Claude Code 가 공유된 아티팩트 쓰기에
+      // 사람 확인을 요구하면 dontAsk 는 훅이 허락해도 거절한다(실측) → 그 확인을 Hivelane 게이트(카드)를 통과한 호출에만 내주고 나머지는 거절
+      ...permissionFor(spec, gated),
       allowedTools: [...union],
       // claude-artifacts 는 내장 Artifact 도구가 목록에 있어야 붙는다(실제 호출은 위 훅이 거절)
       tools: spec.envMine ? undefined : [...union, ...(spec.claudeArtifacts ? ['Artifact'] : [])].filter((t) => !t.startsWith('mcp__')),

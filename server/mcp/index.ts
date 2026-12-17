@@ -444,7 +444,7 @@ export class McpRegistry {
     const name = m[2]!;
     // 카탈로그 서비스는 늘 지금 규칙으로(예전 연결 시험 때 저장한 분류가 낡았을 수 있음) · 직접 추가만 저장한 분류(도구 annotations) 사용
     const known = hit.row.service === 'custom' ? parseJson<{ name: string; cls: McpToolClass }[]>(hit.row.tools, []).find((t) => t.name === name)?.cls : undefined;
-    const cls = hit.row.service === 'claudeai' ? classifyCai(name) : known ?? classifyTool(hit.row.service, name);
+    const cls = hit.row.service === 'claudeai' ? classifyCai(name, input) : known ?? classifyTool(hit.row.service, name);
     const grantKey = `${hit.row.id}:${name}`;
     const preview = truncate(redact(JSON.stringify(input ?? {})), 600);
     if (cls === 'read') { this.record(w, hit.row.id, name, cls, 'auto', input); return { allow: true }; }

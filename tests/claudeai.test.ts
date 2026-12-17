@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mcpIsolation } from '../server/agents/runner.ts';
+import { mcpIsolation, permissionFor } from '../server/agents/runner.ts';
 import { ARTIFACTS, caiKey, classifyCai, ClaudeAiDirectory } from '../server/mcp/claudeai.ts';
 import { McpRegistry } from '../server/mcp/index.ts';
 import { memorySecrets } from '../server/mcp/secrets.ts';
@@ -86,6 +86,52 @@ describe('claude.ai 계정 연결(연결별 켜기)', () => {
     const other = await reg.forSession({ orgId: DEFAULT_ORG, teamId: 't2', who: 'team' }, () => 'write', 'acc-1');
     expect(other.artifacts).toBeFalsy();
     expect(other.gate('mcp__claude-artifacts__read_artifact', {})).toMatchObject({ allow: false });
+  });
+
+  it('공유된 아티팩트(사람·조직·공개) 쓰기는 위험 → 「연결 전체 항상 허락」이 있어도 매번 카드 · 내 것만이면 기록대로', async () => {
+    expect(classifyCai('publish_files', { slug: 'a', shared_live: 'public' })).toBe('danger');
+    expect(classifyCai('edit_version', { shared_live: 'org' })).toBe('danger');
+    expect(classifyCai('edit_version', { shared_live: 'owner' })).toBe('write');
+    expect(classifyCai('get_artifact', { shared_live: 'public' })).toBe('read');
+    const { reg, dir, L } = await setup();
+    dir.setOrg(L, ARTIFACTS, { enabled: true });
+    reg.grant(L, `cai:${ARTIFACTS}:*`, 'conn', 't');
+    const s = await reg.forSession({ orgId: L, teamId: null, who: 'po' }, () => 'write', 'acc-1');
+    expect(s.gate('mcp__claude-artifacts__edit_version', { slug: 'a' })).toEqual({ allow: true });
+    const g = s.gate('mcp__claude-artifacts__publish_files', { slug: 'a', shared_live: 'public' });
+    expect('ask' in g && g.ask).toMatchObject({ tool: 'publish_files', cls: 'danger' });
+  });
+
+  it('총괄 세션: 켜진 claude-artifacts 가 허용 목록에(mcp__claude-artifacts) · 끄면 빠짐 — 턴마다 다시 계산되므로 세션 도중·이어 쓰기·재시작 뒤에도 같음', async () => {
+    const { reg, dir, L } = await setup();
+    const w = { orgId: L, teamId: null, who: 'po' as const };
+    expect((await reg.forSession(w, () => 'write', 'acc-1')).allowed).not.toContain('mcp__claude-artifacts');
+    dir.setOrg(L, ARTIFACTS, { enabled: true });
+    const s = await reg.forSession(w, () => 'write', 'acc-1');
+    expect(s.allowed).toContain('mcp__claude-artifacts');
+    expect(s.artifacts).toBe(true);
+  });
+
+  it('권한: 아티팩트 세션은 default + canUseTool — 게이트를 통과한 호출만 허락, 나머지는 거절 · 다른 세션은 dontAsk', async () => {
+    expect(permissionFor({}, new Set())).toEqual({ permissionMode: 'dontAsk' });
+    const gated = new Set(['tu-ok']);
+    const p = permissionFor({ claudeArtifacts: true }, gated);
+    expect(p.permissionMode).toBe('default');
+    const call = (id: string) => p.canUseTool!('mcp__claude-artifacts__publish_files', { slug: 'a' }, { signal: new AbortController().signal, toolUseID: id } as never);
+    expect(await call('tu-ok')).toEqual({ behavior: 'allow', updatedInput: { slug: 'a' } });
+    expect(await call('tu-other')).toMatchObject({ behavior: 'deny' });
+  });
+
+  it('설정 기록: claude.ai 연결을 켜고 끄면 권한 판단 기록에 남는다(누가·언제)', async () => {
+    const { store, dir, L } = await setup();
+    dir.setOrg(L, ARTIFACTS, { enabled: true });
+    dir.setOrg(L, ARTIFACTS, { enabled: true }); // 바뀐 게 없으면 안 남김
+    dir.setOrg(L, ARTIFACTS, { po: false });
+    dir.setOrg(L, ARTIFACTS, { enabled: false });
+    const rows = store.db.prepare("SELECT kind, subject, decision, by FROM permit_log WHERE org_id = ? ORDER BY id").all(L) as { kind: string; subject: string; decision: string; by: string }[];
+    expect(rows.map((r) => r.decision)).toEqual(['on', 'on', 'off']);
+    expect(rows[0]).toMatchObject({ kind: 'setting', by: '사용자(맥 화면)' });
+    expect(rows[1]!.subject).toContain('총괄 안 씀');
   });
 
   it('러너 격리: 아티팩트를 켠 세션만 strict 끔 + CLAUDE_CODE_ARTIFACT=1, claude.ai 자동 목록은 늘 차단', () => {

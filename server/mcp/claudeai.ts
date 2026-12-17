@@ -49,11 +49,18 @@ const ARTIFACTS_ITEM: ClaudeAiConnector = { key: ARTIFACTS, name: 'claude-artifa
  */
 const CAI_READ = /^(guide|list|get|read|search|fetch|find|query|view|describe|retrieve|lookup|show|count|check|whoami|download|db_(get|list|query|whoami|usage|profiles|rules_get))/i;
 const CAI_DANGER = /(delete|remove|destroy|drop|truncate|purge|wipe|send|transfer|refund|charge|payment|pay_|execute|exec_)/i;
-export function classifyCai(tool: string): McpToolClass {
+export function classifyCai(tool: string, input?: unknown): McpToolClass {
   if (CAI_DANGER.test(tool)) return 'danger';
   if (CAI_READ.test(tool)) return 'read';
+  // 이미 공유된 아티팩트(사람·조직·공개)를 고치면 받은 사람에게 바로 보인다 — Claude Code 도 매번 사람 확인을 요구한다 → 매번 카드
+  if (isSharedArtifactWrite(input)) return 'danger';
   return 'write';
 }
+/** 공유된 아티팩트 쓰기인가(shared_live: users·org·public) */
+export const isSharedArtifactWrite = (input: unknown): boolean => {
+  const v = (input as { shared_live?: unknown } | null)?.shared_live;
+  return typeof v === 'string' && v !== 'owner' && v !== '';
+};
 
 /** 맥에 설치된 claude 실행 파일(아티팩트 연결용 · SDK 에 든 CLI 는 404) */
 let localBin: string | null | undefined;
@@ -119,6 +126,13 @@ export class ClaudeAiDirectory {
     const next = { enabled: p.enabled ?? cur.enabled, po: p.po ?? cur.po };
     if (!next.enabled) delete all[key]; else all[key] = next;
     this.deps.store.setKv(ORG_KEY(orgId), all);
+    // 누가·언제 켰는지 남긴다(설정 › 조직 › 권한 판단 기록 · 서버 기록) — 예전엔 기록이 없어 켠 시점을 알 수 없었다
+    if (cur.enabled !== next.enabled || (next.enabled && cur.po !== next.po)) {
+      const what = `claude.ai 연결 ${key}: ${next.enabled ? `켬(총괄 ${next.po ? '사용' : '안 씀'})` : '끔'}`;
+      log.info(`${orgId} ${what}`);
+      this.deps.store.db.prepare('INSERT INTO permit_log (org_id, team_id, kind, subject, decision, by, reason, scope, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)')
+        .run(orgId, '-', 'setting', what, next.enabled ? 'on' : 'off', '사용자(맥 화면)', '설정 › 연결 › claude.ai 계정 연결', nowIso());
+    }
     bus.changed('mcp');
   }
 
