@@ -14,6 +14,7 @@ import { runCodexTurn } from './codex.ts';
 
 import { localClaudeBin } from '../mcp/claudeai.ts';
 import { ensureBin } from '../binaries.ts';
+import { isReadCall } from './readOnly.ts';
 import { stepDetail } from '../../shared/stepTitle.ts';
 
 const log = logger('runner');
@@ -226,6 +227,11 @@ export class AgentRunner {
       if (inj) extra = inj;
       // 내 환경 모드: 가드를 통과한 도구는 권한 목록과 상관없이 허용(사용자 MCP·플러그인 도구 포함)
       if (spec.envMine) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', ...(extra ? { additionalContext: extra } : {}) } };
+      // 읽기만 하는 도구·명령(가드 통과)은 명시적으로 허용한다 — 백그라운드 작업 알림으로 시작된 차례에서 Claude Code 가
+      // 허용 목록의 읽기까지 거절하던 것(「The user doesn't want to take this action right now」) 대응. 쓰기·운영 명령은 그대로
+      if ((spec.allowedTools.includes(tool) || tool.startsWith('mcp__hivelane__') || Object.values(spec.subagents ?? {}).some((d) => d.tools?.includes(tool))) && isReadCall(tool, input.tool_input)) {
+        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', ...(extra ? { additionalContext: extra } : {}) } };
+      }
       return extra ? { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: extra } } : {};
     };
     const postTool = async (input: HookInput, toolUseId: string | undefined): Promise<HookJSONOutput> => {

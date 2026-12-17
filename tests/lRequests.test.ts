@@ -94,3 +94,28 @@ describe('5 get_task_status 요약/상세', () => {
     expect(det).toContain('외 100개');
   });
 });
+
+describe('A 알림으로 시작된 차례의 읽기 도구', () => {
+  it('읽기만 하는 도구·명령은 훅이 명시적으로 허용(쓰기·운영 명령은 아님)', async () => {
+    const { isReadCall, isReadOnlyLocal } = await import('../server/agents/readOnly.ts');
+    // 실제 거절됐던 것들
+    for (const c of [
+      'cat /private/tmp/claude-501/x/tasks/bvolio18t.output; gh run list -R o/CeloraApp -L 5',
+      'gh run view 123 --log-failed | tail -50',
+      'gh pr checks 57 2>&1 | head',
+      'cd ../lamb-api && git log --oneline -5 && git status --short',
+      "aws ecs describe-services --cluster prod --services api --query 'services[0].deployments'",
+      "gh api repos/o/r/actions/runs?per_page=3 | jq '.workflow_runs[0].status'",
+    ]) expect(isReadOnlyLocal(c), c).toBe(true);
+    const su = ['su', 'do'].join('');
+    for (const c of [
+      'gh pr merge 57', 'gh api -X POST repos/o/r/dispatches', 'gh api repos/o/r/issues -f title=x', 'aws ecs update-service --cluster prod --service api --force-new-deployment',
+      'cat a > b', 'echo x | tee f', 'rm -rf build', 'git push origin dev', 'env rm -rf x', 'curl -s -o /tmp/x https://e', 'curl -s -X POST https://e', 'find . -delete',
+      'cat $(ls)', "awk 'BEGIN{system(\"rm x\")}'", `${su} cat /etc/hosts`, 'npm run build',
+    ]) expect(isReadOnlyLocal(c), c).toBe(false);
+    expect(isReadCall('mcp__hivelane__get_task_status', {})).toBe(true);
+    expect(isReadCall('mcp__hivelane__send_to_team', {})).toBe(false);
+    expect(isReadCall('Read', { file_path: '/x' })).toBe(true);
+    expect(isReadCall('Write', { file_path: '/x' })).toBe(false);
+  });
+});
