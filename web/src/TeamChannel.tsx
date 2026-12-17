@@ -13,6 +13,7 @@ import { CLOSABLE, TeamCleanButton } from './GitClean.tsx';
 import { FinishTeamButton, ReopenButton } from './Reopen.tsx';
 import { t, tn } from './i18n.ts';
 import { Cost, RichText, hhmm, money, whoLabel } from './ui.tsx';
+import { TeamDock } from './Dock.tsx';
 
 type Msg = TeamDetail['messages'][number];
 
@@ -139,12 +140,12 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
         <div className="tc-body" ref={bodyRef} onScroll={sb.onScroll}>
           {tm.lifetime === 'standing' && msgs.length === 0 && <div className="tc-sys">{t('상시 지시서에 따라 대기 중입니다. 아래에 바로 지시하세요.')}</div>}
           <QuoteSelect>{msgs.map((m) => <Line key={m.id} m={m} />)}</QuoteSelect>
-          {tm.state === 'running' && <div className="tc-typing"><span className="typing"><span /><span /><span /></span> {tm.busy_note ?? t('PM 일하는 중')}</div>}
           {tm.state === 'paused' && <div className="tc-sys warn">{t('멈춤 · {reason}', { reason: tm.paused_reason ?? '' })}</div>}
           {tm.state === 'failed' && <div className="tc-sys crit">{t('실패')} · {tm.error ?? t('이유 없음')}</div>}
         </div>
         <NewBelow show={sb.newBelow} onClick={sb.jump} />
         </div>
+        {tm.state === 'running' && <TeamDock note={tm.busy_note} />}
         {asking && (
           <div className={`tc-ask${approval ? ' approval' : ''}`}>
             <div className="tc-ask-h">{approval ? t('명령 승인 요청') : t('PM 질문')} · {hhmm(tm.question!.asked_at)} · {t('답하면 바로 다시 일합니다')}</div>

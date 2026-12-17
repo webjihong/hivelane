@@ -42,4 +42,7 @@ export default {
   '사용자 원문: {q}': 'Your words: {q}',
   '완료 보고 시 자동 종료: {text}': 'Auto-finish on completion: {text}',
   '자동 종료 조건을 취소했습니다': 'Auto-finish condition cancelled',
+  '일시 멈춤': 'Paused',
+  '감시 {n}개': '{n} watching',
+  '이어서 할 일: {what}': 'Will resume: {what}',
 } as Record<string, string>;

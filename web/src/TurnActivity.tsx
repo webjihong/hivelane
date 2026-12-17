@@ -65,7 +65,7 @@ function GroupRow({ g, now }: { g: TurnStep[]; now: number }) {
 }
 
 /** 행동 타임라인(묶은 줄 최대 6개 + 더 보기) */
-function Timeline({ steps: raw, now, total }: { steps: TurnStep[]; now: number; total?: number }) {
+export function Timeline({ steps: raw, now, total }: { steps: TurnStep[]; now: number; total?: number }) {
   const [all, setAll] = useState(false);
   const steps = normSteps(raw);
   const groups = groupSteps(steps);

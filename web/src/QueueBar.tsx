@@ -25,8 +25,9 @@ export function queueBadge(q: PoQueueView | undefined, id: number): string | nul
 
 const post = (id: number, action: string, text?: string, msg?: string) => act(() => api(`/api/po/queue/${id}`, 'POST', { action, ...(text != null ? { text } : {}) }), msg);
 
-export function QueueBar({ q, busy }: { q: PoQueueView | undefined; busy: boolean }) {
-  const [open, setOpen] = useState(false);
+export function QueueBar({ q, busy, bare = false }: { q: PoQueueView | undefined; busy: boolean; /** 고정 영역 알약에서 펼친 목록만(머리·멈춤 줄 없이) */ bare?: boolean }) {
+  const [open0, setOpen] = useState(false);
+  const open = bare || open0;
   const [edit, setEdit] = useState<{ id: number; text: string } | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
   if (!q) return null;
@@ -44,13 +45,13 @@ export function QueueBar({ q, busy }: { q: PoQueueView | undefined; busy: boolea
   };
   return (
     <div className="qbar" role="region" aria-label={t('대기열')}>
-      {resume && (
+      {resume && !bare && (
         <div className="qbar-resume">
           <span>⏸ {t('일시 멈춤 · 이어서 할 일: {what}', { what: first(resume.doing || resume.text) })}</span>
           <button type="button" className="ta-link" onClick={() => void act(() => api('/api/po/queue-resume/skip', 'POST', {}), t('멈췄던 일은 이어서 하지 않습니다'))}>{t('이어서 하지 않기')}</button>
         </div>
       )}
-      {queued.length > 0 && (
+      {queued.length > 0 && !bare && (
         <button type="button" className="qbar-h" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
           <span>🕒 {t('대기 {n}', { n: queued.length })}</span>
           {!open && <span className="qbar-peek">{first(queued[0]!.text)}</span>}
