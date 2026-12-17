@@ -81,28 +81,76 @@ describe('허락 → 실행 → 결과', () => {
     expect(h.typed).toEqual([]);
     expect(logs()[0]!.decision).toBe('denied');
   });
-  it('항상 허락: 같은 터미널(폴더)·같은 명령은 다음부터 묻지 않음 · 다른 명령은 다시 묻는다', async () => {
+  it('항상 허락(이 터미널 모두): 같은 터미널(폴더)은 다른 명령도 묻지 않음 · 위험 명령은 매번 · 되돌리면 다시 묻는다 · 대화 한 줄', async () => {
     const h = fakeHost();
-    const { tr, logs } = setup(h);
+    const { tr, logs, chats } = setup(h);
     const p1 = tr.run(req('pm2 restart api'));
     await answerNext(tr, 'tool');
     await p1;
+    expect(tr.grants(DEFAULT_ORG)).toEqual([expect.objectContaining({ key: 'local:/srv/app', command: '*', name: 'api' })]);
     expect((await tr.run(req('pm2 restart api', { session: 's2' }))).status).toBe('done');
-    expect(logs().map((l) => l.decision)).toEqual(['approved-always', 'always']);
-    const p3 = tr.run(req('pm2 restart worker'));
-    expect((await answerNext(tr, 'deny')).preview).toContain('worker');
-    await p3;
+    expect((await tr.run(req('npm run build && ls dist', { session: 's3' }))).status).toBe('done');
+    expect(logs().map((l) => l.decision)).toEqual(['approved-always', 'always', 'always']);
+    expect(chats.at(-1)!.body).toContain('자동 허락(이 터미널 항상)');
+    const p3 = tr.run(req('rm -rf dist', { session: 's3' }));
+    expect((await answerNext(tr, 'deny')).cls).toBe('danger');
+    expect((await p3).status).toBe('denied');
+    // 되돌리기 → 다시 묻는다
+    expect(tr.revoke(DEFAULT_ORG, 'local:/srv/app', '*')).toBe(true);
+    const p4 = tr.run(req('ls', { session: 's4' }));
+    await answerNext(tr, 'deny');
+    expect((await p4).status).toBe('denied');
   });
-  it('이 작업 동안: 같은 작업(세션)에서만 다시 안 묻는다', async () => {
+  it('예전 「같은 명령만」 기록도 계속 인정 · 모두 허락으로 바꾸면 그 기록은 합쳐진다', async () => {
     const h = fakeHost();
-    const { tr } = setup(h);
+    const { store, tr } = setup(h);
+    store.setKv(`termrun:grants:${DEFAULT_ORG}`, [{ key: 'local:/srv/app', command: 'pm2 restart api', by: 'u', at: 'x' }]);
+    expect((await tr.run(req('pm2 restart api'))).status).toBe('done');
+    const p = tr.run(req('pm2 logs'));
+    await answerNext(tr, 'tool');
+    await p;
+    expect(tr.grants(DEFAULT_ORG).map((g) => g.command)).toEqual(['*']);
+    expect(tr.allGrants()).toEqual([expect.objectContaining({ org_id: DEFAULT_ORG, command: '*' })]);
+  });
+  it('이 작업 동안(이 터미널 모두): 같은 작업에서는 다른 명령도 안 묻고, 작업이 바뀌면 풀린다 · 위험 명령은 매번', async () => {
+    const h = fakeHost();
+    const { tr, chats } = setup(h);
     const p1 = tr.run(req('npm run build'));
     await answerNext(tr, 'session');
     await p1;
-    expect((await tr.run(req('npm run build'))).status).toBe('done');
+    expect((await tr.run(req('npm test'))).status).toBe('done');
+    expect(chats.at(-1)!.body).toContain('자동 허락(이 작업 동안 이 터미널)');
+    const pd = tr.run(req('git push --force origin main'));
+    await answerNext(tr, 'deny');
+    expect((await pd).status).toBe('denied');
     const p3 = tr.run(req('npm run build', { session: 's-other' }));
     await answerNext(tr, 'deny');
     expect((await p3).status).toBe('denied');
+    expect(tr.grants(DEFAULT_ORG)).toEqual([]);
+  });
+  it('운영 서버(SSH): 「항상」 기본 비활성(카드에 없음 · 보내도 이 작업 동안으로) · 조직 설정으로 풀면 가능', async () => {
+    const h = fakeHost({ kind: 'ssh', target: 'deploy@prod-web-1', name: 'web' });
+    const { tr } = setup(h);
+    const p = tr.run(req('uptime'));
+    const v = await answerNext(tr, 'tool');
+    expect(v.options).toEqual(['once', 'session', 'deny']);
+    await p;
+    expect(tr.grants(DEFAULT_ORG)).toEqual([]);
+    expect((await tr.run(req('df -h'))).status).toBe('done'); // 같은 작업 동안은 허락
+    const p2 = tr.run(req('df -h', { session: 's9' }));
+    await answerNext(tr, 'deny');
+    await p2;
+    tr.setProdAlways(DEFAULT_ORG, true);
+    const p3 = tr.run(req('uptime', { session: 's10' }));
+    const v3 = await answerNext(tr, 'tool');
+    expect(v3.options).toEqual(['once', 'session', 'tool', 'deny']);
+    await p3;
+    expect((await tr.run(req('free -m', { session: 's11' }))).status).toBe('done');
+    // 다시 끄면 기록이 있어도 운영 서버에는 적용 안 함
+    tr.setProdAlways(DEFAULT_ORG, false);
+    const p4 = tr.run(req('free -m', { session: 's12' }));
+    await answerNext(tr, 'deny');
+    expect((await p4).status).toBe('denied');
   });
   it('위험 명령: 선택지에 「항상」·「이 작업 동안」 없음 · 「항상」을 보내도 이번만', async () => {
     const h = fakeHost();
@@ -200,5 +248,43 @@ describe('실행 중 상황', () => {
     expect((await tr.run(req('a\nb'))).status).toBe('error');
     expect((await tr.run(req('ls', { reason: ' ' }))).status).toBe('error');
     expect((await tr.run(req('ls', { target: 'nope' }))).status).toBe('error');
+  });
+});
+
+describe('HTTP — 묶음 허락·되돌리기·운영 서버 설정', () => {
+  it('「N건 모두 허락」은 위험 터미널 카드를 빼고 답한다 · 항상 허락 되돌리기 · 운영 서버 「항상」 켜기', async () => {
+    const { createApp } = await import('../server/http/app.ts');
+    const { Engine } = await import('../server/po/engine.ts');
+    const { PoHub } = await import('../server/po/hub.ts');
+    const { Search } = await import('../server/search/index.ts');
+    const { Orchestrator } = await import('../server/teams/orchestrator.ts');
+    const { HeavySlots } = await import('../server/po/slots.ts');
+    const { NullNotifier } = await import('../server/notify/index.ts');
+    const h = fakeHost();
+    const { store, tr } = setup(h);
+    const { cfg } = testEnv();
+    const runner = { runTurn: async () => ({ ok: true, subtype: 'success', text: '-', costUsd: 0, sessionId: 's', interrupted: false, error: null, contextTokens: 0 }) };
+    const notifier = new NullNotifier();
+    const c2 = { ...cfg };
+    const orch = new Orchestrator({ cfg: c2, store, runner, slots: new HeavySlots(1), notifier });
+    const engine = new Engine({ store, orch, slots: new HeavySlots(1), sampler: { cpu: () => 10, mem: async () => 30, procs: async () => [] } });
+    const po = new PoHub({ cfg: c2, store, runner, orch, search: new Search(store), notifier });
+    const app = createApp({ cfg: c2, store, orch, engine, po, search: new Search(store), notifier, termRun: tr });
+    const call = (method: string, path: string, b: unknown) => app.request(path, { method, headers: { host: `127.0.0.1:${c2.port}`, 'content-type': 'application/json', 'x-hivelane': '1' }, body: JSON.stringify(b) }, { incoming: { socket: { localPort: c2.port, remoteAddress: '127.0.0.1' } } });
+    const pa = tr.run(req('npm test'));
+    const pb = tr.run(req('rm -rf dist', { session: 's2' }));
+    for (let i = 0; i < 50 && tr.list().length < 2; i++) await new Promise((r) => setTimeout(r, 1));
+    const ids = tr.list().map((v) => v.id);
+    const r = await call('POST', '/api/mcp/approvals', { ids, choice: 'once' });
+    expect(await r.json()).toMatchObject({ answered: 1 });
+    expect((await pa).status).toBe('done');
+    expect(tr.list().map((v) => v.cls)).toEqual(['danger']);
+    tr.answer(tr.list()[0]!.id, 'deny');
+    await pb;
+    store.setKv(`termrun:grants:${DEFAULT_ORG}`, [{ key: 'local:/srv/app', command: '*', by: 'u', at: 'x' }]);
+    expect(await (await call('DELETE', '/api/termrun/grants', { org_id: DEFAULT_ORG, key: 'local:/srv/app', command: '*' })).json()).toEqual({ ok: true });
+    expect(tr.grants(DEFAULT_ORG)).toEqual([]);
+    expect((await call('PUT', `/api/termrun/${DEFAULT_ORG}/prod-always`, { on: true })).status).toBe(200);
+    expect(tr.prodAlways(DEFAULT_ORG)).toBe(true);
   });
 });

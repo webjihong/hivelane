@@ -536,7 +536,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.get('/api/mcp', (c) => {
     const m = mcp();
     const browser = m.browser ? Object.fromEntries(store.listOrgs().map((o) => [o.id, { config: m.browser!.config(o.id), ...m.browser!.status(o.id), lock: m.browser!.lockOf(o.id) }])) : {};
-    return c.json({ catalog: m.reg.catalog(), connections: m.reg.list(), grants: m.reg.grants(), approvals: m.approvals.list(), callback: m.reg.callbackUrl, browser });
+    return c.json({ catalog: m.reg.catalog(), connections: m.reg.list(), grants: m.reg.grants(), approvals: m.approvals.list(), callback: m.reg.callbackUrl, browser, termGrants: d.termRun?.allGrants() ?? [], termProdAlways: d.termRun ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.termRun!.prodAlways(o.id)])) : {} });
   });
   const connZ = z.object({ service: z.string().min(1).max(40), label: z.string().max(60).optional(), url: z.string().max(500).nullable().optional(), command: z.string().max(500).nullable().optional(), args: z.array(z.string().max(500)).max(30).optional() });
   app.post('/api/mcp/connections', async (c) => {
@@ -647,6 +647,10 @@ export function createApp(d: AppDeps): Hono<Env> {
     return c.json({ ok: true });
   });
   app.delete('/api/mcp/grants', async (c) => { localOnly(c); const b = await body(c, z.object({ org_id: z.string(), grant_key: z.string() })); return c.json({ ok: mcp().reg.revoke(b.org_id, b.grant_key) }); });
+  // 총괄 터미널 실행 「이 터미널 항상 허락」 되돌리기 · 운영 서버(SSH)에도 「항상」 허용(조직별 · 기본 끔)
+  const termRun = () => { if (!d.termRun) throw new HttpError(409, st('터미널 기능이 없습니다')); return d.termRun; };
+  app.delete('/api/termrun/grants', async (c) => { localOnly(c); const b = await body(c, z.object({ org_id: z.string(), key: z.string().max(1000), command: z.string().max(5000) })); return c.json({ ok: termRun().revoke(b.org_id, b.key, b.command) }); });
+  app.put('/api/termrun/:org/prod-always', async (c) => { localOnly(c); const b = await body(c, z.object({ on: z.boolean() })); if (!store.getOrg(c.req.param('org'))) throw new HttpError(404, st('조직이 없습니다')); termRun().setProdAlways(c.req.param('org'), b.on); return c.json({ ok: true }); });
   // 승인 답은 휴대폰에서도(사람의 결정)
   const choiceZ = z.object({ choice: z.enum(['once', 'session', 'tool', 'conn', 'deny', 'deny_tool', 'allow', 'auto']) });
   /** 팀 카드는 팀 질문으로 답한다(기록·상태 정리) · 총괄 카드는 바로 */
@@ -670,7 +674,9 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.post('/api/mcp/approvals', async (c) => {
     const b = await body(c, z.object({ ids: z.array(z.string().max(40)).min(1).max(100), choice: z.enum(['once', 'session', 'deny']) }));
     let n = 0;
-    for (const id of b.ids) if (answerApproval(id, b.choice)) n++;
+    // 위험한 터미널 명령 카드는 묶음에서 빼고 하나씩 묻는다
+    const termDanger = new Set((d.termRun?.list() ?? []).filter((a) => a.cls === 'danger').map((a) => a.id));
+    for (const id of b.ids) if (!(termDanger.has(id) && b.choice !== 'deny') && answerApproval(id, b.choice)) n++;
     return c.json({ ok: true, answered: n });
   });
 

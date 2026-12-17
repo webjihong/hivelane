@@ -1,7 +1,9 @@
 /**
  * 총괄이 사용자 터미널에서 명령을 「허락받고」 실행하기(terminal_run).
  * - 바로 실행하지 않고 허락 카드를 띄운다: 어느 터미널·서버(운영 강조)·폴더·명령 전체(비밀값 가림)·이유.
- * - 선택지: 이번만 · 이 작업 동안 같은 명령 · 이 터미널에서 이 명령 항상 · 거절. 위험 명령은 「항상」 없음(매번).
+ * - 선택지: 이번만 · 이 작업 동안 이 터미널 모두(위험 제외) · 이 터미널 항상(위험 제외) · 거절. 위험 명령은 매번(「항상」·「이 작업 동안」 없음).
+ *   허락 범위는 조직별·터미널별(로컬은 폴더, SSH 는 접속 대상). 운영 서버(SSH)는 「항상」이 기본 비활성(조직 설정 prodAlways 로 풂).
+ *   예전 「같은 명령만 항상」 기록(command ≠ '*')도 계속 인정한다.
  * - 슈퍼 권한이면 돈 관련이 아닌 한 자동 — 단 운영 서버(SSH)는 슈퍼 권한이어도 매번(조직 설정 autoProdTerminal 로 풂),
  *   「강제 push·영구 삭제 차단」(safeDestructive)이 켜져 있으면 위험 명령도 매번 묻는다.
  * - 허락되면 그 터미널에 입력 + Enter, 끝 표시(종료 코드)가 나올 때까지 기다려 마지막 출력을 돌려준다(사용자 화면에도 그대로).
@@ -52,8 +54,12 @@ export const isDangerous = (cmd: string): boolean => DANGER.some((re) => re.test
 export const isProdTarget = (...s: (string | null | undefined)[]): boolean => /(^|[^a-z])(prod|production|live|운영)([^a-z]|$)/i.test(s.filter(Boolean).join(' '));
 
 const GRANTS = (org: string) => `termrun:grants:${org}`;
-interface Grant { key: string; command: string; by: string; at: string }
-interface Pending { view: McpApprovalView; req: RunRequest; key: string; resolve: (c: RunChoice) => void }
+const PROD_ALWAYS = (org: string) => `termrun:prodAlways:${org}`;
+/** command '*' = 이 터미널 모두(위험 제외) · 그 밖은 예전 「같은 명령만」 */
+export interface TermGrant { key: string; command: string; by: string; at: string; /** 터미널 이름(설정 화면 표시) */ name?: string; prod?: boolean }
+type Grant = TermGrant;
+export const ALL = '*';
+interface Pending { view: McpApprovalView; req: RunRequest; key: string; name: string; prod: boolean; resolve: (c: RunChoice) => void }
 
 export class TermRun {
   private pending = new Map<string, Pending>();
@@ -75,12 +81,14 @@ export class TermRun {
     if (!p) return false;
     let c: RunChoice = choice0 === 'deny' || choice0 === 'deny_tool' ? 'deny' : choice0 === 'session' ? 'session' : choice0 === 'tool' || choice0 === 'auto' ? 'tool' : 'once';
     if (p.view.cls === 'danger' && c !== 'deny') c = 'once';
+    // 운영 서버 「항상」이 막혀 있으면 「이 작업 동안」으로 낮춘다(카드에는 단추가 없지만 묶음·휴대폰 답 대비)
+    if (c === 'tool' && !p.view.options?.includes('tool')) c = 'session';
     this.pending.delete(id);
     if (c === 'tool') {
-      const g = this.d.store.getKv<Grant[]>(GRANTS(p.req.orgId), []);
-      if (!g.some((x) => x.key === p.key && x.command === p.req.command.trim())) this.d.store.setKv(GRANTS(p.req.orgId), [...g, { key: p.key, command: p.req.command.trim(), by, at: nowIso() }]);
+      const g = this.grants(p.req.orgId);
+      if (!g.some((x) => x.key === p.key && x.command === ALL)) this.d.store.setKv(GRANTS(p.req.orgId), [...g.filter((x) => x.key !== p.key), { key: p.key, command: ALL, name: p.name, prod: p.prod, by, at: nowIso() }]);
     }
-    if (c === 'session') this.sess(p.req.session).add(`${p.key}\n${p.req.command.trim()}`);
+    if (c === 'session') this.sess(p.req.session).add(p.key);
     p.resolve(c);
     bus.changed('mcp');
     return true;
@@ -89,7 +97,19 @@ export class TermRun {
   private sess(k: string): Set<string> { let s = this.sessions.get(k); if (!s) { s = new Set(); this.sessions.set(k, s); if (this.sessions.size > 50) this.sessions.delete(this.sessions.keys().next().value!); } return s; }
   /** 항상 허락 목록(설정 화면·테스트) */
   grants(orgId: string): Grant[] { return this.d.store.getKv<Grant[]>(GRANTS(orgId), []); }
-  revoke(orgId: string, key: string, command: string): void { this.d.store.setKv(GRANTS(orgId), this.grants(orgId).filter((g) => !(g.key === key && g.command === command))); }
+  /** 모든 조직의 항상 허락(설정 › 연결 「허락·자동 승인한 항목」) */
+  allGrants(): (Grant & { org_id: string })[] { return this.d.store.listOrgs().flatMap((o) => this.grants(o.id).map((g) => ({ ...g, org_id: o.id }))); }
+  revoke(orgId: string, key: string, command: string): boolean { const g = this.grants(orgId); const next = g.filter((x) => !(x.key === key && x.command === command)); this.d.store.setKv(GRANTS(orgId), next); return next.length < g.length; }
+  /** 운영 서버(SSH) 터미널에도 「항상 허락」을 쓸 수 있는지(조직별 · 기본 끔) */
+  prodAlways(orgId: string): boolean { return this.d.store.getKv<boolean>(PROD_ALWAYS(orgId), false); }
+  setProdAlways(orgId: string, on: boolean): void { this.d.store.setKv(PROD_ALWAYS(orgId), on); }
+  /** 이 터미널에 허락이 이미 있는가(위험 명령은 늘 아님) */
+  private granted(orgId: string, session: string, key: string, cmd: string, prod: boolean): 'always' | 'session' | null {
+    if (this.grants(orgId).some((g) => g.key === key && (g.command === cmd || (g.command === ALL && (!prod || this.prodAlways(orgId)))))) return 'always';
+    const s = this.sess(session);
+    if (s.has(key) || s.has(`${key}\n${cmd}`)) return 'session';
+    return null;
+  }
 
   private audit(orgId: string, subject: string, decision: string, by: string, reason: string): void {
     this.d.store.db.prepare('INSERT INTO permit_log (org_id, team_id, kind, subject, decision, by, reason, scope, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)')
@@ -121,22 +141,22 @@ export class TermRun {
     // 허락: 항상 허락 · 이 작업 동안 · 슈퍼 권한 · 아니면 카드
     let how: string | null = null;
     const sup = superOf(this.d.store, req.orgId);
-    if (!danger && this.grants(req.orgId).some((g) => g.key === key && g.command === cmd)) how = 'always';
-    else if (!danger && this.sess(req.session).has(`${key}\n${cmd}`)) how = 'session';
+    const had = danger ? null : this.granted(req.orgId, req.session, key, cmd, prod);
+    if (had) how = had;
     else if (sup && !money && (!prod || sup.autoProdTerminal) && !(danger && sup.safeDestructive)) how = 'super';
     if (!how) {
       const id = newId('tr');
       const view: McpApprovalView = {
         id, org_id: req.orgId, team_id: null, who: 'po', service: 'terminal', label: `${name} · ${where}`, tool: 'terminal_run', cls: danger ? 'danger' : 'write',
         preview: `${redactSecrets(cmd)}\n\n${st('이유')}: ${redactSecrets(req.reason.trim())}${danger ? `\n⚠ ${st('되돌리기 어렵거나 서비스가 멈출 수 있는 명령 — 매번 허락')}` : ''}${pre ? `\n${st('(이 항목은 아직 열려 있지 않음 — 허락하면 새 터미널로 연다)')}` : ''}`,
-        created_at: nowIso(), options: danger ? ['once', 'deny'] : ['once', 'session', 'tool', 'deny'],
+        created_at: nowIso(), options: danger ? ['once', 'deny'] : prod && !this.prodAlways(req.orgId) ? ['once', 'session', 'deny'] : ['once', 'session', 'tool', 'deny'],
       };
       const choice = await new Promise<RunChoice>((resolve) => {
-        this.pending.set(id, { view, req, key, resolve });
+        this.pending.set(id, { view, req, key, name, prod, resolve });
         signal?.addEventListener('abort', () => { if (this.pending.delete(id)) { bus.changed('mcp'); resolve('deny'); } }, { once: true });
         bus.changed('mcp');
         const opts = view.options!;
-        const L: Record<string, string> = { once: st('이번만 실행'), session: st('이 작업 동안 같은 명령 허락'), tool: st('이 터미널에서 이 명령 항상 허락'), deny: st('거절') };
+        const L: Record<string, string> = { once: st('이번만 실행'), session: st('이 작업 동안 이 터미널 모두 허락(위험 제외)'), tool: st('이 터미널 항상 허락(위험 명령 제외)'), deny: st('거절') };
         this.d.chat?.(req.orgId, { tone: 'warn', body: `${st('총괄이 터미널 「{name}」({where})에서 명령을 실행하려 합니다{danger}. 허락할까요?', { name, where, danger: danger ? st(' (위험 명령)') : '' })}\n\n\`\`\`\n${redactSecrets(cmd)}\n\`\`\`\n${st('이유')}: ${redactSecrets(req.reason.trim())}`, links: opts.map((o) => ({ label: L[o]!, href: `action:mcp:${id}:${o}` })) });
         this.d.notify?.(req.orgId, prod ? st('⚠ 운영 서버 명령 허락 필요') : st('터미널 명령 허락 필요'), `${name} · ${truncate(redactSecrets(cmd), 120)}`);
       });
@@ -162,13 +182,13 @@ export class TermRun {
         return r;
       });
       const wid = this.d.watch(req.orgId, `${name}: ${truncate(redactSecrets(cmd), 80)}`, done);
-      this.d.chat?.(req.orgId, { tone: 'info' as 'good', body: `▶ ${st('총괄 터미널 실행')} · ${name} · \`${truncate(redactSecrets(cmd), 160)}\` → ${st('기다리지 않음 · 끝나면 감시 사건으로')}` });
+      this.d.chat?.(req.orgId, { tone: 'info' as 'good', body: `▶ ${st('총괄 터미널 실행')} · ${name} · \`${truncate(redactSecrets(cmd), 160)}\` → ${st('기다리지 않음 · 끝나면 감시 사건으로')}${viaText(how)}` });
       return { status: 'detached', text: `실행했다(기다리지 않음). 끝나면 감시 사건(${wid})으로 종료 코드·출력이 온다. 지금 턴은 끝내도 된다.` };
     }
     const r = await this.exec(host, id, cmd, req.timeoutSec ?? 120, req.lines ?? 60, signal);
     this.audit(req.orgId, subject, how, how === 'super' ? '슈퍼 권한' : how === 'always' || how === 'session' ? '허락 기록' : '사용자', r.status === 'done' ? `exit ${r.code}` : r.status);
     const res = r.status === 'done' ? `exit ${r.code}` : r.status === 'input' ? st('입력 대기(사용자가 직접)') : r.status === 'timeout' ? st('시간 제한(계속 실행 중)') : r.status === 'busy' ? st('사용자 입력 중이라 안 함') : r.status;
-    const via = how === 'super' ? ` · ${st('슈퍼 권한')}` : how === 'always' ? ` · ${st('항상 허락')}` : how === 'session' ? ` · ${st('이 작업 동안 허락')}` : '';
+    const via = viaText(how);
     this.d.chat?.(req.orgId, { tone: r.status === 'done' && r.code === 0 ? 'good' : 'warn', body: `▶ ${st('총괄 터미널 실행')} · ${name} · \`${truncate(redactSecrets(cmd), 160)}\` → ${res}${via}` });
     return r;
   }
@@ -212,6 +232,8 @@ export class TermRun {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** 대화 한 줄의 허락 방식 꼬리표 */
+const viaText = (how: string | null): string => how === 'super' ? ` · ${st('슈퍼 권한')}` : how === 'always' ? ` · ${st('자동 허락(이 터미널 항상)')}` : how === 'session' ? ` · ${st('자동 허락(이 작업 동안 이 터미널)')}` : '';
 
 /** 이 명령에만 페이저 끄기(aws·git·systemctl·man·psql 등) — ( … ) 하위 셸이라 터미널 셸에는 남지 않는다 */
 export const NO_PAGER_ENV = "PAGER=cat GIT_PAGER=cat AWS_PAGER='' SYSTEMD_PAGER='' MANPAGER=cat PSQL_PAGER=cat LESS=-FRX";

@@ -10,7 +10,9 @@ import { act, api, snapshot, toast, useBox } from './store.ts';
 import { Section } from './ui.tsx';
 
 interface BrowserState { config: BrowserConfig; running: boolean; url: string | null; lock: { holder: string; at: number } | null }
-interface McpState { catalog: McpCatalogView[]; connections: McpConnectionView[]; grants: McpGrantView[]; approvals: McpApprovalView[]; callback?: string; browser?: Record<string, BrowserState> }
+/** 총괄 터미널 실행 「항상 허락」(command '*' = 이 터미널 모두 · 위험 제외) */
+interface TermGrantView { org_id: string; key: string; command: string; name?: string; prod?: boolean; by: string; at: string }
+interface McpState { catalog: McpCatalogView[]; connections: McpConnectionView[]; grants: McpGrantView[]; approvals: McpApprovalView[]; callback?: string; browser?: Record<string, BrowserState>; termGrants?: TermGrantView[]; termProdAlways?: Record<string, boolean> }
 
 export const ACCESS_LABEL: Record<McpAccess, string> = { none: '없음', read: '읽기만', write: '쓰기 허용' };
 const CAT_LABEL: Record<McpCategory, string> = {
@@ -61,7 +63,8 @@ export function ConnectionsSection({ snap: scoped, ro }: { snap: StateSnapshot; 
         {shown.map((c) => (c.service === 'browser' ? <BrowserCard key={c.service} c={c} s={s} orgs={orgs} ro={ro} /> : <ServiceCard key={c.service} c={c} conns={s.connections.filter((x) => x.service === c.service)} orgs={orgs} ro={ro} />))}
       </div>
       <ClaudeAiCard orgs={orgs} ro={ro} />
-      <Grants grants={s.grants} conns={s.connections} orgs={orgs} ro={ro} />
+      <Grants grants={s.grants} term={s.termGrants ?? []} conns={s.connections} orgs={orgs} ro={ro} />
+      {s.termProdAlways && orgs.length > 0 && <TermProdAlways on={s.termProdAlways} orgs={orgs} ro={ro} />}
     </Section>
   );
 }
@@ -352,8 +355,10 @@ function GhImport({ x }: { x: McpConnectionView }) {
   );
 }
 
-function Grants({ grants, conns, orgs, ro }: { grants: McpGrantView[]; conns: McpConnectionView[]; orgs: NonNullable<StateSnapshot['orgs']>; ro: boolean }) {
-  if (!grants.length) return null;
+function Grants({ grants, term, conns, orgs, ro }: { grants: McpGrantView[]; term: TermGrantView[]; conns: McpConnectionView[]; orgs: NonNullable<StateSnapshot['orgs']>; ro: boolean }) {
+  if (!grants.length && !term.length) return null;
+  const revokeTerm = (g: TermGrantView) => act(async () => { await api('/api/termrun/grants', 'DELETE', { org_id: g.org_id, key: g.key, command: g.command }); await loadMcp(); }, t('되돌렸습니다 · 다음부터 다시 묻습니다'));
+  const termName = (g: TermGrantView) => `${t('터미널')} ${g.name ?? g.key.replace(/^(ssh|local):/, '')}${g.prod ? ` · ⚠ ${t('운영 서버')}` : ''}`;
   const name = (key: string) => { const [id, ...rest] = key.split(':'); const c = conns.find((x) => x.id === id); const r = rest.join(' · '); return `${id === 'browser' ? t('브라우저') : c?.label ?? id} · ${r === '*' ? t('전체') : r}`; };
   const revoke = (g: McpGrantView) => act(async () => { await api('/api/mcp/grants', 'DELETE', { org_id: g.org_id, grant_key: g.grant_key }); await loadMcp(); }, t('되돌렸습니다 · 다음부터 다시 묻습니다'));
   return (
@@ -369,6 +374,34 @@ function Grants({ grants, conns, orgs, ro }: { grants: McpGrantView[]; conns: Mc
           {!ro && <button className="btn" type="button" onClick={() => void revoke(g)}>{t('되돌리기')}</button>}
         </div>
       ))}
+      {term.map((g) => (
+        <div key={`t:${g.org_id}:${g.key}:${g.command}`} className="mc-grant">
+          <span className="org-dot sm" style={{ background: orgs.find((o) => o.id === g.org_id)?.color }} aria-hidden="true" />
+          <span className="small">{orgs.find((o) => o.id === g.org_id)?.name}</span>
+          <span className="mono small" title={g.key}>{termName(g)}</span>
+          <span className="chip">{g.command === '*' ? t('모두 허락(위험 제외)') : t('같은 명령만: {c}', { c: g.command.length > 40 ? `${g.command.slice(0, 40)}…` : g.command })}</span>
+          {!ro && <button className="btn" type="button" onClick={() => void revokeTerm(g)}>{t('되돌리기')}</button>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** 운영 서버(SSH) 터미널에도 「항상 허락」을 쓸지(조직별 · 기본 끔 — 슈퍼 권한의 운영 서버 규칙과 같은 원리) */
+function TermProdAlways({ on, orgs, ro }: { on: Record<string, boolean>; orgs: NonNullable<StateSnapshot['orgs']>; ro: boolean }) {
+  const set = (org: string, v: boolean) => act(async () => { await api(`/api/termrun/${org}/prod-always`, 'PUT', { on: v }); await loadMcp(); }, v ? t('운영 서버 터미널에도 「항상 허락」을 쓸 수 있습니다') : t('운영 서버 터미널은 다시 매번 묻습니다'));
+  return (
+    <div className="panel mc-grants">
+      <b>{t('총괄 터미널 실행 — 운영 서버')}</b>
+      <div className="small muted">{t('「이 터미널 항상 허락」은 로컬·일반 서버만 됩니다. 운영 서버(SSH)에도 쓰려면 조직마다 켜세요 · 위험 명령은 언제나 매번 묻습니다')}</div>
+      {orgs.map((o) => (
+        <label key={o.id} className="mc-grant">
+          <input type="checkbox" checked={!!on[o.id]} disabled={ro} onChange={(e) => void set(o.id, e.target.checked)} />
+          <span className="org-dot sm" style={{ background: o.color }} aria-hidden="true" />
+          <span className="small">{o.name}</span>
+          <span className="small muted">{t('운영 서버 터미널에도 「항상 허락」 허용')}</span>
+        </label>
+      ))}
     </div>
   );
 }
@@ -378,7 +411,7 @@ export const CHOICE_LABEL: Record<NonNullable<McpApprovalView['options']>[number
   once: '이번만 허락', session: '이 작업 동안 허락', tool: '이 도구 항상 허락', conn: '이 연결 전체 항상 허락', deny: '거절', deny_tool: '이 도구 항상 거절',
 };
 /** 총괄 터미널 실행(terminal_run) 카드의 선택지 이름 */
-const TERM_LABEL: Partial<Record<string, string>> = { once: '이번만 실행', session: '이 작업 동안 같은 명령 허락', tool: '이 터미널에서 이 명령 항상 허락', deny: '거절' };
+const TERM_LABEL: Partial<Record<string, string>> = { once: '이번만 실행', session: '이 작업 동안 이 터미널 모두 허락(위험 제외)', tool: '이 터미널 항상 허락(위험 명령 제외)', deny: '거절' };
 export const choiceLabel = (a: McpApprovalView, o: string): string => (a.service === 'terminal' ? TERM_LABEL[o] ?? o : CHOICE_LABEL[o as keyof typeof CHOICE_LABEL]);
 const optionsOf = (a: McpApprovalView) => a.options ?? (a.cls === 'danger' ? ['once', 'tool', 'deny', 'deny_tool'] as const : ['once', 'session', 'tool', 'conn', 'deny', 'deny_tool'] as const);
 const answerOne = (id: string, choice: string) => act(async () => { await api(`/api/mcp/approvals/${id}`, 'POST', { choice }); await loadMcp(); });
@@ -400,7 +433,9 @@ function Approvals({ list, snap }: { list: McpApprovalView[]; snap: StateSnapsho
 }
 
 /** 허락 대기 카드가 여러 장이면 한 번에(위험 항목은 「이번만」으로 처리됨) */
-export function ApprovalBatch({ list }: { list: McpApprovalView[] }) {
+export function ApprovalBatch({ list: all0 }: { list: McpApprovalView[] }) {
+  // 위험한 터미널 명령 카드는 묶음에서 빼고 하나씩 답한다
+  const list = all0.filter((a) => !(a.service === 'terminal' && a.cls === 'danger'));
   if (list.length < 2) return null;
   const all = (choice: 'once' | 'session' | 'deny') => act(async () => { await api('/api/mcp/approvals', 'POST', { ids: list.map((a) => a.id), choice }); await loadMcp(); }, choice === 'deny' ? t('모두 거절했습니다') : t('모두 허락했습니다'));
   return (
