@@ -12,7 +12,7 @@ import { logSuper, SUPER_APPROVAL, superBlocked, superOf } from './superPerm.ts'
 import { hardReasonAsync, logPermit, PERMIT_WINDOW_MS, type VisibilityFn } from './permits.ts';
 import { CHOICE_LABEL, choicesFor, roleAccess, type ApprovalChoice, type GateResult, type McpApprovals, type McpRegistry, type SessionMcp, type Who } from '../mcp/index.ts';
 import { beginJob, endJob, estimateNudge, markCurrent, planEstimates, planJob, reportProgress } from '../progress.ts';
-import { addWorktree, collectChanges, isGoneWorktreeError, prepareDeps, pruneWorktrees, removeWorktree, slug } from '../projects/git.ts';
+import { addWorktree, collectChanges, isGoneWorktreeError, prepareDeps, pruneWorktrees, removeWorktree, slug, unmergedPaths } from '../projects/git.ts';
 import { saveWorktreePatch } from '../projects/archive.ts';
 import { ASKER_SQL, effectiveBlocked, GH_RELEASE_APPROVAL, splitApproval, type AgentRow, type Store, type TeamRow } from '../store.ts';
 import { matchesAny } from '../util.ts';
@@ -798,10 +798,16 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       const rows = await collectChanges(t.worktree_path, t.base_sha);
       store.replaceFileChanges(teamId, rows);
       if (!t.project_id || !rows.length) return;
-      const mine = new Set(rows.map((r) => r.path));
+      // 겹침은 「일하는 중인 팀끼리」 · 「아직 기준 브랜치에 병합되지 않은 변경」만 본다(끝난 팀·종료 확인 대기 팀·이미 dev 에 들어간 변경은 소음)
+      const base = store.getProject(t.project_id)?.base_ref ?? '';
+      const unmerged = async (wt: string | null, fallback: string[]) => (wt && base ? await unmergedPaths(wt, base).catch(() => null) : null) ?? new Set(fallback);
+      const mine = await unmerged(t.worktree_path, rows.map((r) => r.path));
+      if (!mine.size) return;
       const l = this.L(teamId);
       for (const o of store.listTeams(`project_id = '${t.project_id.replace(/'/g, "''")}' AND id != '${teamId.replace(/'/g, "''")}' AND state IN ('running','paused','waiting_human','queued')`)) {
-        const shared = store.teamFiles(o.id).map((f) => f.path).filter((p) => mine.has(p));
+        if (o.state === 'waiting_human' && parseJson<{ kind?: string } | null>(o.question, null)?.kind === 'close') continue;
+        const theirs = await unmerged(o.worktree_path, store.teamFiles(o.id).map((f) => f.path));
+        const shared = [...theirs].filter((p) => mine.has(p));
         const key = `${o.id}:${shared.sort().join(',')}`;
         if (shared.length && !l.overlapsSent.has(key)) {
           l.overlapsSent.add(key);

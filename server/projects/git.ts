@@ -222,3 +222,24 @@ export function slug(s: string): string {
   const v = s.toLowerCase().replace(/[^a-z0-9가-힣._-]+/g, '-').replace(/^[-.]+|-+$/g, '');
   return v && !/^\.+$/.test(v) ? v : 'project';
 }
+
+/**
+ * 아직 기준 브랜치에 들어가지 않은 이 worktree 의 변경 파일(겹침 판단용):
+ * 기준(origin/<base> 또는 <base>)과의 merge-base 이후 커밋 + 커밋 안 한 변경 + 새 파일. 기준을 못 찾으면 null.
+ * 이미 dev 에 병합된 변경·dev 를 끌어온 변경은 빠진다(예전엔 base 커밋 대비라 수백 개가 겹침으로 잡혔다).
+ */
+export async function unmergedPaths(wt: string, baseRef: string): Promise<Set<string> | null> {
+  const cands = baseRef.startsWith('origin/') ? [baseRef] : [`origin/${baseRef}`, baseRef];
+  let ref: string | null = null;
+  for (const c of cands) { const r = await git(wt, ['rev-parse', '--verify', '--quiet', `${c}^{commit}`]); if (r.code === 0 && r.stdout.trim()) { ref = c; break; } }
+  if (!ref) return null;
+  const [committed, dirty, untracked] = await Promise.all([
+    git(wt, ['diff', '--name-only', `${ref}...HEAD`]),
+    git(wt, ['diff', '--name-only', 'HEAD']),
+    git(wt, ['ls-files', '--others', '--exclude-standard']),
+  ]);
+  if (committed.code !== 0) return null;
+  const out = new Set<string>();
+  for (const s of [committed.stdout, dirty.stdout, untracked.stdout]) for (const p of s.split('\n')) if (p && !p.includes('node_modules')) out.add(p);
+  return out;
+}

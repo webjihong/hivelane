@@ -60,7 +60,7 @@ const EVENT_LABEL: Record<string, string> = {
 };
 
 export interface PoTools {
-  listProjects(): string; listTemplates(): string; listTeams(state?: string): string; getTaskStatus(teamId?: string): string;
+  listProjects(): string; listTemplates(): string; listTeams(state?: string): string; getTaskStatus(teamId?: string, detail?: boolean): string;
   findChanges(pathContains?: string, sinceHours?: number, project?: string, scope?: 'org' | 'all'): string;
   readTeamPatch(teamId: string, path?: string): string; getTimeline(fromIso?: string, toIso?: string, project?: string, scope?: 'org' | 'all'): string;
   searchRecords(q: string, project?: string, scope?: 'org' | 'all'): Promise<string>;
@@ -462,12 +462,12 @@ ${chat}
       listProjects: () => store.listProjects(org).map((p) => `- ${p.id} ${p.name} · ${p.path} · 기준 ${p.base_ref} · 의존성 ${p.deps_strategy}`).join('\n') || '등록된 프로젝트가 없다.',
       listTemplates: () => store.listTemplates().map((t) => `- ${t.id} ${t.name}: ${t.description} · ${t.roles.map((r) => `${r.key}(${r.name}/${r.model}/${r.mode})`).join(', ')}`).join('\n'),
       listTeams: (state) => store.listTeams(state ? `state = '${state.replace(/'/g, '')}'` : "state != 'archived'", org).slice(0, 60).map(teamLine).join('\n') || '팀이 없다.',
-      getTaskStatus: (teamId) => {
+      getTaskStatus: (teamId, detail) => {
         if (!teamId) return store.listTeams("state IN ('queued','running','paused','waiting_human','idle','down','reviving')", org).map(teamLine).join('\n') || '진행 중 팀이 없다.';
         if (!this.own(teamId)) return OTHER;
         const d = store.teamDetail(teamId);
         if (!d) return '없는 팀이다.';
-        return `${teamLine(store.getTeam(teamId)!)}\n브랜치 ${d.team.branch ?? '-'}\n할 일:\n${d.checklist.map((c) => `- [${c.done ? 'x' : ' '}] ${c.text}`).join('\n') || '(없음)'}\n질문: ${d.team.question?.text ?? '-'}\n최근 요약:\n${d.summaries.slice(0, 4).map((s) => `[${s.stage}] ${truncate(s.body, 500)}`).join('\n')}\n바뀐 파일: ${d.files.map((f) => f.path).join(', ') || '-'}`;
+        return taskStatusText(store.getTeam(teamId)!, d, !!detail, teamLine);
       },
       readTeamPatch: (teamId, path) => {
         if (!this.own(teamId)) return OTHER;
@@ -694,7 +694,7 @@ function poMcpServer(impl: PoTools) {
     T('list_projects', '등록된 프로젝트 목록', {}, async () => text(impl.listProjects())),
     T('list_templates', '팀 템플릿 목록(역할·모델·실행 방식)', {}, async () => text(impl.listTemplates())),
     T('list_teams', '팀 목록. state 로 거를 수 있다', { state: z.string().optional() }, async (a) => text(impl.listTeams(a.state))),
-    T('get_task_status', '팀 하나의 상세(할 일·질문·요약·바뀐 파일). team_id 없으면 진행 중 전체', { team_id: z.string().optional() }, async (a) => text(impl.getTaskStatus(a.team_id))),
+    T('get_task_status', '팀 하나의 현황. 기본은 요약(상태·질문·남은 할 일·최근 보고 2개·바뀐 파일 개수와 앞부분). detail: true 면 할 일 전체·최근 요약 4개·바뀐 파일 목록(최대 200개). team_id 없으면 진행 중 전체', { team_id: z.string().optional(), detail: z.boolean().optional() }, async (a) => text(impl.getTaskStatus(a.team_id, a.detail))),
     T('find_changes', '파일 변경 기록 조회(기본: 이 조직)', { path_contains: z.string().optional(), since_hours: z.number().optional(), project: z.string().optional(), scope: SCOPE }, async (a) => text(impl.findChanges(a.path_contains, a.since_hours, a.project, a.scope))),
     T('get_timeline', '기간별 작업 요약(기본: 이 조직)', { from: z.string().optional().describe('ISO 시각'), to: z.string().optional(), project: z.string().optional(), scope: SCOPE }, async (a) => text(impl.getTimeline(a.from, a.to, a.project, a.scope))),
     T('search_records', '대화·요약·파일 기록 전문/의미 검색(기본: 이 조직 + 공통 메모)', { query: z.string(), project: z.string().optional(), scope: SCOPE }, async (a) => text(await impl.searchRecords(a.query, a.project, a.scope))),
@@ -750,4 +750,31 @@ function poMcpServer(impl: PoTools) {
     T('terminal_run', '고치는 명령(재시작·배포·설치·설정 바꾸기 등)을 사용자 터미널에서 실행한다. 바로 실행하지 않고 사용자에게 허락 카드를 띄우고, 허락되면 입력+Enter 후 끝날 때까지 기다려 종료 코드와 마지막 출력을 돌려준다(사용자 화면에도 보임). target = 열린 터미널 id 또는 저장된 항목 id(tp-…, 열려 있지 않으면 허락 뒤 연다). reason = 사용자가 카드에서 볼 이유(필수). 한 줄 명령만. 비밀번호 입력 등으로 멈추면 사용자가 직접 해야 한다고 알린다. 읽기만 하는 점검은 terminal_check 를 쓴다', { target: z.string(), command: z.string().min(1).max(2000), reason: z.string().min(3).max(500), timeout_sec: z.number().int().min(5).max(900).optional() }, async (a) => text(await impl.terminalRun(a.target, a.command, a.reason, a.timeout_sec))),
   ];
   return createSdkMcpServer({ name: 'hivelane', version: VERSION, tools });
+}
+
+/**
+ * get_task_status 글 — 기본은 요약(출력 한도를 넘지 않게: 예전엔 5만 자 넘게 나와 파일로 빠지기도 했다), detail 이면 상세(상한 있음).
+ */
+export function taskStatusText(team: { id: string }, d: NonNullable<ReturnType<Store['teamDetail']>>, detail: boolean, line: (t: never) => string): string {
+  const head = `${line(team as never)}\n브랜치 ${d.team.branch ?? '-'}`;
+  const todo = d.checklist.filter((c) => !c.done);
+  const doneN = d.checklist.length - todo.length;
+  const files = d.files.map((f) => f.path);
+  if (!detail) {
+    return [
+      head,
+      `할 일: ${doneN}/${d.checklist.length} 완료${todo.length ? `\n남은 일:\n${todo.slice(0, 8).map((c) => `- [ ] ${truncate(c.text, 160)}`).join('\n')}${todo.length > 8 ? `\n… 외 ${todo.length - 8}개` : ''}` : ''}`,
+      `질문: ${d.team.question?.text ? truncate(d.team.question.text, 600) : '-'}`,
+      `최근 보고:\n${d.summaries.slice(0, 2).map((s) => `[${s.stage}] ${truncate(s.body, 700)}`).join('\n') || '-'}`,
+      `바뀐 파일 ${files.length}개${files.length ? `: ${files.slice(0, 10).join(', ')}${files.length > 10 ? ` … (전체는 detail: true)` : ''}` : ''}`,
+    ].join('\n');
+  }
+  const out = [
+    head,
+    `할 일:\n${d.checklist.map((c) => `- [${c.done ? 'x' : ' '}] ${truncate(c.text, 300)}`).join('\n') || '(없음)'}`,
+    `질문: ${d.team.question?.text ?? '-'}`,
+    `최근 요약:\n${d.summaries.slice(0, 4).map((s) => `[${s.stage}] ${truncate(s.body, 1500)}`).join('\n')}`,
+    `바뀐 파일 ${files.length}개: ${files.slice(0, 200).join(', ') || '-'}${files.length > 200 ? ` … 외 ${files.length - 200}개(find_changes 로 좁혀 보기)` : ''}`,
+  ].join('\n');
+  return out.length > 30_000 ? `${out.slice(0, 30_000)}\n…(길어서 줄임)` : out;
 }

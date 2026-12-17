@@ -47,3 +47,50 @@ describe('3 send_to_team: 질문의 답 / 새 지시', () => {
     expect(env.store.teamDetail(env.team.id)!.messages.some((m) => m.kind === 'answer' && m.body.includes('테마'))).toBe(false);
   });
 });
+
+describe('8 겹침: 아직 병합되지 않은 변경만', () => {
+  it('기준 브랜치와 merge-base 이후 + 커밋 안 한 변경 + 새 파일 · 기준에 병합되면 빠짐 · 기준이 없으면 null', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const { writeFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { unmergedPaths } = await import('../server/projects/git.ts');
+    const repo = makeRepo();
+    const g = (...a: string[]) => execFileSync('git', ['-C', repo, ...a], { stdio: 'pipe' });
+    g('checkout', '-q', '-b', 'feat');
+    writeFileSync(join(repo, 'a.txt'), 'a'); g('add', '.'); g('commit', '-q', '-m', 'a');
+    writeFileSync(join(repo, 'README.md'), 'changed');
+    writeFileSync(join(repo, 'new.txt'), 'n');
+    expect([...(await unmergedPaths(repo, 'main'))!].sort()).toEqual(['README.md', 'a.txt', 'new.txt']);
+    // feat 가 main 에 병합되면 그 커밋의 파일은 빠진다
+    g('stash', '-u', '-q'); g('checkout', '-q', 'main'); g('merge', '-q', '--no-ff', 'feat', '-m', 'm'); g('checkout', '-q', 'feat');
+    expect([...(await unmergedPaths(repo, 'main'))!]).toEqual([]);
+    expect(await unmergedPaths(repo, 'nope')).toBeNull();
+  });
+});
+
+describe('5 get_task_status 요약/상세', () => {
+  it('기본 요약: 남은 할 일·질문·최근 보고 2개·바뀐 파일 개수와 앞 10개 · detail: 전체(파일 200개 상한)', async () => {
+    const { taskStatusText } = await import('../server/po/agent.ts');
+    const files = Array.from({ length: 300 }, (_, i) => ({ path: `src/f${i}.ts`, change_type: 'modified', lines_added: 1, lines_removed: 0 }));
+    const d = {
+      team: { branch: 'hivelane/t-x', question: { text: '2단계 진행할까요?' } },
+      checklist: [{ idx: 0, text: '조사', done: true }, { idx: 1, text: '구현', done: false }],
+      summaries: [{ stage: '구현', body: '보고1', created_at: '' }, { stage: '검사', body: '보고2', created_at: '' }, { stage: '기획', body: '보고3', created_at: '' }],
+      files, messages: [], decisions: [],
+    } as never;
+    const line = () => '팀 X · running';
+    const sum = taskStatusText({ id: 't' }, d, false, line);
+    expect(sum).toContain('할 일: 1/2 완료');
+    expect(sum).toContain('- [ ] 구현');
+    expect(sum).toContain('2단계 진행할까요?');
+    expect(sum).toContain('보고2');
+    expect(sum).not.toContain('보고3');
+    expect(sum).toContain('바뀐 파일 300개');
+    expect(sum).not.toContain('src/f11.ts');
+    expect(sum.length).toBeLessThan(3000);
+    const det = taskStatusText({ id: 't' }, d, true, line);
+    expect(det).toContain('src/f199.ts');
+    expect(det).not.toContain('src/f200.ts');
+    expect(det).toContain('외 100개');
+  });
+});
