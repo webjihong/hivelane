@@ -1701,21 +1701,31 @@ body.tf-moving, body.tf-moving * { cursor: grabbing !important; user-select: non
 .wl-more { align-self: flex-start; }
 .fc-chip { display: flex; align-items: center; gap: 8px; margin: 4px 16px; padding: 4px 10px; border: 1px dashed var(--accent); border-radius: 8px; font-size: 12px; }
 
-/* 입력창 위 고정 영역 — 가운데 알약(총괄·팀 공통) */
-.dock { flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 16px 14px; background: var(--bg); max-height: 50vh; overflow: auto; }
-.pill { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.06); font-size: 13px; color: var(--fg); }
-.pill-main { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
-.pill-time { font-weight: 400; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.pill.run { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
-.pill.pause { border-color: var(--warn, #b7791f); background: color-mix(in srgb, var(--warn, #b7791f) 12%, var(--surface)); }
-.pill.watch { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
-.pill-link { all: unset; cursor: pointer; font-size: 12px; color: var(--muted); white-space: nowrap; padding-left: 10px; border-left: 1px solid var(--line); }
-.pill-sub .pill-link { border-left: 0; padding-left: 0; text-decoration: underline; }
-.pill-link:hover { color: var(--fg); }
-.pill-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-.pill-sub { max-width: min(680px, 100%); text-align: center; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pill-sub.pause { color: var(--warn, #b7791f); }
-.dock-card { align-self: stretch; max-width: 760px; width: 100%; margin: 0 auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); text-align: left; max-height: 32vh; overflow: auto; }
-.dock-card .qbar { border: 0; padding: 0; background: none; }
-.dock-card .wl-it { border: 0; padding: 3px 0; background: none; }
-@media (max-width: 760px) { .dock { padding: 8px 8px 10px; } .pill { gap: 8px; padding: 5px 12px; } .pill-link { padding-left: 8px; } }
+/* 입력창 위 「생각 중」 — 기존 요소만(컨테이너 없음 · 링크는 .ta-link · 펼침은 .panel) */
+.dock { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 8px 20px 8px; background: var(--bg); max-height: 50vh; overflow: auto; }
+.dock-a .dk-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
+.dk-head { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.dk-head.pause { color: var(--warn, #b7791f); }
+.dk-time { font-variant-numeric: tabular-nums; }
+.dk-links { justify-self: end; display: inline-flex; align-items: center; gap: 6px; }
+.dk-sep { color: var(--muted); font-size: 12px; }
+.dk-sub { text-align: center; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk-pause { color: var(--warn, #b7791f); }
+.dk-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 5px; vertical-align: middle; background: var(--muted); }
+.dk-dot.pause { background: var(--warn, #b7791f); }
+.dk-dot.watch { background: var(--accent); }
+.dk-card { margin-top: 4px; padding: 10px 12px; max-height: 32vh; overflow: auto; }
+.dk-card .qbar { border: 0; padding: 0; background: none; }
+.dk-card .wl-it { border: 0; padding: 3px 0; background: none; }
+/* B: 총괄 말풍선과 같은 「입력 중」 말풍선 */
+.dock-b { align-items: flex-start; }
+.dk-bubble { display: flex; flex-direction: column; gap: 2px; }
+.dk-bh { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.dock-b .dk-sub { text-align: left; }
+.dock-b .dk-links { margin-left: 8px; }
+/* 생각 중: 입력창 윗선이 강조색 얇은 진행 줄로 은은하게 */
+.chat-f.working, .tc-in.working { position: relative; }
+.chat-f.working::before, .tc-in.working::before { content: ''; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--accent) 70%, transparent) 50%, transparent 100%); background-size: 40% 100%; background-repeat: no-repeat; animation: dk-run 2.4s ease-in-out infinite; opacity: .8; }
+@keyframes dk-run { 0% { background-position: -40% 0; } 100% { background-position: 140% 0; } }
+@media (prefers-reduced-motion: reduce) { .chat-f.working::before, .tc-in.working::before { animation: none; background-size: 100% 100%; opacity: .35; } }
+@media (max-width: 760px) { .dock { padding: 6px 10px; } .dock-a .dk-row { grid-template-columns: 1fr; justify-items: center; } .dk-links { justify-self: center; } }

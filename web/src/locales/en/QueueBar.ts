@@ -45,4 +45,5 @@ export default {
   '일시 멈춤': 'Paused',
   '감시 {n}개': '{n} watching',
   '이어서 할 일: {what}': 'Will resume: {what}',
+  '감시 {n}': 'Watching {n}',
 } as Record<string, string>;

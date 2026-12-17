@@ -13,7 +13,7 @@ import { CLOSABLE, TeamCleanButton } from './GitClean.tsx';
 import { FinishTeamButton, ReopenButton } from './Reopen.tsx';
 import { t, tn } from './i18n.ts';
 import { Cost, RichText, hhmm, money, whoLabel } from './ui.tsx';
-import { TeamDock } from './Dock.tsx';
+import { dockStyle, TeamDock } from './Dock.tsx';
 
 type Msg = TeamDetail['messages'][number];
 
@@ -156,7 +156,7 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
           </div>
         )}
         {!finished ? (
-          <div className="tc-in">
+          <div className={`tc-in${tm.state === 'running' && dockStyle() === 'a' ? ' working' : ''}`}>
             <ChatInput
               typeTarget
               placeholder={asking ? t('직접 답하기') : tm.lifetime === 'standing' ? t('{name}에 바로 지시', { name: tm.name }) : t('PM에게 직접 지시')}
