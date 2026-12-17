@@ -166,7 +166,8 @@ export class TermRun {
   async exec(host: TermHost, id: string, cmd: string, timeoutSec: number, lines: number, signal?: AbortSignal): Promise<RunResult> {
     const nonce = randomBytes(3).toString('hex');
     const tag = `[hl:${nonce}:`;
-    host.typeInto(id, `${cmd}; printf '\\n${tag}%s]\\n' $?`, true);
+    // 페이저(less 등)에서 멈추지 않게 이 명령에만 끈다 — 하위 셸이라 사용자 터미널의 셸 상태(환경 변수)는 바뀌지 않는다
+    host.typeInto(id, `${withNoPager(cmd)}; printf '\\n${tag}%s]\\n' $?`, true);
     const wait = this.d.sleep ?? sleep;
     const now = this.d.now ?? Date.now;
     const until = now() + Math.max(5, Math.min(timeoutSec, 900)) * 1000;
@@ -187,6 +188,10 @@ export class TermRun {
       if (scr !== last) { last = scr; still = now(); }
       const body = echo >= 0 ? ls.slice(echo + 1).join('\n') : scr;
       const lastLine = body.split('\n').map((x) => x.trim()).filter(Boolean).pop() ?? '';
+      // 그래도 페이저에서 멈추면(명령이 자체 페이저를 띄움) q 를 대신 누르지 않고 사용자에게 알린다
+      if (now() - still > 3000 && isPagerScreen(lastLine)) {
+        return { status: 'input', text: `페이저(less 등)에서 멈췄다 — 사용자가 터미널에서 q 로 닫아야 다음 단계가 이어진다(총괄이 대신 누르지 않음). 마지막 화면:\n${tail(body, 15)}` };
+      }
       if (now() - still > 4000 && /(password|passphrase|암호|비밀번호|\(y\/n\)|\[y\/n\]|yes\/no|\(yes\/no|continue\?|계속하시겠|press .*(key|enter)|otp|verification code|인증 ?번호)[^\n]{0,30}$/i.test(lastLine)) {
         return { status: 'input', text: `입력 대기 — 사용자가 직접 입력해야 한다(비밀번호·확인 등). 마지막 화면:\n${tail(body, 15)}` };
       }
@@ -196,4 +201,10 @@ export class TermRun {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** 이 명령에만 페이저 끄기(aws·git·systemctl·man·psql 등) — ( … ) 하위 셸이라 터미널 셸에는 남지 않는다 */
+export const NO_PAGER_ENV = "PAGER=cat GIT_PAGER=cat AWS_PAGER='' SYSTEMD_PAGER='' MANPAGER=cat PSQL_PAGER=cat LESS=-FRX";
+export const withNoPager = (cmd: string): string => `( export ${NO_PAGER_ENV}; ${cmd} )`;
+/** 페이저 화면의 마지막 줄(less 의 「:」·「(END)」·「lines 1-40」, more 의 「--More--」) */
+export const isPagerScreen = (lastLine: string): boolean => /^:$|\(END\)$|^lines \d+-\d+|--More--|^\(press RETURN\)|^Manual page /.test(lastLine.trim());
 const tail = (s: string, n: number): string => { const t = s.split('\n').slice(-Math.max(1, Math.min(n, 400))).join('\n'); return redactSecrets(t.length > 8000 ? t.slice(-8000) : t); };

@@ -434,7 +434,7 @@ export class TerminalManager {
       this.tmux.run(['send-keys', '-t', id, '-l', text]);
       if (enter) this.tmux.run(['send-keys', '-t', id, 'Enter']);
     }    // 입력만 해 두면(총괄 terminal_type) 그 줄은 「치는 중」 — terminal_run 이 덮어쓰지 않게
-    this.typing.set(id, !enter && !!text);
+    this.typing.set(id, !enter && !!text ? Date.now() : 0);
   }
 
   /**
@@ -536,15 +536,16 @@ export class TerminalManager {
   }
 
   /** 사람이 입력 줄에 글자를 친 채 Enter 를 안 눌렀는가(총괄 terminal_run 이 끼어들지 않게) */
-  private typing = new Map<string, boolean>();
+  /** 마지막으로 글자를 친 시각(0 = 비었음) — 2분 지나면 「치는 중」으로 보지 않는다(페이저를 q 로 닫는 키 등) */
+  private typing = new Map<string, number>();
   write(id: string, data: string): void {
     this.get(id).pty?.write(data);
     // Enter·Ctrl+C·Ctrl+U(줄 지우기)·Ctrl+D 면 비었음 · 그 밖의 글자(화살표·마우스 같은 제어 순서 제외)면 치는 중
-    if (/[\r\x03\x15\x04]/.test(data)) this.typing.set(id, false);
-    else if (!data.startsWith('\x1b') && /[^\x00-\x1f\x7f]/.test(data)) this.typing.set(id, true);
+    if (/[\r\x03\x15\x04]/.test(data)) this.typing.set(id, 0);
+    else if (!data.startsWith('\x1b') && /[^\x00-\x1f\x7f]/.test(data)) this.typing.set(id, Date.now());
     else if (data === '\x7f' || data === '\b') { /* 지우기 — 끝까지 지웠는지는 몰라 그대로 */ }
   }
-  isTyping(id: string): boolean { return this.typing.get(id) === true; }
+  isTyping(id: string): boolean { const t = this.typing.get(id) ?? 0; return t > 0 && Date.now() - t < 120_000; }
 
   /** 총괄 terminal_run 이 쓰는 터미널 쪽 길 */
   termHost(): import('./termRun.ts').TermHost {
@@ -554,7 +555,7 @@ export class TerminalManager {
       preset: (id) => { for (const g of this.groups()) { const it = (g.items ?? []).find((x) => x.id === id); if (it) return { id, groupId: g.id, name: it.name, kind: it.kind ?? 'local', target: it.target ?? null, cwd: it.cwd ? (isAbsolute(it.cwd) ? it.cwd : join(g.cwd, it.cwd)) : g.cwd, groupName: g.name }; } return null; },
       open: async (presetId) => { const p = this.groups().find((g) => (g.items ?? []).some((x) => x.id === presetId)); if (!p) throw new TermError('저장된 항목이 없습니다', 404); return (await this.create({ groupId: p.id, presetId })).id; },
       isTyping: (id) => this.isTyping(id),
-      typeInto: (id, text, enter) => { this.typeInto(id, text, enter); this.typing.set(id, false); },
+      typeInto: (id, text, enter) => { this.typeInto(id, text, enter); this.typing.set(id, 0); },
       readText: (id, n) => this.readText(id, n),
     };
   }

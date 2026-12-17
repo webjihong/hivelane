@@ -1,6 +1,6 @@
 /** 총괄 terminal_run — 허락/거절/항상 허락 · 위험 명령 매번 · 운영 서버 · 슈퍼 권한 · 입력 중 · 출력 수집 · 대화형 감지 · 감사 기록 */
 import { describe, expect, it } from 'vitest';
-import { TermRun, isDangerous, isProdTarget, type TermHost } from '../server/termRun.ts';
+import { TermRun, isDangerous, isPagerScreen, isProdTarget, withNoPager, type TermHost } from '../server/termRun.ts';
 import { setSuper } from '../server/teams/superPerm.ts';
 import { DEFAULT_ORG } from '../server/store.ts';
 import { testEnv } from './helpers.ts';
@@ -68,7 +68,7 @@ describe('허락 → 실행 → 결과', () => {
     const r = await p;
     expect(r).toMatchObject({ status: 'done', code: 0 });
     expect(r.text).toContain('restarted\nall good');
-    expect(h.typed[0]).toMatch(/^pm2 restart api; printf .*⏎$/);
+    expect(h.typed[0]).toMatch(/^\( export PAGER=cat .*AWS_PAGER='' .*; pm2 restart api \); printf .*⏎$/);
     expect(logs()).toEqual([expect.objectContaining({ decision: 'approved-once', by: '사용자', reason: 'exit 0' })]);
     expect(chats.at(-1)!.body).toContain('exit 0');
   });
@@ -165,6 +165,18 @@ describe('실행 중 상황', () => {
     const r = await tr.run(req('sudo apt-get update'));
     expect(r.status).toBe('input');
     expect(r.text).toContain('password');
+  });
+  it('페이저 끄기는 이 명령에만(하위 셸) · 그래도 페이저에서 멈추면 q 를 대신 누르지 않고 알림', async () => {
+    expect(withNoPager('aws ecs list-services')).toBe("( export PAGER=cat GIT_PAGER=cat AWS_PAGER='' SYSTEMD_PAGER='' MANPAGER=cat PSQL_PAGER=cat LESS=-FRX; aws ecs list-services )");
+    for (const l of [':', '(END)', 'lines 1-40', '--More--(12%)']) expect(isPagerScreen(l), l).toBe(true);
+    expect(isPagerScreen('➜  ~ ')).toBe(false);
+    const h = fakeHost({ hang: '{ "services": [\n:' });
+    const { store, tr } = setup(h);
+    setSuper(store, DEFAULT_ORG, { on: true, duration: '1h', by: 't' });
+    const r = await tr.run(req('aws ecs list-services'));
+    expect(r.status).toBe('input');
+    expect(r.text).toContain('페이저');
+    expect(h.typed.some((x) => x === 'q' || x === 'q⏎')).toBe(false);
   });
   it('끝나지 않으면 시간 제한 · 실패 종료 코드도 돌려준다', async () => {
     const h = fakeHost({ hang: 'building...\n' });
