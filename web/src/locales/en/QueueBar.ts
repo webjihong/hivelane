@@ -30,4 +30,13 @@ export default {
   '대기열': 'Queue',
   '생각 중에 보낼 때: 지금 작업에 반영': 'While thinking: apply to current work',
   '생각 중에 보낼 때: 멈추고 먼저 처리': 'While thinking: pause and handle first',
+  '최근 감시 {n}': 'Recent watches {n}',
+  '감시': 'Watches',
+  'CI': 'CI',
+  'PR 검사': 'PR checks',
+  'ECS': 'ECS',
+  '터미널': 'Terminal',
+  '감시를 취소했습니다': 'Watch cancelled',
+  '도는 것만': 'Running only',
+  '최근 끝난 것도 보기': 'Show recently finished',
 } as Record<string, string>;

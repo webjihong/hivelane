@@ -4,7 +4,7 @@
  * 끌어서 순서 바꾸기 · 3개 넘으면 막대 안에서만 스크롤. 「멈추고 먼저」로 멈춘 일은 「⏸ 일시 멈춤 · 이어서 할 일」 줄로.
  */
 import { useState, type DragEvent } from 'react';
-import type { PoQueueItem, PoQueueView } from '../../shared/types.ts';
+import type { PoQueueItem, PoQueueView, WatchView } from '../../shared/types.ts';
 import { t } from './i18n.ts';
 import { quoteDomId } from './quotes.ts';
 import { act, api } from './store.ts';
@@ -85,6 +85,32 @@ export function QueueBar({ q, busy }: { q: PoQueueView | undefined; busy: boolea
           ))}
         </ol>
       )}
+    </div>
+  );
+}
+
+const WATCH_ICON: Record<WatchView['status'], string> = { running: '👁', success: '✅', failure: '❌', timeout: '⏱', cancelled: '✕', input: '⌨️', unknown: '❔' };
+const WATCH_KIND: Record<WatchView['kind'], string> = { gh_run: 'CI', gh_pr: 'PR 검사', ecs: 'ECS', terminal: '터미널' };
+/** 엔진이 지켜보는 CI·배포·터미널 명령(총괄은 그동안 다른 지시를 받는다) — 도는 것 + 최근 끝난 것 */
+export function WatchList({ ws }: { ws: WatchView[] | undefined }) {
+  const [open, setOpen] = useState(false);
+  if (!ws?.length) return null;
+  const run = ws.filter((w) => w.status === 'running');
+  const shown = open ? ws : run;
+  if (!run.length && !open) return <button type="button" className="ta-link wl-more" onClick={() => setOpen(true)}>{t('최근 감시 {n}', { n: ws.length })} ▾</button>;
+  return (
+    <div className="wl" role="region" aria-label={t('감시')}>
+      {shown.map((w) => (
+        <div key={w.id} className={`wl-it ${w.status}`} title={w.summary ?? ''}>
+          <span aria-hidden="true">{WATCH_ICON[w.status]}</span>
+          <span className="wl-k">{t(WATCH_KIND[w.kind])}</span>
+          <span className="wl-t">{w.label}</span>
+          {w.status === 'running'
+            ? <button type="button" className="btn sm" onClick={() => void act(() => api(`/api/po/watches/${w.id}/cancel`, 'POST', {}), t('감시를 취소했습니다'))}>{t('취소')}</button>
+            : <span className="wl-s">{w.summary?.split('\n')[0] ?? ''}</span>}
+        </div>
+      ))}
+      {ws.length > run.length && <button type="button" className="ta-link" onClick={() => setOpen((v) => !v)}>{open ? t('도는 것만') : t('최근 끝난 것도 보기')}</button>}
     </div>
   );
 }

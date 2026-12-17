@@ -8,7 +8,8 @@ import { DEFAULT_ORG } from '../store.ts';
 import type { TerminalManager } from '../terminals.ts';
 import { PoAgent } from './agent.ts';
 import type { TermRun } from '../termRun.ts';
-import type { PoQueueView } from '../../shared/types.ts';
+import type { PoQueueView, WatchView } from '../../shared/types.ts';
+import type { Watcher } from '../watch.ts';
 
 type Deps = ConstructorParameters<typeof PoAgent>[0];
 
@@ -30,6 +31,7 @@ export class PoHub {
       a = new PoAgent({ ...this.deps, orgId: id });
       a.terminals = this.term;
       a.termRun = this.tr;
+      a.watcher = this.wt;
       this.agents.set(id, a);
     }
     return a;
@@ -47,6 +49,9 @@ export class PoHub {
   set terminals(t: TerminalManager | null) { this.term = t; for (const a of this.agents.values()) a.terminals = t; }
   private tr: TermRun | null = null;
   set termRun(r: TermRun | null) { this.tr = r; for (const a of this.agents.values()) a.termRun = r; }
+  private wt: Watcher | null = null;
+  set watcher(w: Watcher | null) { this.wt = w; for (const a of this.agents.values()) a.watcher = w; }
+  watchesOf(orgId: string): WatchView[] | undefined { return this.wt?.list(orgId); }
 
   async stop(): Promise<void> { await Promise.all([...this.agents.values()].map((a) => a.stop())); }
 

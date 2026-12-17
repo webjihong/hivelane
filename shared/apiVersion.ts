@@ -9,5 +9,6 @@
  * 4 = 행동 제목·원문·오류(TurnStep.title/detail/err)
  * 5 = 슈퍼 권한 「운영 서버 터미널 실행 자동」(superByOrg.autoProdTerminal) · 터미널 실행 허락 카드(mcpApprovals service 'terminal')
  * 6 = 총괄 대기열(poByOrg.queue · 지금 반영·먼저 처리)
+ * 7 = 감시(poByOrg.watches · watch 도구 · terminal_run detach)
  */
-export const API_VERSION = 6;
+export const API_VERSION = 7;

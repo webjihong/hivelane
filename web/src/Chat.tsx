@@ -16,7 +16,7 @@ import { t } from './i18n.ts';
 import { ActivitySummary, ThinkingCard } from './TurnActivity.tsx';
 import { Safe } from './Safe.tsx';
 import { apiAtLeast, normActivity } from './compat.ts';
-import { QueueBar, queueBadge } from './QueueBar.tsx';
+import { QueueBar, queueBadge, WatchList } from './QueueBar.tsx';
 
 const HINTS = [t('팀들 지금 어디까지 했어?'), t('어제 바뀐 파일 알려줘')];
 
@@ -190,9 +190,10 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
       <NewBelow show={sb.newBelow} onClick={sb.jump} />
       </div>
       {/* 입력창 바로 위 고정 영역: 생각 중 한 줄 + 대기열(대화 스크롤과 무관하게 늘 보임) */}
-      {(snap.poBusy || (queue && (queue.items.some((i) => i.state === 'queued') || queue.resume))) && (
+      {(snap.poBusy || (queue && (queue.items.some((i) => i.state === 'queued') || queue.resume)) || (snap.poByOrg?.[org]?.watches ?? []).some((w) => w.status === 'running')) && (
         <div className="chat-dock">
           {snap.poBusy && <Safe what={t('생각 중 카드')}><ThinkingCard a={apiAtLeast(snap, 2) ? snap.poByOrg?.[org]?.activity ?? null : null} /></Safe>}
+          <Safe what={t('감시')} quiet><WatchList ws={snap.poByOrg?.[org]?.watches} /></Safe>
           <Safe what={t('대기열')} quiet><QueueBar q={queue} busy={snap.poBusy} /></Safe>
         </div>
       )}

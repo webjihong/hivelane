@@ -1692,3 +1692,10 @@ body.tf-moving, body.tf-moving * { cursor: grabbing !important; user-select: non
 .ci-menu kbd { margin-left: auto; font: 11px ui-monospace, Menlo, monospace; color: var(--muted); }
 .sb-badge.q { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--fg); }
 @media (max-width: 760px) { .chat-dock { padding: 4px 8px 0; max-height: 40vh; } .qbar-acts .btn.sm { padding: 1px 5px; } }
+.wl { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.wl-it { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 3px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.wl-it.failure { border-color: var(--crit); }
+.wl-k { flex: none; color: var(--muted); }
+.wl-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-s { flex: none; max-width: 45%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-more { align-self: flex-start; }

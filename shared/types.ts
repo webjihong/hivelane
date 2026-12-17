@@ -546,6 +546,15 @@ export interface TurnStep {
 /** 끝난 턴의 행동 요약(답 메시지 위 「행동 n개 · 1분 12초」) */
 export interface TurnActivity { count: number; ms: number; steps: TurnStep[] }
 /** 일하는 중인 총괄의 지금 상태(화면 「생각 중」 카드) */
+/** 엔진 감시(watch) 하나 — CI·배포·터미널 명령을 총괄 대신 지켜보고 끝나면 사건으로 */
+export interface WatchView {
+  id: string; org_id: string;
+  kind: 'gh_run' | 'gh_pr' | 'ecs' | 'terminal';
+  label: string;
+  status: 'running' | 'success' | 'failure' | 'timeout' | 'cancelled' | 'input' | 'unknown';
+  started_at: string; finished_at: string | null;
+  summary: string | null;
+}
 /** 총괄 대기열의 메시지 하나(id = 총괄 대화 메시지 id) — queue: 차례대로 · inject: 지금 작업에 반영 · first: 멈추고 먼저 */
 export interface PoQueueItem { id: number; text: string; at: string; mode: 'queue' | 'inject' | 'first'; state: 'queued' | 'processing' | 'injected'; /** 대기 순서(대기 중일 때 1부터, 아니면 0) */ pos: number }
 export interface PoQueueView {
@@ -571,7 +580,7 @@ export interface StateSnapshot {
   /** 조직 목록(보관 제외) · 화면은 고른 조직의 것만 보여 준다 */
   orgs?: OrgView[];
   /** 조직별 안 읽은 총괄 답 · 일하는 중 여부 */
-  poByOrg?: Record<string, { unread: number; busy: boolean; /** 일하는 중이면 지금 상태 */ activity?: PoActivity | null; /** 총괄이 생각 중일 때 보낸 메시지 대기열(없으면 옛 서버) */ queue?: PoQueueView }>;
+  poByOrg?: Record<string, { unread: number; busy: boolean; /** 일하는 중이면 지금 상태 */ activity?: PoActivity | null; /** 총괄이 생각 중일 때 보낸 메시지 대기열(없으면 옛 서버) */ queue?: PoQueueView; /** 엔진이 지켜보는 CI·배포·터미널 명령 */ watches?: WatchView[] }>;
   /** 조직별 팀 CPU(%)·메모리(MB) 합계 */
   orgUsage?: Record<string, { cpu: number; rss: number }>;
   /** 조직별 끝난 팀 수 · 정리 거리 */

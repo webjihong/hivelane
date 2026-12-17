@@ -29,8 +29,8 @@ export interface TermHost {
 }
 
 export type RunChoice = 'once' | 'session' | 'tool' | 'deny';
-export interface RunRequest { orgId: string; target: string; command: string; reason: string; session: string; timeoutSec?: number; lines?: number }
-export interface RunResult { status: 'done' | 'denied' | 'busy' | 'input' | 'timeout' | 'error'; text: string; code?: number | null }
+export interface RunRequest { orgId: string; target: string; command: string; reason: string; session: string; timeoutSec?: number; lines?: number; /** 기다리지 않음 — 끝나면 감시 사건 */ detach?: boolean }
+export interface RunResult { status: 'done' | 'denied' | 'busy' | 'input' | 'timeout' | 'error' | 'detached'; text: string; code?: number | null }
 
 /** 되돌리기 어렵거나 서비스가 멈추는 명령 — 「항상 허락」 불가, 매번 묻는다 */
 const DANGER = [
@@ -62,6 +62,7 @@ export class TermRun {
     store: Store; host: () => TermHost | null;
     /** 총괄 대화에 카드·한 줄 */ chat?: (orgId: string, m: { body: string; tone?: 'warn' | 'good'; links?: { label: string; href: string }[] }) => void;
     /** 휴대폰 알림(사람만 답할 일) */ notify?: (orgId: string, title: string, body: string) => void;
+    /** detach 실행을 감시로 등록(감시 id) */ watch?: (orgId: string, label: string, done: Promise<RunResult>) => string;
     sleep?: (ms: number) => Promise<void>; now?: () => number;
   }) {}
 
@@ -153,6 +154,16 @@ export class TermRun {
     if (host.isTyping(id)) {
       this.audit(req.orgId, subject, `${how}-busy`, how === 'super' ? '슈퍼 권한' : '사용자', '사용자가 입력 중이라 실행 안 함');
       return { status: 'busy', text: '사용자가 그 터미널 입력 줄에 무언가 치는 중이라 실행하지 않았다. 잠시 뒤 다시 요청하거나 사용자에게 물어라.' };
+    }
+    if (req.detach && this.d.watch) {
+      // 기다리지 않음: 실행만 하고 바로 돌려준다 · 끝나면 감시가 결과를 사건으로 보낸다(총괄은 그동안 다른 지시를 받는다)
+      const done = this.exec(host, id, cmd, Math.max(req.timeoutSec ?? 3600, 60), req.lines ?? 60).then((r) => {
+        this.audit(req.orgId, subject, how!, how === 'super' ? '슈퍼 권한' : how === 'always' || how === 'session' ? '허락 기록' : '사용자', r.status === 'done' ? `exit ${r.code}` : r.status);
+        return r;
+      });
+      const wid = this.d.watch(req.orgId, `${name}: ${truncate(redactSecrets(cmd), 80)}`, done);
+      this.d.chat?.(req.orgId, { tone: 'info' as 'good', body: `▶ ${st('총괄 터미널 실행')} · ${name} · \`${truncate(redactSecrets(cmd), 160)}\` → ${st('기다리지 않음 · 끝나면 감시 사건으로')}` });
+      return { status: 'detached', text: `실행했다(기다리지 않음). 끝나면 감시 사건(${wid})으로 종료 코드·출력이 온다. 지금 턴은 끝내도 된다.` };
     }
     const r = await this.exec(host, id, cmd, req.timeoutSec ?? 120, req.lines ?? 60, signal);
     this.audit(req.orgId, subject, how, how === 'super' ? '슈퍼 권한' : how === 'always' || how === 'session' ? '허락 기록' : '사용자', r.status === 'done' ? `exit ${r.code}` : r.status);
