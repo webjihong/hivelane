@@ -226,6 +226,8 @@ export default {
   '슈퍼 권한': 'super permission',
   '항상 허락': 'always allowed',
   '총괄 터미널 실행': 'Lead ran in terminal',
+  'CPU {cpu}% · 진행 중인 턴은 끊지 않고 새 무거운 명령·새 팀만 대기': 'CPU {cpu}% · running turns are not interrupted; only new heavy commands and new teams wait',
+  '총괄 새 지시로 진행(질문은 그대로 남김)': 'Continuing on a new Lead instruction (the question stays open)',
   // 총괄 대기열
   '대기 중이던 메시지를 취소함': 'Cancelled a queued message',
   '멈췄던 일은 이어서 하지 않기로 함': 'Will not resume the paused work',

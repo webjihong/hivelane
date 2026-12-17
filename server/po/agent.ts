@@ -75,7 +75,7 @@ export interface PoTools {
   terminalList(): string; terminalRead(id: string, lines?: number): string; terminalCheck(target: string, command: string): Promise<string>; terminalType(id: string, text: string): string; terminalRun(target: string, command: string, reason: string, timeoutSec?: number): Promise<string>;
   gitCleanup(p: { project: string; ids: string[]; discard_changes?: boolean; reason: string }): Promise<string>;
   finishTeam(teamId: string): string;
-  sendToTeam(teamId: string, msg: string): string; approvePermission(teamId: string, reason: string, scope: 'once' | 'task'): Promise<string>; denyPermission(teamId: string, reason: string): Promise<string>; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; reportProgress(doing: string, etaMin?: number | null): string; archiveTeam(teamId: string, reason: string): Promise<string>;
+  sendToTeam(teamId: string, msg: string, as?: 'answer' | 'instruction'): string; approvePermission(teamId: string, reason: string, scope: 'once' | 'task'): Promise<string>; denyPermission(teamId: string, reason: string): Promise<string>; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; reportProgress(doing: string, etaMin?: number | null): string; archiveTeam(teamId: string, reason: string): Promise<string>;
 }
 
 export class PoAgent {
@@ -635,12 +635,13 @@ ${chat}
       // 「총괄이 권한 요청 판단」을 켠 조직에서 총괄에게 넘어온 팀 권한 요청(명령 승인·임시 권한)
       approvePermission: async (teamId, reason, scope) => (this.own(teamId) ? orch.poPermit(teamId, true, reason, scope) : store.getTeam(teamId) ? OTHER : '없는 팀이다.'),
       denyPermission: async (teamId, reason) => (this.own(teamId) ? orch.poPermit(teamId, false, reason) : store.getTeam(teamId) ? OTHER : '없는 팀이다.'),
-      sendToTeam: (teamId, msg) => {
+      sendToTeam: (teamId, msg, as) => {
         if (!this.own(teamId)) return store.getTeam(teamId) ? OTHER : '없는 팀이다.';
         const before = store.getTeam(teamId)!;
         if (this.fwd?.from) linkTeam(store, teamId, this.fwd); // 다른 조직 요청 → 결과 자동 회신
-        const r = orch.message(teamId, msg, 'po');
-        if (r === 'delivered') return before.state === 'waiting_human' ? '질문의 답으로 전달했고 팀이 다시 일한다.' : '전달했다.';
+        const r = orch.message(teamId, msg, 'po', as);
+        const asking = before.state === 'waiting_human' && !!before.question && (!parseJson<{ kind?: string } | null>(before.question, null)?.kind || parseJson<{ kind?: string } | null>(before.question, null)?.kind === 'ask');
+        if (r === 'delivered') return asking ? (as === 'instruction' ? '새 지시로 전달했고 팀이 다시 일한다(팀의 질문은 답하지 않은 채 그대로 남겼다).' : '팀이 올린 질문의 답으로 전달했고 팀이 다시 일한다(새 지시였다면 as: \'instruction\' 으로 보내야 질문이 그대로 남는다).') : before.state === 'waiting_human' ? '전달했고 팀이 다시 일한다.' : '전달했다.';
         if (before.state === 'waiting_human') return '전달만 해 두었다. 이 팀은 사람만 답할 수 있는 질문(예산·명령 승인·임시 권한)을 기다리고 있어, 사용자가 팀 채널 질문 카드에서 답해야 진행된다. 사용자에게 그렇게 알려라.';
         return '팀이 멈춰 있어 재개될 때 전달된다.';
       },
@@ -728,7 +729,7 @@ function poMcpServer(impl: PoTools) {
     T('end_standing_team', '직속 팀을 종료(보관)한다. 사용자가 이번 대화에서 그 팀을 끝내라고 명시했을 때만. 그 밖의 이유(한가함·오류·리소스)로는 절대 끝내지 않는다', { team_id: z.string(), reason: z.string().describe('사용자 요청 원문 요약') },
       async (a) => text(await impl.endStanding(a.team_id, a.reason))),
     T('finish_team', '완료를 보고한 업무 팀을 「업무팀 작업종료」로 끝난 팀에 보낸다. 사용자가 이번 대화에서 종료하라고 했을 때만(worktree·브랜치는 남아 다시 복귀 가능)', { team_id: z.string() }, async (a) => text(impl.finishTeam(a.team_id))),
-    T('send_to_team', '팀 PM 에게 말을 전한다', { team_id: z.string(), message: z.string() }, async (a) => text(impl.sendToTeam(a.team_id, a.message))),
+    T('send_to_team', '팀 PM 에게 말을 전한다. 팀이 질문(ask_human)에 대한 답을 기다리는 중이면 as 로 밝힌다: answer = 그 질문의 답(기본) · instruction = 질문과 별개의 새 지시(질문은 답하지 않은 채 그대로 남는다). 질문의 답인지 애매하면 instruction 으로 보내고 메시지에 이유를 적는다', { team_id: z.string(), message: z.string(), as: z.enum(['answer', 'instruction']).optional() }, async (a) => text(impl.sendToTeam(a.team_id, a.message, a.as))),
     T('approve_permission', '「[사건] 권한 요청」(팀의 명령 승인·임시 권한)을 승인한다. 조직 설정 「총괄이 권한 요청 판단」이 켜졌을 때 총괄에게 넘어온 것만 된다. 근거 필수. 팀은 바로 이어서 일한다.', {
       team_id: z.string(), reason: z.string().min(5).describe('승인 근거(지시 범위·필요성·위험 없음)'), scope: z.enum(['once', 'task']).default('once').describe('once 이번만 · task 이 작업 동안(같은 명령)'),
     }, async (a) => text(await impl.approvePermission(a.team_id, a.reason, a.scope))),

@@ -81,7 +81,7 @@ export class Engine {
       if (a.type === 'hold') {
         if (now - this.lastHoldNote >= 600_000) {
           this.lastHoldNote = now;
-          log.info('외부 부하 · 팀 유지', a.reason);
+          log.info('CPU 높음 · 팀 유지(턴 끊지 않음)', a.reason);
           for (const t of teams.filter((x) => x.state === 'running' && x.lifetime === 'task')) store.addDecision(t.id, 'engine', 'hold', a.reason);
         }
         continue;
@@ -130,15 +130,18 @@ export class Engine {
 
   get zone(): Zone { return this.last.zone; }
 
+  /** 팀이 running 이 된 시각(이 엔진이 처음 본 때) — 사람 답·종료 확인 대기·멈춤 시간은 정체로 세지 않는다 */
+  private runningSince = new Map<string, number>();
   private watchStalls(teams: ReturnType<Store['listTeams']>, stallMin: number, now: number): void {
     for (const t of teams) {
-      if (t.state !== 'running' || t.lifetime === 'standing') { this.stalled.delete(t.id); continue; }
-      const last = Date.parse(t.last_activity_at ?? t.started_at ?? t.created_at);
-      if (now - last > stallMin * 60_000) {
+      if (t.state !== 'running' || t.lifetime === 'standing') { this.stalled.delete(t.id); this.runningSince.delete(t.id); continue; }
+      if (!this.runningSince.has(t.id)) this.runningSince.set(t.id, now);
+      const m = stallMinutes({ lastActivity: t.last_activity_at ?? t.started_at ?? t.created_at, runningSince: this.runningSince.get(t.id)!, now });
+      if (m > stallMin) {
         if (!this.stalled.has(t.id)) {
           this.stalled.add(t.id);
-          this.deps.store.addPoEvent('stall', t.id, { minutes: Math.round((now - last) / 60_000) });
-          this.deps.store.addDecision(t.id, 'engine', 'stall', st('{min}분 동안 진행 없음', { min: Math.round((now - last) / 60_000) }));
+          this.deps.store.addPoEvent('stall', t.id, { minutes: m });
+          this.deps.store.addDecision(t.id, 'engine', 'stall', st('{min}분 동안 진행 없음', { min: m }));
         }
       } else this.stalled.delete(t.id);
     }
@@ -218,4 +221,13 @@ export class Engine {
       }).finally(() => this.checking.delete(t.id));
     }
   }
+}
+
+/**
+ * 정체 시간(분): 마지막 활동(도구 호출·답·커밋 등)과 「running 이 된 시각」 중 늦은 것부터.
+ * 예전엔 마지막 활동만 봐서, 사람 답·종료 확인을 몇 시간 기다리다 막 다시 시작한 팀도 바로 「267분 정체」로 잡혔다.
+ */
+export function stallMinutes(i: { lastActivity: string; runningSince: number; now: number }): number {
+  const last = Math.max(Date.parse(i.lastActivity) || 0, i.runningSince);
+  return Math.round((i.now - last) / 60_000);
 }

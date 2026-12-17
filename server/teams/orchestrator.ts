@@ -983,7 +983,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
   }
 
   /** 사람이 팀 PM 에게 직접 지시. 돌고 있으면 다음 도구 호출 때 끼워 넣는다. */
-  message(teamId: string, text: string, actor: 'user' | 'po' = 'user'): 'delivered' | 'queued' {
+  message(teamId: string, text: string, actor: 'user' | 'po' = 'user', as?: 'answer' | 'instruction'): 'delivered' | 'queued' {
     const { store } = this.deps;
     const team = store.getTeam(teamId);
     if (!team) throw new Error(st('팀이 없습니다'));
@@ -1001,7 +1001,19 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     // (예전엔 대기열에만 넣고 아무도 깨우지 않아 지시가 멈춰 있었다). 사람에게 온 질문(예산·승인·권한·ask_human)은 총괄이 대신 답하지 않는다
     const qKind = parseJson<{ kind?: string } | null>(team.question, null)?.kind;
     // PM 질문(ask_human)을 기다리는 업무 팀에 총괄이 말하면 그 질문의 답으로 처리한다(질문 카드는 답변됨, 팀은 바로 이어서 일함)
-    if (actor === 'po' && team.state === 'waiting_human' && team.question && (!qKind || qKind === 'ask')) { this.answer(teamId, text, '총괄'); return 'delivered'; }
+    if (actor === 'po' && team.state === 'waiting_human' && team.question && (!qKind || qKind === 'ask')) {
+      // 총괄이 「새 지시」라고 밝히면 질문은 그대로 두고 지시로 이어서 일하게 한다(예전엔 무조건 질문의 답으로 처리 — 별도 수정 지시가 「진행 승인」으로 처리된 사례)
+      if (as === 'instruction') {
+        const q = parseJson<{ text?: string } | null>(team.question, null)?.text ?? '';
+        store.addChecklistItem(teamId, st('(총괄 지시) {text}', { text: truncate(text, 200) }));
+        store.updateTeam(teamId, { state: 'running', nudges: 0, paused_reason: null, pause_kind: null });
+        store.addDecision(teamId, 'agent', 'resume', st('총괄 새 지시로 진행(질문은 그대로 남김)'));
+        this.kick(teamId, `총괄 직접 지시(새 지시 — 네가 올린 질문 「${truncate(q, 200)}」의 답이 아니다. 질문은 그대로 남아 있고 답은 따로 온다. 답을 짐작해 진행하지 마라): ${text}`);
+        return 'delivered';
+      }
+      this.answer(teamId, text, '총괄');
+      return 'delivered';
+    }
     const closeWait = team.state === 'waiting_human' && qKind === 'close';
     if (closeWait) {
       store.addChecklistItem(teamId, actor === 'user' ? st('(사용자 지시) {text}', { text: truncate(text, 200) }) : st('(총괄 지시) {text}', { text: truncate(text, 200) }));

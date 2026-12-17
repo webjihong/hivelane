@@ -26,7 +26,8 @@ describe('엔진 틱(가짜 측정값)', () => {
     const slots = new HeavySlots(2);
     const orch = new Orchestrator({ cfg, store, runner, slots, notifier: new NullNotifier() });
     let cpu = 20;
-    const engine = new Engine({ store, orch, slots, sampler: { cpu: () => cpu, mem: async () => 40, procs: async () => [] } });
+    let mem = 40;
+    const engine = new Engine({ store, orch, slots, sampler: { cpu: () => cpu, mem: async () => mem, procs: async () => [] } });
     store.saveSettings({ engine: { ...store.getSettings().engine, sustainSec: 5, pauseEverySec: 5 } });
 
     const prop = store.insertProposal({ project_id: p.id, title: 'x', instruction: 'x', brief: 'x', template_id: 'tpl-dev', roles: store.getTemplate('tpl-dev')!.roles, priority: 'low', budget_usd: 1, note: '' });
@@ -43,6 +44,11 @@ describe('엔진 틱(가짜 측정값)', () => {
     await engine.tick(t0 + 7000);
     expect(engine.last.zone).toBe('red');
     expect(slots.stats.capacity).toBe(0);
+    // CPU 만 높으면 진행 중인 턴은 끊지 않는다(새 무거운 명령만 대기)
+    expect(store.getTeam(team.id)!.state).toBe('running');
+    // 메모리까지 높으면 멈춘다
+    mem = 90;
+    await engine.tick(t0 + 7500);
     await orch.idle();
     expect(store.getTeam(team.id)).toMatchObject({ state: 'paused', pause_kind: 'engine-soft' });
 

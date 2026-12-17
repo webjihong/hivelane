@@ -88,18 +88,18 @@ describe('엔진 결정', () => {
   it('노랑: 아무것도 시작하지 않음', () => {
     expect(decide({ ...base, zone: 'yellow', teams: [T({ id: 'q', state: 'queued' })] })).toEqual([]);
   });
-  it('빨강: 낮은 우선순위부터, 고정·직속 제외, 60초에 하나', () => {
+  it('빨강(메모리 압박): 낮은 우선순위부터, 고정·직속 제외, 60초에 하나', () => {
     const teams = [T({ id: 'urg', priority: 'urgent' }), T({ id: 'low', priority: 'low', pinned: true }), T({ id: 'norm', priority: 'normal', cpu: 50 }), T({ id: 'norm2', priority: 'normal', cpu: 10 }), T({ id: 'st', standing: true, priority: 'low' })];
-    const a = decide({ ...base, zone: 'red', teams });
+    const a = decide({ ...base, zone: 'red', mem: 88, teams });
     expect(a).toEqual([expect.objectContaining({ type: 'pause', teamId: 'norm' })]);
-    expect(decide({ ...base, zone: 'red', lastPauseAt: base.now - 10_000, teams })).toEqual([]);
+    expect(decide({ ...base, zone: 'red', mem: 88, lastPauseAt: base.now - 10_000, teams })).toEqual([]);
   });
   it('빨강 + 메모리 한계: 고정 팀도 대상', () => {
     const a = decide({ ...base, zone: 'red', mem: 96, teams: [T({ id: 'low', priority: 'low', pinned: true }), T({ id: 'urg', priority: 'urgent' })] });
     expect(a[0]).toMatchObject({ type: 'pause', teamId: 'low' });
   });
   it('빨강이 오래가면 멈춤 요청 뒤에도 도는 팀을 강하게 멈춤', () => {
-    const a = decide({ ...base, zone: 'red', redFor: 130_000, lastPauseAt: base.now, teams: [T({ id: 'p', pausePending: true })] });
+    const a = decide({ ...base, zone: 'red', mem: 88, redFor: 130_000, lastPauseAt: base.now, teams: [T({ id: 'p', pausePending: true })] });
     expect(a).toEqual([expect.objectContaining({ type: 'hardPause', teamId: 'p' })]);
   });
   it('초록 유지 시 엔진이 멈춘 팀부터 하나씩 재개, 새 팀은 그다음', () => {
@@ -155,16 +155,18 @@ describe('외부 부하·직접 재개 보호', () => {
     const a = decide({ ...base, zone: 'red', cpu: 90, mem: 40, cores: 10, teams });
     expect(a).toEqual([expect.objectContaining({ type: 'hold' })]);
   });
-  it('팀이 CPU 대부분을 쓰면 평소처럼 멈춤', () => {
+  it('CPU 만 높으면(메모리 괜찮음) 팀이 CPU 대부분을 써도 진행 중 턴을 끊지 않음 — 새 무거운 명령·새 팀만 대기(되먹임 방지)', () => {
     const heavy = [T({ id: 'a', cpu: 500 }), T({ id: 'b', cpu: 300 })];
-    expect(decide({ ...base, zone: 'red', cpu: 90, mem: 40, cores: 10, teams: heavy })[0]).toMatchObject({ type: 'pause' });
+    expect(decide({ ...base, zone: 'red', cpu: 99, mem: 40, cores: 10, teams: heavy })).toEqual([expect.objectContaining({ type: 'hold' })]);
+    expect(slotsFor('red', S)).toBe(0);
+    expect(decide({ ...base, zone: 'red', cpu: 99, mem: 40, cores: 10, teams: [T({ id: 'q', state: 'queued' })] })).toEqual([]);
   });
-  it('메모리 빨강이면 외부 부하여도 멈춤, 팀 측정이 없으면(cores 없음) 예전대로', () => {
+  it('메모리 빨강이면 외부 부하여도 멈춤, 메모리가 괜찮으면 팀 측정이 없어도 끊지 않음', () => {
     expect(decide({ ...base, zone: 'red', cpu: 90, mem: 90, cores: 10, teams })[0]).toMatchObject({ type: 'pause' });
-    expect(decide({ ...base, zone: 'red', cpu: 90, mem: 40, teams })[0]).toMatchObject({ type: 'pause' });
+    expect(decide({ ...base, zone: 'red', cpu: 90, mem: 40, teams })[0]).toMatchObject({ type: 'hold' });
   });
   it('직접 재개한 팀(보호 = pinned 취급)은 멈춤 대상에서 빠진다', () => {
-    const a = decide({ ...base, zone: 'red', teams: [T({ id: 'mine', pinned: true, priority: 'low' }), T({ id: 'other' })] });
+    const a = decide({ ...base, zone: 'red', mem: 88, teams: [T({ id: 'mine', pinned: true, priority: 'low' }), T({ id: 'other' })] });
     expect(a[0]).toMatchObject({ type: 'pause', teamId: 'other' });
   });
 });

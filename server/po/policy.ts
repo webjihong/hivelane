@@ -127,6 +127,13 @@ export function decide(i: PolicyInput): Action[] {
         return out;
       }
     }
+    // CPU 만 높고 메모리는 괜찮으면 진행 중인 턴을 끊지 않는다(끊으면 재개 때 테스트를 다시 돌려 다시 99% → 반복).
+    // 빨강에서는 무거운 명령 자리가 0(slotsFor)이라 새 jest·vitest·빌드만 줄을 서고, 도는 것이 끝나면 CPU 가 내려간다.
+    if (i.mem < s.memR) {
+      const out: Action[] = [];
+      if (running.length) out.push({ type: 'hold', reason: st('CPU {cpu}% · 진행 중인 턴은 끊지 않고 새 무거운 명령·새 팀만 대기', { cpu: Math.round(i.cpu) }) });
+      return out;
+    }
     // 1) 강한 멈춤: 빨강이 hardPauseSec 이상 이어졌는데 멈춤 요청 뒤에도 아직 도는 팀
     if (i.redFor >= s.hardPauseSec * 1000) {
       for (const t of running.filter((t) => t.pausePending)) actions.push({ type: 'hardPause', teamId: t.id, reason: st('빨강 {sec}초 지속 · 부드러운 멈춤이 안 끝남', { sec: Math.round(i.redFor / 1000) }) });
