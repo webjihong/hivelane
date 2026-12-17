@@ -5,6 +5,19 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3). The middle number goes up only for big features; smaller features, improvements and fixes go up the last number.
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.8.1 — 2026-12-17
+
+### Upgrade notes
+- **Restart the server after upgrading.** The fix is on the server. Lead and team sessions don't need to be started again: the next turn picks it up.
+- **Writes to shared artifacts now ask every time.** This covers artifacts shared with people, your organization or the public. *Always allow this connection* no longer covers them, because a change shows up at once for everyone it is shared with.
+
+### Fixed
+- **claude-artifacts writes were refused with "don't ask mode".**
+  - **When:** publishing or editing an artifact that is already shared failed (`publish_files`, `edit_version`). It failed even after you allowed it on the Hivelane card.
+  - **Why:** Claude Code asks a person to confirm every write to a shared artifact, and Hivelane sessions run in a mode that refuses such prompts.
+  - **Fix:** sessions with claude-artifacts turned on now pass that confirmation only to calls you allowed through Hivelane (card or saved allowance). Everything else is still refused.
+- **Changes to claude.ai account connections are logged.** Turning a connection on or off per organization is now recorded in the permission log and the server log. Before, there was no record of who turned it on or when.
+
 ## 1.8.0 — 2026-12-17
 
 ### Upgrade notes
