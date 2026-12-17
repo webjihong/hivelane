@@ -396,6 +396,8 @@ export function createApp(d: AppDeps): Hono<Env> {
   });
   app.put('/api/po/queue', async (c) => { const b = await body(c, z.object({ ids: z.array(z.number().int()).max(200) })); po.get(orgOf(c)).queueReorder(b.ids); return c.json({ ok: true }); });
   app.post('/api/po/queue-resume/skip', (c) => c.json({ ok: po.get(orgOf(c)).skipResume() }));
+  // 조건부 자동 종료 조건 취소(팀 화면)
+  app.delete('/api/teams/:id/finish-condition', (c) => { store.setKv(`finishcond:${c.req.param('id')}`, null); store.addDecision(c.req.param('id'), 'user', 'finish_condition', st('자동 종료 조건 취소')); bus.changed('team'); return c.json({ ok: true }); });
   // 엔진 감시 취소(화면)
   app.post('/api/po/watches/:id/cancel', (c) => { const w = po.get(orgOf(c)).watcher; if (!w?.cancel(orgOf(c), c.req.param('id'))) throw new HttpError(409, st('없거나 이미 끝난 감시입니다')); return c.json({ ok: true }); });
 

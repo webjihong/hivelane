@@ -192,6 +192,8 @@ export interface TeamView {
   /** 조직(워크스페이스) id · 기억은 null 이면 공통 메모 */
   org_id?: string | null;
   id: string;
+  /** 사용자가 미리 말한 「완료 보고 시 자동 종료」 조건(원문 인용) — 없으면 null/없음 */
+  finishCondition?: { text: string; quote: string; at: string } | null;
   task_id: string | null;
   project_id: string | null;
   project_name: string | null;

@@ -57,7 +57,7 @@ function progLine(store: Store, t: TeamRow): string {
 const HUMAN_ONLY_NOTE = '(이건 사용자가 이미 알림 받았다. 다시 전하지 말고 "-" 로 답한다. 다른 팀과 겹치는 등 위험이 있을 때만 한두 문장.)';
 
 const EVENT_LABEL: Record<string, string> = {
-  team_reply: '팀 답변(총괄이 맡긴 일)', watch: '감시 끝', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애', forward: '다른 조직에서 전달', xorg_reply: '다른 조직 회신', permit_request: '권한 요청',
+  team_reply: '팀 답변(총괄이 맡긴 일)', watch: '감시 끝', context_big: '맥락 큼(새 세션으로 줄임)', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애', forward: '다른 조직에서 전달', xorg_reply: '다른 조직 회신', permit_request: '권한 요청',
 };
 
 export interface PoTools {
@@ -75,7 +75,7 @@ export interface PoTools {
   scanGitCleanup(project: string): Promise<string>;
   terminalList(): string; terminalRead(id: string, lines?: number): string; terminalCheck(target: string, command: string): Promise<string>; terminalType(id: string, text: string): string; terminalRun(target: string, command: string, reason: string, timeoutSec?: number, detach?: boolean): Promise<string>; watch(spec: WatchSpec): string; watchCancel(id: string): string;
   gitCleanup(p: { project: string; ids: string[]; discard_changes?: boolean; reason: string }): Promise<string>;
-  finishTeam(teamId: string): string;
+  finishTeam(teamId: string): string; setFinishCondition(teamId: string, condition: string, quote: string): string;
   sendToTeam(teamId: string, msg: string, as?: 'answer' | 'instruction'): string; approvePermission(teamId: string, reason: string, scope: 'once' | 'task'): Promise<string>; denyPermission(teamId: string, reason: string): Promise<string>; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; reportProgress(doing: string, etaMin?: number | null): string; archiveTeam(teamId: string, reason: string): Promise<string>;
 }
 
@@ -104,6 +104,9 @@ export class PoAgent {
   readonly queue: PoQueue;
   /** 지금 턴에서 처리 중인 사용자 메시지(「멈추고 먼저」 때 이어서 할 일로) */
   private current: string[] = [];
+  /** 이번 차례에 받은 사건(조건부 종료 판단) */
+  private turnEvents: { team_id: string | null; type: string }[] = [];
+  private currentTexts(): string[] { return this.current; }
   /** 「멈추고 먼저」로 지금 턴을 멈추는 중 */
   private firstInterrupt = false;
 
@@ -252,7 +255,8 @@ export class PoAgent {
         if ((e.type === 'team_reply' || e.type === 'report') && typeof p.answer === 'string') {
           if (p.xorg) return `[사건] 팀 보고(다른 조직에서 온 요청 · 결과는 요청 원 조직 총괄에게 자동 회신됐고 알림도 그쪽이 한다) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${String(p.status ?? '')}\n팀 답(참고):\n${truncate(String(p.answer), 800)}\n(기록만 하고 "-" 로 답한다)`;
           if (p.asked_by === '사용자') return `[사건] 팀 보고(사용자가 팀 채널에서 직접 시킨 일 · 사용자는 이미 답을 받음) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${String(p.status ?? '')}\n팀 답(참고):\n${truncate(String(p.answer), 800)}`;
-          const close = p.awaiting_close ? '\n(업무팀이 완료를 보고했고 「업무팀 작업종료」 확인을 기다린다. 결과를 사용자에게 전하고 종료해도 될지 물어라. 종료 단추는 대화와 팀 채널에 이미 있다. 사용자가 이 대화에서 종료하라고 하면 finish_team 을 쓴다. 더 할 일이 있으면 send_to_team 으로 지시한다.)' : '';
+          const cond = p.awaiting_close && e.team_id ? store.getKv<{ text: string; quote: string } | null>(`finishcond:${e.team_id}`, null) : null;
+          const close = cond ? `\n(업무팀이 완료를 보고했다. 사용자가 미리 정한 종료 조건이 있다: 「${cond.text}」(사용자 원문: 「${cond.quote}」). 보고 내용이 조건을 충족하면 finish_team 으로 종료하고(이번 차례에 허용됨) 사용자에게 결과와 종료를 알린다. 충족하지 않으면 무엇이 빠졌는지 send_to_team 으로 지시한다.)` : p.awaiting_close ? '\n(업무팀이 완료를 보고했고 「업무팀 작업종료」 확인을 기다린다. 결과를 사용자에게 전하고 종료해도 될지 물어라. 종료 단추는 대화와 팀 채널에 이미 있다. 사용자가 이 대화에서 종료하라고 하면 finish_team 을 쓴다. 더 할 일이 있으면 send_to_team 으로 지시한다.)' : '';
           return `[사건] ${EVENT_LABEL[e.type]} · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})${p.status ? ` · ${String(p.status)}` : ''}${p.asked ? `\n맡긴 일: ${String(p.asked)}` : ''}\n팀 답:\n${p.answer}${close}`;
         }
         if (e.type === 'xorg_reply') return p.kind === 'deployed'
@@ -274,6 +278,7 @@ export class PoAgent {
     if (agent.system_prompt !== prompted) store.updateAgent(agent.id, { system_prompt: prompted });
     const impl = this.tools();
     this.userTurn = userTexts.length > 0;
+    this.turnEvents = events.map((e) => ({ team_id: e.team_id, type: e.type }));
     const fe = [...events].reverse().find((e) => e.type === 'forward');
     if (fe) { const p = parseJson<Record<string, unknown>>(fe.payload, {}); this.fwd = { from: String(p.from ?? ''), from_name: String(p.from_name ?? ''), asked: String(p.message ?? ''), at: new Date().toISOString() }; } else this.fwd = null;
     this.busy = true;
@@ -545,6 +550,15 @@ ${chat}
         try { const w = this.watcher.add(this.orgId, spec); return `감시를 등록했다(${w.id} · ${w.label}). 끝나면 「감시 끝」 사건으로 결과 요약이 온다. 직접 기다리거나 폴링하지 말고 지금 턴을 끝내라.`; }
         catch (e) { return `등록하지 못했다: ${e instanceof Error ? e.message : String(e)}`; }
       },
+      setFinishCondition: (teamId, condition, quote) => {
+        if (!this.userTurn) return '거절: 종료 조건은 사용자가 이번 대화에서 말했을 때만 정한다.';
+        if (!this.own(teamId)) return OTHER;
+        if (!quote.trim() || !this.currentTexts().some((t) => t.includes(quote.trim().slice(0, 40)))) return '거절: quote 에는 사용자가 이번 대화에서 쓴 말을 그대로(원문 일부) 넣어라.';
+        store.setKv(`finishcond:${teamId}`, { text: condition.trim(), quote: quote.trim(), at: new Date().toISOString() });
+        store.addDecision(teamId, 'user', 'finish_condition', st('완료 보고 시 자동 종료 조건: {text}', { text: condition.trim() }));
+        bus.changed('team');
+        return `종료 조건을 기록했다: 「${condition.trim()}」. 이 팀이 완료 보고를 하고 그 내용이 조건을 충족하면 finish_team 으로 종료한다(사용자는 팀 화면에서 취소할 수 있다).`;
+      },
       watchCancel: (id) => (this.watcher?.cancel(this.orgId, id) ? '감시를 취소했다.' : '없거나 이미 끝난 감시다.'),
       systemStatus: async () => {
         const meter = new CpuMeter();
@@ -637,9 +651,16 @@ ${chat}
         return `「${to.name}」 총괄에게 전달했다(원문만, 기록·첨부는 넘기지 않음).`;
       },
       finishTeam: (teamId) => {
-        if (!this.userTurn) return '거절: 업무팀 작업종료는 사용자가 이번 대화에서 종료하라고 했을 때만 한다. 사용자에게 결과를 전하고 종료할지 물어라.';
+        // 사용자가 미리 「완료 보고하면 종료」 조건을 말해 둔 팀은, 그 팀의 완료 보고를 받은 이번 차례에 조건이 충족되면 종료할 수 있다
+        const cond = store.getKv<{ text: string; quote: string; at: string } | null>(`finishcond:${teamId}`, null);
+        const reportNow = this.turnEvents.some((e) => e.team_id === teamId && e.type === 'report');
+        if (!this.userTurn && !(cond && reportNow)) return '거절: 업무팀 작업종료는 사용자가 이번 대화에서 종료하라고 했을 때만 한다(또는 사용자가 미리 정한 종료 조건이 있고 그 팀의 완료 보고가 조건을 충족할 때). 사용자에게 결과를 전하고 종료할지 물어라.';
         if (!this.own(teamId)) return OTHER;
-        try { orch.finalizeTask(teamId, st('총괄')); return '업무팀을 작업종료했다(끝난 팀으로). 필요하면 끝난 팀에서 업무팀으로 복귀할 수 있다.'; }
+        try {
+          orch.finalizeTask(teamId, st('총괄'));
+          if (cond) { store.setKv(`finishcond:${teamId}`, null); if (!this.userTurn) this.chat({ role: 'event', tone: 'info', body: st('사용자가 미리 정한 조건으로 자동 종료: 「{text}」 — {name}', { text: cond.text, name: store.getTeam(teamId)?.name ?? teamId }), team_id: teamId }); }
+          return '업무팀을 작업종료했다(끝난 팀으로). 필요하면 끝난 팀에서 업무팀으로 복귀할 수 있다.';
+        }
         catch (e) { return `종료하지 못했다: ${e instanceof Error ? e.message : String(e)}`; }
       },
       // 「총괄이 권한 요청 판단」을 켠 조직에서 총괄에게 넘어온 팀 권한 요청(명령 승인·임시 권한)
@@ -687,7 +708,7 @@ ${chat}
   }
 }
 
-const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'terminal_run', 'watch', 'watch_cancel', 'forward_to_org', 'finish_team'].map((n) => `mcp__hivelane__${n}`);
+const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'terminal_run', 'watch', 'watch_cancel', 'forward_to_org', 'finish_team', 'set_finish_condition'].map((n) => `mcp__hivelane__${n}`);
 
 /** 총괄의 Bash 는 진단·조회용. 프로세스 종료·시스템 변경은 사람 몫. */
 /** 총괄은 어느 브랜치든 PR 만들기·병합·고치기·닫기를 할 수 있다. 저장소·릴리스 만들기·지우기는 계속 막는다 */
@@ -739,6 +760,7 @@ function poMcpServer(impl: PoTools) {
     T('end_standing_team', '직속 팀을 종료(보관)한다. 사용자가 이번 대화에서 그 팀을 끝내라고 명시했을 때만. 그 밖의 이유(한가함·오류·리소스)로는 절대 끝내지 않는다', { team_id: z.string(), reason: z.string().describe('사용자 요청 원문 요약') },
       async (a) => text(await impl.endStanding(a.team_id, a.reason))),
     T('finish_team', '완료를 보고한 업무 팀을 「업무팀 작업종료」로 끝난 팀에 보낸다. 사용자가 이번 대화에서 종료하라고 했을 때만(worktree·브랜치는 남아 다시 복귀 가능)', { team_id: z.string() }, async (a) => text(impl.finishTeam(a.team_id))),
+    T('set_finish_condition', '사용자가 이번 대화에서 「~하면 종료해」처럼 미리 말했을 때: 그 팀이 완료 보고를 하면 자동 종료할 조건을 기록한다. condition = 조건 요약(예: dev 에 올리고 인계 문서까지 끝나면), quote = 사용자 원문 그대로(일부). 완료 보고가 오면 조건 충족을 보고 내용으로 판단해 finish_team', { team_id: z.string(), condition: z.string().min(3).max(300), quote: z.string().min(3).max(500) }, async (a) => text(impl.setFinishCondition(a.team_id, a.condition, a.quote))),
     T('send_to_team', '팀 PM 에게 말을 전한다. 팀이 질문(ask_human)에 대한 답을 기다리는 중이면 as 로 밝힌다: answer = 그 질문의 답(기본) · instruction = 질문과 별개의 새 지시(질문은 답하지 않은 채 그대로 남는다). 질문의 답인지 애매하면 instruction 으로 보내고 메시지에 이유를 적는다', { team_id: z.string(), message: z.string(), as: z.enum(['answer', 'instruction']).optional() }, async (a) => text(impl.sendToTeam(a.team_id, a.message, a.as))),
     T('approve_permission', '「[사건] 권한 요청」(팀의 명령 승인·임시 권한)을 승인한다. 조직 설정 「총괄이 권한 요청 판단」이 켜졌을 때 총괄에게 넘어온 것만 된다. 근거 필수. 팀은 바로 이어서 일한다.', {
       team_id: z.string(), reason: z.string().min(5).describe('승인 근거(지시 범위·필요성·위험 없음)'), scope: z.enum(['once', 'task']).default('once').describe('once 이번만 · task 이 작업 동안(같은 명령)'),

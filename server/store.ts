@@ -737,6 +737,7 @@ export class Store {
     const agents = this.teamAgents(t.id).map((a) => this.agentView(a));
     const busy = agents.find((a) => a.state === 'busy');
     return {
+      finishCondition: this.getKv<{ text: string; quote: string; at: string } | null>(`finishcond:${t.id}`, null),
       id: t.id, org_id: t.org_id, task_id: t.task_id, project_id: t.project_id, project_name: this.getProject(t.project_id)?.name ?? null, name: t.name, title: task?.title ?? t.name,
       managed_by: t.managed_by, lifetime: t.lifetime, state: t.state, stage: t.stage, priority: t.priority, pinned: !!t.pinned, paused_reason: t.paused_reason, pause_kind: t.pause_kind,
       question: parseJson(t.question, null), cost_usd: t.cost_usd, budget_usd: t.budget_usd, branch: t.branch, worktree_path: t.worktree_path, error: t.error,

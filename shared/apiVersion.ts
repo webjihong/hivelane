@@ -10,5 +10,6 @@
  * 5 = 슈퍼 권한 「운영 서버 터미널 실행 자동」(superByOrg.autoProdTerminal) · 터미널 실행 허락 카드(mcpApprovals service 'terminal')
  * 6 = 총괄 대기열(poByOrg.queue · 지금 반영·먼저 처리)
  * 7 = 감시(poByOrg.watches · watch 도구 · terminal_run detach)
+ * 8 = 조건부 자동 종료(TeamView.finishCondition)
  */
-export const API_VERSION = 7;
+export const API_VERSION = 8;

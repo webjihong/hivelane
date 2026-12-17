@@ -119,3 +119,57 @@ describe('A 알림으로 시작된 차례의 읽기 도구', () => {
     expect(isReadCall('Write', { file_path: '/x' })).toBe(false);
   });
 });
+
+describe('4 큰 맥락 세션', () => {
+  it('30만 토큰 이상 세션을 60분 넘게 쉬었으면 요약으로 새 세션', async () => {
+    const { coldBigSession } = await import('../server/teams/orchestrator.ts');
+    const now = Date.parse('2026-12-16T20:56:00Z');
+    expect(coldBigSession({ session_id: 's', context_tokens: 841_547, updated_at: '2026-12-16T16:29:00Z' }, now)).toEqual({ idleMin: 267 });
+    expect(coldBigSession({ session_id: 's', context_tokens: 841_547, updated_at: '2026-12-16T20:30:00Z' }, now)).toBeNull();
+    expect(coldBigSession({ session_id: 's', context_tokens: 120_000, updated_at: '2026-12-16T10:00:00Z' }, now)).toBeNull();
+    expect(coldBigSession({ session_id: null, context_tokens: 900_000, updated_at: '2026-12-16T10:00:00Z' }, now)).toBeNull();
+  });
+});
+
+describe('7 조건부 종료', () => {
+  it('사용자가 이번 대화에서 말한 조건(원문 인용) 기록 → 완료 보고가 오면 그 차례에 finish_team 허용 · 원문이 아니면 거절', async () => {
+    const { PoAgent } = await import('../server/po/agent.ts');
+    const { Search } = await import('../server/search/index.ts');
+    type PoTools = import('../server/po/agent.ts').PoTools;
+    const { cfg, store } = testEnv();
+    const project = store.insertProject({ name: 'demo', path: makeRepo(), base_ref: 'main', deps_strategy: 'none', heavy_patterns: DEFAULT_HEAVY, blocked_patterns: DEFAULT_BLOCKED, memory_paths: [], default_template_id: 'tpl-dev' });
+    let teamId = '';
+    const results: string[] = [];
+    let phase: 'user' | 'event' = 'user';
+    const runner: TurnRunner = {
+      async runTurn(spec) {
+        if (spec.team) { (spec.toolsImpl as TeamTools).report('done', 'dev 에 올리고 인계 문서까지 끝냄'); }
+        else {
+          const po = spec.toolsImpl as PoTools;
+          if (phase === 'user') {
+            results.push(po.setFinishCondition(teamId, 'dev 에 올리고 인계하면 종료', '아무 말'));
+            results.push(po.setFinishCondition(teamId, 'dev 에 올리고 인계하면 종료', 'dev 에 올리고 인계하면 종료해'));
+          } else results.push(po.finishTeam(teamId));
+        }
+        return { ok: true, subtype: 'success', text: '-', costUsd: 0, sessionId: 's', interrupted: false, error: null, contextTokens: 10 };
+      },
+    };
+    const notifier = new NullNotifier();
+    const orch = new Orchestrator({ cfg, store, runner, slots: new HeavySlots(2), notifier });
+    const prop = store.insertProposal({ project_id: project.id, title: 'x', instruction: 'x', brief: 'x', template_id: 'tpl-dev', roles: store.getTemplate('tpl-dev')!.roles, priority: 'normal', budget_usd: null, note: '' });
+    teamId = orch.createFromProposal(prop.id).id;
+    const po = new PoAgent({ cfg, store, runner, orch, search: new Search(store), notifier });
+    po.say('이 팀은 dev 에 올리고 인계하면 종료해');
+    for (let i = 0; i < 100 && results.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    for (let i = 0; i < 100 && po.busy; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(results[0]).toContain('거절');
+    expect(results[1]).toContain('기록했다');
+    expect(store.teamView(store.getTeam(teamId)!).finishCondition).toMatchObject({ text: 'dev 에 올리고 인계하면 종료' });
+    phase = 'event';
+    await orch.start(teamId); await orch.idle();
+    for (let i = 0; i < 300 && results.length < 3; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(results[2]).toContain('작업종료했다');
+    expect(store.getTeam(teamId)!.state).toBe('done');
+    expect(store.teamView(store.getTeam(teamId)!).finishCondition).toBeNull();
+  });
+});

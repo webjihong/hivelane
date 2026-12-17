@@ -129,6 +129,12 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
         <TeamProgress tm={tm} />
         <PurgeBar />
         <ApprovalBatch list={(snap.mcpApprovals ?? []).filter((a) => a.team_id === tm.id)} />
+        {tm.finishCondition && (
+          <div className="fc-chip" title={t('사용자 원문: {q}', { q: tm.finishCondition.quote })}>
+            🏁 {t('완료 보고 시 자동 종료: {text}', { text: tm.finishCondition.text })}
+            <button type="button" className="btn sm" onClick={() => void act(() => api(`/api/teams/${tm.id}/finish-condition`, 'DELETE'), t('자동 종료 조건을 취소했습니다'))}>{t('취소')}</button>
+          </div>
+        )}
         <div className="tc-scroll">
         <div className="tc-body" ref={bodyRef} onScroll={sb.onScroll}>
           {tm.lifetime === 'standing' && msgs.length === 0 && <div className="tc-sys">{t('상시 지시서에 따라 대기 중입니다. 아래에 바로 지시하세요.')}</div>}

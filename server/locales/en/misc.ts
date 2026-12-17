@@ -230,6 +230,10 @@ export default {
   '총괄 새 지시로 진행(질문은 그대로 남김)': 'Continuing on a new Lead instruction (the question stays open)',
   '기다리지 않음 · 끝나면 감시 사건으로': 'not waiting · result comes as a watch event',
   '없거나 이미 끝난 감시입니다': 'No such watch, or it already finished',
+  '{who} 맥락 {k}k · {min}분 쉼 → 요약으로 새 세션(이어 쓰면 캐시를 다시 써서 비쌈)': '{who} context {k}k · idle {min} min → new session from a summary (resuming would rewrite the cache at high cost)',
+  '사용자가 미리 정한 조건으로 자동 종료: 「{text}」 — {name}': 'Finished automatically on the condition you set: “{text}” — {name}',
+  '완료 보고 시 자동 종료 조건: {text}': 'Auto-finish on completion: {text}',
+  '자동 종료 조건 취소': 'Auto-finish condition cancelled',
   // 총괄 대기열
   '대기 중이던 메시지를 취소함': 'Cancelled a queued message',
   '멈췄던 일은 이어서 하지 않기로 함': 'Will not resume the paused work',

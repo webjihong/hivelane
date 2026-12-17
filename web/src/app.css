@@ -1699,3 +1699,4 @@ body.tf-moving, body.tf-moving * { cursor: grabbing !important; user-select: non
 .wl-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wl-s { flex: none; max-width: 45%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wl-more { align-self: flex-start; }
+.fc-chip { display: flex; align-items: center; gap: 8px; margin: 4px 16px; padding: 4px 10px; border: 1px dashed var(--accent); border-radius: 8px; font-size: 12px; }

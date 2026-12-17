@@ -431,6 +431,7 @@ export class Orchestrator {
       const bound = this.deps.accounts?.bind(pm.id, this.rolesOf(teamId).find((r) => r.key === 'pm')?.account);
       if (bound?.reset) { pm = store.agentByRole(teamId, 'pm')!; store.addDecision(teamId, 'engine', 'account', st('PM 계정 → {name} · 대화 기록을 찾지 못해 요약으로 새 세션', { name: bound.account.name })); }
       else if (bound?.changed) store.addDecision(teamId, 'engine', 'account', st('PM 계정 → {name} · 같은 대화로 이어감', { name: bound.account.name }));
+      if (this.coolRotate(teamId, pm, 'PM')) pm = store.agentByRole(teamId, 'pm')!;
       const handle = new TurnHandle();
       l.handle = handle;
       const resume = pm.session_id;
@@ -676,6 +677,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (bound?.changed) store.addDecision(teamId, 'engine', 'account', (bound.reset ? st('{role} 계정 → {name} · 대화 기록을 못 찾아 새 세션', { role: role.name, name: bound.account.name }) : st('{role} 계정 → {name} · 같은 대화로 이어감', { role: role.name, name: bound.account.name })));
     const provider = bound?.account.provider ?? 'claude';
     const imgOn = provider === 'claude' && this.imageOn(team);
+    if (!bound?.reset) this.coolRotate(teamId, store.getAgent(agent.id) ?? agent, role.name);
     let sessionId = bound?.reset ? null : store.getAgent(agent.id)?.session_id ?? null;
     store.addMessage({ team_id: teamId, from_label: 'PM', to_label: role.name, kind: 'handoff', body: instruction });
     const handle = new TurnHandle();
@@ -787,6 +789,20 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (xorg) return;
     if (!leadOwned(team.lifetime, askerFrom) || this.deps.store.getSettings().leadWorkTeamNotify) { void this.deps.notifier.send(n); return; }
     queueFallback(this.deps.store, team.id, n);
+  }
+
+  /**
+   * 맥락이 큰 세션을 오래 쉰 뒤 이어 쓰려 하면(캐시가 식어 수십만 토큰을 다시 씀) 요약으로 새 세션 — 큰 맥락 팀의 재개 비용을 줄인다.
+   * 총괄에게 「맥락 큼」 사건(새 팀으로 이어가기 권고 포함)을 한 번 남긴다. 바꿨으면 true
+   */
+  private coolRotate(teamId: string, agent: { id: string; session_id: string | null; context_tokens: number; updated_at: string }, who: string): boolean {
+    const r = coldBigSession(agent, Date.now());
+    if (!r) return false;
+    const { store } = this.deps;
+    store.updateAgent(agent.id, { session_id: null });
+    store.addDecision(teamId, 'engine', 'rotate', st('{who} 맥락 {k}k · {min}분 쉼 → 요약으로 새 세션(이어 쓰면 캐시를 다시 써서 비쌈)', { who, k: Math.round(agent.context_tokens / 1000), min: r.idleMin }));
+    store.addPoEvent('context_big', teamId, { who, tokens: agent.context_tokens, idle_min: r.idleMin, note: '큰 맥락 세션을 요약으로 새로 시작했다. 일이 계속 길어지면 새 팀으로 이어가기(지금 결과 요약을 넘겨)를 사용자에게 권할 것' });
+    return true;
   }
 
   /** 턴이 끝날 때마다 변경 파일 수집 + 같은 프로젝트 팀과 겹침 확인. */
@@ -1254,4 +1270,11 @@ function normalizeRoles(roles: TemplateRole[]): TemplateRole[] {
   if (!out.some((r) => r.key === 'pm')) out.unshift({ key: 'pm', name: 'PM', model: 'opus', mode: 'session', tools: 'pm' });
   const seen = new Set<string>();
   return out.filter((r) => (seen.has(r.key) ? false : (seen.add(r.key), true)));
+}
+
+/** 큰 맥락(30만 토큰 이상) 세션을 60분 넘게 쉬었나 — 그러면 이어 쓰지 말고 요약으로 새로(캐시 유효 시간 밖) */
+export function coldBigSession(a: { session_id: string | null; context_tokens: number; updated_at: string }, now: number, o: { tokens?: number; idleMin?: number } = {}): { idleMin: number } | null {
+  if (!a.session_id || a.context_tokens < (o.tokens ?? 300_000)) return null;
+  const idleMin = Math.round((now - Date.parse(a.updated_at)) / 60_000);
+  return idleMin >= (o.idleMin ?? 60) ? { idleMin } : null;
 }
