@@ -46,6 +46,7 @@ import { recalcCosts, type RecalcSummary } from './costRecalc.ts';
 import { TermRun } from './termRun.ts';
 import { leadNotify } from './notify/route.ts';
 import { Watcher } from './watch.ts';
+import { decideShowCost, setCostShown } from './costShow.ts';
 
 const cfg = loadConfig();
 ensureDirs(cfg);
@@ -95,9 +96,24 @@ const slots = new HeavySlots(store.getSettings().engine.slotsGreen);
 const usage = new PlanUsage({ onChange: (u) => bus.emitEvent({ type: 'usage', usage: u }) });
 void usage.refresh();
 const usageTimer = setInterval(() => void usage.refresh(), 300_000);
+setCostShown(() => store.getSettings().showCost === true);
 usageTimer.unref();
 const auth = new AuthLogin({ onDone: () => { void usage.refresh(); bus.emitEvent({ type: 'state', reason: 'auth' }); } });
 const accounts = new AccountManager({ cfg, store, defaultUsage: usage, defaultLogin: auth, onChange: () => bus.emitEvent({ type: 'state', reason: 'accounts' }), notify: (title, body) => void notifier.send({ title, body, level: 'warn', url: '/#settings/accounts', tag: 'acct-switch' }) });
+// 비용 표시 기본값을 처음 한 번 정한다: API 키 계정이 하나라도 있으면 켬, 모두 구독 로그인이면 끔(이후엔 사용자 선택 유지)
+{
+  let tries = 0;
+  const decide = () => {
+    if (store.getSettings().showCost != null) return;
+    const methods = accounts.list().map((a) => accounts.usage(a.id).last.login?.method ?? null);
+    const v = decideShowCost(methods, !!process.env.ANTHROPIC_API_KEY);
+    if (v == null && ++tries < 10) { setTimeout(decide, 30_000).unref(); return; }
+    store.saveSettings({ showCost: v ?? false });
+    log.info(`비용 표시 기본값: ${v ?? false ? '켬(API 키 계정 있음)' : '끔(구독 로그인)'}`);
+    bus.emitEvent({ type: 'state', reason: 'settings' });
+  };
+  setTimeout(decide, 20_000).unref();
+}
 // 기본 계정 말고 추가한 계정들도 5분마다 사용량을 읽는다
 const accountsTimer = setInterval(() => { for (const a of accounts.list()) if (a.id !== 'default') void accounts.usage(a.id).refresh(); }, 300_000);
 accountsTimer.unref();

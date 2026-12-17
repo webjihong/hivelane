@@ -2,7 +2,7 @@
 import { fileIcon, parseFileLine } from './attach.ts';
 import { shortName, splitTeamRefs } from '../../shared/teamRefs.ts';
 import { teamName, useTeamNames } from './teamNames.ts';
-import { useState, type ReactNode } from 'react';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { STAGES, type AgentView, type Priority, type TeamState, type TeamView } from '../../shared/types.ts';
 import { avatar, toolKind } from './art.ts';
 import { t } from './i18n.ts';
@@ -80,9 +80,18 @@ export const money = (n: number) => `$${n.toFixed(2)}`;
 /** 팀·팀원 금액 설명: 실제 청구가 아니라 쓴 토큰을 API 요금표로 환산한 값 */
 export const COST_TIP = t('API 환산 금액: 쓴 토큰을 Claude API 요금표로 환산한 추정치입니다. 구독(Pro·Max) 로그인이면 실제로 청구되지 않고, 실제로 줄어드는 건 사이드바의 「토큰 N% 사용」입니다. Codex 계정·이미지 생성은 금액이 없어 빠집니다.');
 /** 「API 환산 $1.23」 + 마우스를 올리면 설명 */
-export function Cost({ usd }: { usd: number }) {
-  return <span className="cost" title={COST_TIP}>{t('API 환산')} {money(usd)}</span>;
+export function Cost({ usd, sep = '' }: { usd: number; /** 앞에 붙일 구분(예: ' · ') — 숨기면 같이 숨김 */ sep?: string }) {
+  if (!useCostShown()) return null;
+  return <>{sep}<span className="cost" title={COST_TIP}>{t('API 환산')} {money(usd)}</span></>;
 }
+/** 비용($) 표시 설정(설정 › 일반 「비용 표시」 · 켬일 때만 true) */
+export const costShownIn = (s: { settings?: { showCost?: boolean | null } } | null | undefined): boolean => s?.settings?.showCost === true;
+// App 이 스냅샷을 받을 때마다 넣는다(ui 가 store 를 불러오지 않게 — 시험 환경에서 store 는 브라우저 전역을 만진다)
+let costOn = false;
+const costSubs = new Set<() => void>();
+export function setCostShown(v: boolean): void { if (v !== costOn) { costOn = v; costSubs.forEach((f) => f()); } }
+export const costShown = (): boolean => costOn;
+export function useCostShown(): boolean { return useSyncExternalStore((f) => { costSubs.add(f); return () => { costSubs.delete(f); }; }, () => costOn, () => costOn); }
 
 /** 한 번 더 누르게 하는 버튼(중단·삭제 등). */
 export function ConfirmButton({ label, confirmLabel, onConfirm, className = 'btn', disabled }: { label: string; confirmLabel: string; onConfirm: () => void; className?: string; disabled?: boolean }) {

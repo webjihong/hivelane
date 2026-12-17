@@ -11,5 +11,6 @@
  * 6 = 총괄 대기열(poByOrg.queue · 지금 반영·먼저 처리)
  * 7 = 감시(poByOrg.watches · watch 도구 · terminal_run detach)
  * 8 = 조건부 자동 종료(TeamView.finishCondition)
+ * 9 = 비용 표시 설정(Settings.showCost)
  */
-export const API_VERSION = 8;
+export const API_VERSION = 9;

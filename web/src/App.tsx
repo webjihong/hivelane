@@ -19,6 +19,7 @@ import { RunPanel } from './RunPanel.tsx';
 import { TermFloats } from './TermFloat.tsx';
 import { SuperBanner, OrgRail, OrgSettings, OrgsOverview, OtherOrgsNote } from './Orgs.tsx';
 import { t } from './i18n.ts';
+import { costShownIn, setCostShown } from './ui.tsx';
 
 const MOBILE = '(max-width: 760px)';
 function useMobile(): boolean {
@@ -99,6 +100,8 @@ function SettingsLayout({ cur, children }: { cur: string; children: ReactElement
 
 export function App() {
   const full = useBox(snapshot);
+  // 비용($) 표시 설정을 화면 전체에(Cost 등)
+  setCostShown(costShownIn(full));
   const org = useBox(currentOrg);
   // 화면은 고른 조직 것만(팀·제안·프로젝트·스크립트·PR). 터미널·자원·계정은 공통
   const snap = useMemo(() => scopeSnap(full, org), [full, org]);

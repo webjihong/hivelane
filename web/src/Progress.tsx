@@ -7,6 +7,7 @@ import { computeProgress, type ProgPhase } from '../../shared/progress.ts';
 import type { TeamProgressView, TeamView } from '../../shared/types.ts';
 import { t } from './i18n.ts';
 import { clock, useBox } from './store.ts';
+import { costShown } from './ui.tsx';
 
 export interface Live { pct: number; phase: ProgPhase; current: number | null; remaining: number | null; step: string | null }
 
@@ -62,7 +63,7 @@ export function TeamProgress({ tm }: { tm: TeamView }) {
       </button>
       <div className="pg-sub">
         {l.phase !== 'done' && l.step && <span className="pg-now">{t('지금: {step}', { step: l.step })}</span>}
-        {est != null && <span className="muted">{p.provisional && <span className="pg-guess" title={t('계획에 예상이 빠진 단계를 과거 실측(없으면 단계당 5분)으로 채운 값')}>{t('임시 예상')}</span>}{t('AI 작업 약 {n}분', { n: est })}{p.est_cost != null ? ` · ${t('예상 비용 ${c}', { c: p.est_cost.toFixed(2) })}` : ''}{p.wait_min ? ` + ${t('사람 기다림 {n}분', { n: p.wait_min })}` : ''}</span>}
+        {est != null && <span className="muted">{p.provisional && <span className="pg-guess" title={t('계획에 예상이 빠진 단계를 과거 실측(없으면 단계당 5분)으로 채운 값')}>{t('임시 예상')}</span>}{t('AI 작업 약 {n}분', { n: est })}{p.est_cost != null && costShown() ? ` · ${t('예상 비용 ${c}', { c: p.est_cost.toFixed(2) })}` : ''}{p.wait_min ? ` + ${t('사람 기다림 {n}분', { n: p.wait_min })}` : ''}</span>}
       </div>
       {open && Array.isArray(p.steps) && p.steps.length > 0 && (
         <ol className="pg-steps">

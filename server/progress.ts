@@ -8,6 +8,7 @@ import type { Store, TeamRow } from './store.ts';
 import { computeProgress, NOMINAL_STEP_MIN, parseEstMin, progressWorthy, type ProgPhase, type ProgStep } from '../shared/progress.ts';
 import type { TeamProgressView } from '../shared/types.ts';
 import { nowIso, truncate } from './util.ts';
+import { costShown } from './costShow.ts';
 
 interface Row { team_id: string; title: string; started_at: string; planned_at: string | null; done_at: string | null; status: string | null; active_ms: number; run_since: number | null; shown: number; reported: number | null; note: string | null; cost_start: number }
 export interface WorkRun { id: number; team_id: string; org_id: string | null; title: string; est_min: number | null; ai_min: number; wait_min: number; cost_usd: number; steps: number; status: string; started_at: string; finished_at: string }
@@ -188,6 +189,6 @@ export function estimateBasis(store: Store, orgId: string | null, text: string):
   if (!runs.length) return null;
   const ratios = (store.db.prepare('SELECT ai_min * 1.0 / est_min r FROM work_runs WHERE coalesce(org_id, \'\') = coalesce(?, \'\') AND est_min > 0 ORDER BY id DESC LIMIT 50').all(orgId) as { r: number }[]).map((x) => x.r).sort((a, b) => a - b);
   const med = ratios.length ? ratios[Math.floor(ratios.length / 2)]! : null;
-  const lines = runs.map((r) => `- ${truncate(r.title, 80)} · 예상 ${r.est_min != null ? `${Math.round(r.est_min)}분` : '없음'} → 실제 AI ${Math.round(r.ai_min)}분${r.wait_min >= 1 ? ` + 사람 기다림 ${Math.round(r.wait_min)}분` : ''} · $${r.cost_usd.toFixed(2)}`);
+  const lines = runs.map((r) => `- ${truncate(r.title, 80)} · 예상 ${r.est_min != null ? `${Math.round(r.est_min)}분` : '없음'} → 실제 AI ${Math.round(r.ai_min)}분${r.wait_min >= 1 ? ` + 사람 기다림 ${Math.round(r.wait_min)}분` : ''} ${costShown() ? ` · $${r.cost_usd.toFixed(2)}` : ''}`);
   return `## AI 기준 실측(이 조직의 비슷한 과거 일 · 예상 근거로 써라)\n${lines.join('\n')}${med != null ? `\n- 최근 예상 대비 실제 AI 시간 중앙값: ${med.toFixed(2)}배` : ''}`;
 }

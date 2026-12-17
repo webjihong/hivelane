@@ -99,6 +99,8 @@ export interface Settings {
   autoApprove: boolean;
   /** null = 무제한 */
   defaultBudgetUsd: number | null;
+  /** 비용($) 표시(구독 로그인이면 API 환산 금액이 의미 없어 끔) · null = 아직 안 정함(첫 실행 때 계정을 보고 정함) */
+  showCost?: boolean | null;
   poModel: Model;
   contextLimitTokens: number;
   ownerLogin: string | null;
@@ -131,6 +133,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   autoApprove: false,
   defaultBudgetUsd: null,
+  showCost: null,
   remindUnreadMin: 30,
   leadWorkTeamNotify: false,
   leadNotifyFallbackMin: 5,

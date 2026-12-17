@@ -43,15 +43,22 @@ export function PoDock({ busy, activity, queue, watches }: { busy: boolean; acti
   const sub = busy && doing
     ? <>📍 {doing}{left != null && <> · {left > 0.5 ? t('약 {n}분 남음', { n: Math.max(1, Math.round(left)) }) : t('예상보다 늦어짐')}</>}</>
     : resume ? <span className="dk-pause">{t('이어서 할 일: {what}', { what: first(resume.doing || resume.text) })} · <button type="button" className="ta-link" onClick={() => void act(() => api('/api/po/queue-resume/skip', 'POST', {}), t('멈췄던 일은 이어서 하지 않습니다'))}>{t('이어서 하지 않기')}</button></span> : null;
+  // 펼칠 수 있는 링크: ▾/▴ · 툴팁 · 펼치면 강조색 · 키보드(Tab·Enter) · aria-expanded — 0개면 링크도 없음
+  const steps = a?.steps.length ?? 0;
+  const Link = ({ k, label, tip, dot }: { k: NonNullable<typeof open>; label: string; tip: string; dot?: boolean }) => (
+    <button type="button" className={`ta-link dk-link${open === k ? ' on' : ''}`} aria-expanded={open === k} title={open === k ? t('눌러서 접기') : tip} onClick={() => toggle(k)}>
+      {dot && <i className="dk-dot watch" aria-hidden="true" />}{label}<span className="dk-caret" aria-hidden="true">{open === k ? '▴' : '▾'}</span>
+    </button>
+  );
   const links = [
-    (a?.total ?? 0) > 0 && <button key="s" type="button" className="ta-link" aria-expanded={open === 'steps'} onClick={() => toggle('steps')}>{t('행동 {n}', { n: a!.total })}</button>,
-    queued.length > 0 && <button key="q" type="button" className="ta-link" aria-expanded={open === 'queue'} onClick={() => toggle('queue')}>{t('대기 {n}', { n: queued.length })}</button>,
-    runW.length > 0 && <button key="w" type="button" className="ta-link" aria-expanded={open === 'watch'} onClick={() => toggle('watch')}><i className="dk-dot watch" aria-hidden="true" />{t('감시 {n}', { n: runW.length })}</button>,
+    steps > 0 && <Link key="s" k="steps" label={t('행동 {n}', { n: a!.total })} tip={t('눌러서 행동 목록 펼치기')} />,
+    queued.length > 0 && <Link key="q" k="queue" label={t('대기 {n}', { n: queued.length })} tip={t('눌러서 대기 메시지 펼치기')} />,
+    runW.length > 0 && <Link key="w" k="watch" label={t('감시 {n}', { n: runW.length })} tip={t('눌러서 감시 목록 펼치기')} dot />,
   ].filter(Boolean);
-  const linkRow = links.length > 0 && <span className="dk-links">{links.flatMap((l, i) => (i ? [<span key={`d${i}`} className="dk-sep">·</span>, l] : [l]))}</span>;
+  const linkRow = links.length > 0 && <span className="dk-links">{links.flatMap((l, j) => (j ? [<span key={`d${j}`} className="dk-sep">·</span>, l] : [l]))}</span>;
   const cards = (
     <>
-      {open === 'steps' && a && <div className="panel dk-card"><Timeline steps={a.steps} now={now} total={a.total} /></div>}
+      {open === 'steps' && a && steps > 0 && <div className="panel dk-card"><Timeline steps={a.steps} now={now} total={a.total} /></div>}
       {open === 'queue' && queued.length > 0 && <div className="panel dk-card"><QueueBar q={queue} busy={busy} bare /></div>}
       {open === 'watch' && runW.length > 0 && <div className="panel dk-card"><WatchList ws={watches} /></div>}
     </>

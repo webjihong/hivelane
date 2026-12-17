@@ -34,6 +34,7 @@ import type { TermRun } from '../termRun.ts';
 import type { Watcher, WatchSpec } from '../watch.ts';
 import type { PoQueueView } from '../../shared/types.ts';
 import { PoQueue } from './queue.ts';
+import { costShown } from '../costShow.ts';
 
 /** 모델이 ToolSearch 없이 바로 쓰도록 항상 로드 */
 const T: typeof tool = (n, d, s, h, x) => tool(n, d, s, h, { ...x, alwaysLoad: true });
@@ -460,7 +461,7 @@ ${chat}
 
   tools(): PoTools {
     const { store, orch, search, cfg } = this.deps;
-    const teamLine = (t: TeamRow) => `- ${t.id} 「${t.name}」 ${t.state}${t.paused_reason ? `(${t.paused_reason})` : ''} · ${t.lifetime === 'standing' ? '직속' : '업무'} · ${store.getProject(t.project_id)?.name ?? '-'} · 우선순위 ${t.priority}${t.pinned ? '·고정' : ''} · 단계 ${['기획', '구현', '검사', '보고', '끝'][t.stage]} · $${t.cost_usd.toFixed(2)}${progLine(store, t)}`;
+    const teamLine = (t: TeamRow) => `- ${t.id} 「${t.name}」 ${t.state}${t.paused_reason ? `(${t.paused_reason})` : ''} · ${t.lifetime === 'standing' ? '직속' : '업무'} · ${store.getProject(t.project_id)?.name ?? '-'} · 우선순위 ${t.priority}${t.pinned ? '·고정' : ''} · 단계 ${['기획', '구현', '검사', '보고', '끝'][t.stage]}${costShown() ? ` · $${t.cost_usd.toFixed(2)}` : ''}${progLine(store, t)}`;
     const org = this.orgId;
     // 이 조직 프로젝트만 찾는다
     const projectId = (name?: string | null) => { if (!name) return null; const p = store.findProjectByName(name); return p && (p.org_id ?? DEFAULT_ORG) === org ? p.id : null; };

@@ -85,7 +85,7 @@ function ProposalCard({ p, snap }: { p: ProposalView; snap: StateSnapshot }) {
               <option value="urgent">{PRIO.urgent}</option><option value="normal">{PRIO.normal}</option><option value="low">{PRIO.low}</option>
             </select>
           </label>
-          <label>{t('예산')} $<input className="num" type="number" min="0" step="1" placeholder={t('무제한')} value={budget} onChange={(e) => setBudget(e.target.value)} /></label>
+          <label title={snap.settings.showCost === true ? undefined : t('비용 표시가 꺼져 있어도 예산은 적용됨')}>{t('예산')} $<input className="num" type="number" min="0" step="1" placeholder={t('무제한')} value={budget} onChange={(e) => setBudget(e.target.value)} /></label>
         </div>
       ) : (
         <div className="muted pr-meta">{p.project_name ?? snap.projects.find((x) => x.id === projectId)?.name ?? t('프로젝트 없음')} · {t('우선순위')} {PRIO[priority]} · {t('세션 {n}개', { n: sessions })} · {t('예산')} {budget ? `$${budget}` : t('없음')}</div>

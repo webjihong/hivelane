@@ -46,4 +46,13 @@ export default {
   '감시 {n}개': '{n} watching',
   '이어서 할 일: {what}': 'Will resume: {what}',
   '감시 {n}': 'Watching {n}',
+  '눌러서 접기': 'Click to collapse',
+  '눌러서 행동 목록 펼치기': 'Click to show the actions',
+  '눌러서 대기 메시지 펼치기': 'Click to show the queued messages',
+  '눌러서 감시 목록 펼치기': 'Click to show the watches',
+  '비용 표시': 'Show costs',
+  'API 환산 금액($)을 화면·보고에 보임 · 구독(Pro·Max) 로그인이면 실제 청구가 아니라 끄는 것을 권함 · AI 작업 시간·토큰·사용률 게이지는 늘 보임': 'Show API-equivalent amounts ($) on screens and in reports · with a subscription (Pro/Max) login they are not actual charges, so turning this off is recommended · AI work time, tokens and usage gauges are always shown',
+  '비용 표시를 켰습니다': 'Costs are now shown',
+  '비용 표시를 껐습니다': 'Costs are now hidden',
+  '비용 표시가 꺼져 있어도 예산은 적용됨': 'Budgets still apply while costs are hidden',
 } as Record<string, string>;

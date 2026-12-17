@@ -1729,3 +1729,9 @@ body.tf-moving, body.tf-moving * { cursor: grabbing !important; user-select: non
 @keyframes dk-run { 0% { background-position: -40% 0; } 100% { background-position: 140% 0; } }
 @media (prefers-reduced-motion: reduce) { .chat-f.working::before, .tc-in.working::before { animation: none; background-size: 100% 100%; opacity: .35; } }
 @media (max-width: 760px) { .dock { padding: 6px 10px; } .dock-a .dk-row { grid-template-columns: 1fr; justify-items: center; } .dk-links { justify-self: center; } }
+/* 펼칠 수 있는 링크(행동·대기·감시): 꺾쇠 · 마우스 올리면 밑줄·손가락·옅은 배경 · 펼치면 강조색 */
+.dk-link { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border-radius: 6px; cursor: pointer; }
+.dk-link:hover { text-decoration: underline; background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg); }
+.dk-link.on { color: var(--accent); font-weight: 600; }
+.dk-caret { font-size: 10px; opacity: .8; }
+@media (max-width: 760px), (pointer: coarse) { .dk-link { min-height: 32px; padding: 4px 10px; } }

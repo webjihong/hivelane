@@ -764,7 +764,7 @@ export function createApp(d: AppDeps): Hono<Env> {
       sustainSec: z.number().int().min(5).max(600), resumeSec: z.number().int().min(10).max(3600), hardPauseSec: z.number().int().min(10).max(3600), pauseEverySec: z.number().int().min(5).max(3600),
       stallMin: z.number().int().min(1).max(600), beatSec: z.number().int().min(10).max(3600),
     }).partial(),
-    autoApprove: z.boolean(), defaultBudgetUsd: z.number().positive().max(10000).nullable(), poModel: z.enum(['opus', 'sonnet', 'haiku']), contextLimitTokens: z.number().int().min(20000).max(1_000_000),
+    autoApprove: z.boolean(), showCost: z.boolean(), defaultBudgetUsd: z.number().positive().max(10000).nullable(), poModel: z.enum(['opus', 'sonnet', 'haiku']), contextLimitTokens: z.number().int().min(20000).max(1_000_000),
     remindUnreadMin: z.number().int().min(0).max(1440), leadWorkTeamNotify: z.boolean(), leadNotifyFallbackMin: z.number().int().min(1).max(1440), autoCleanDays: z.number().int().min(0).max(365), ownerLogin: z.string().max(200).nullable(), slackWebhook: z.string().url().nullable().or(z.literal('').transform(() => null)),
     embedding: z.object({ provider: z.enum(['off', 'ollama', 'voyage']), model: z.string().max(100), url: z.string().max(200) }).partial(),
     defaultAccount: z.string().max(40), poAccount: z.string().max(40).nullable(), lang: z.enum(['ko', 'en']),
