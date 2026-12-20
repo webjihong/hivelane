@@ -694,7 +694,7 @@ export function createApp(d: AppDeps): Hono<Env> {
     localOnly(c);
     const id = c.req.param('id');
     if (!store.getOrg(id)) throw new HttpError(404, st('조직이 없습니다'));
-    const b = await body(c, z.object({ on: z.boolean(), duration: z.enum(['1h', 'today', '7d', 'forever']).optional(), safeSecrets: z.boolean().optional(), safeDestructive: z.boolean().optional(), autoProdTerminal: z.boolean().optional() }));
+    const b = await body(c, z.object({ on: z.boolean(), duration: z.enum(['1h', 'today', '7d', 'forever']).optional(), safeSecrets: z.boolean().optional(), safeDestructive: z.boolean().optional(), autoProdTerminal: z.boolean().optional(), warnSoon: z.boolean().optional() }));
     return c.json(setSuper(store, id, { ...b, by: '사용자' }));
   });
   app.post('/api/orgs', async (c) => { localOnly(c); const b = await body(c, orgZ.required({ name: true })); const o = store.insertOrg({ name: b.name, color: b.color, icon: b.icon ?? null }); return c.json(store.updateOrg(o.id, { ...b, name: undefined, color: undefined, icon: undefined })); });

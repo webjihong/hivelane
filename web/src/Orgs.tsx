@@ -160,7 +160,12 @@ function OrgEditor({ o, ro, snap }: { o: OrgView; ro: boolean; snap: StateSnapsh
       <div className="set-row"><label>{t('「내 환경」 팀에 사용자 MCP 허용')}<small>{t('켜면 「내 환경 그대로」 팀이 내 Claude Code 의 MCP 서버(설정·플러그인)를 씁니다 · claude.ai 계정 연결은 늘 막힘')}</small></label>
         <span className="set-v"><input className="switch" type="checkbox" disabled={ro} checked={!!f.user_mcp} onChange={(e) => { setF({ ...f, user_mcp: e.target.checked }); void save({ user_mcp: e.target.checked }); }} /></span></div>
       <div className="set-row"><label>{t('총괄이 권한 요청 판단')}<small>{t('켜면 팀의 명령 승인·임시 권한 요청을 이 조직 총괄이 근거와 함께 처리합니다(5분 안에 못 하면 사람에게 · 팀 채널에서 직접 답하면 그게 우선) · 비밀값·강제 push·보호 브랜치·결제·운영 배포·지우기 명령은 늘 사람에게')}</small></label>
-        <span className="set-v"><input className="switch" type="checkbox" disabled={ro} checked={!!f.po_permits} onChange={(e) => { setF({ ...f, po_permits: e.target.checked }); void save({ po_permits: e.target.checked }); }} /></span></div>
+        <span className="set-v">
+          {snap.superByOrg?.[o.id]?.on
+            // 슈퍼 권한이 켜진 동안은 함께 켜짐(잠금) — 끄거나 만료되면 아래 원래 값으로 돌아감
+            ? <span className="small" title={t('슈퍼 권한이 켜진 동안 총괄 판단도 켜집니다 · 끄거나 만료되면 원래 값({v})으로 돌아갑니다', { v: f.po_permits ? t('켬') : t('끔') })}><input className="switch" type="checkbox" disabled checked aria-describedby={`pp-lock-${o.id}`} /> <span id={`pp-lock-${o.id}`} className="muted">🔒 {t('슈퍼 권한으로 켜짐')} · {t('원래 값 {v}', { v: f.po_permits ? t('켬') : t('끔') })}</span></span>
+            : <input className="switch" type="checkbox" disabled={ro} checked={!!f.po_permits} onChange={(e) => { setF({ ...f, po_permits: e.target.checked }); void save({ po_permits: e.target.checked }); }} />}
+        </span></div>
       <SuperCard o={o} s={snap.superByOrg?.[o.id]} ro={ro} />
       <PermitLog orgId={o.id} />
       <label className="org-brief">{t('총괄 지시서(이 조직)')}<small className="muted">{t('이 조직 총괄이 늘 지킬 것 · 기획 문서 경로 등')}</small>
@@ -361,10 +366,11 @@ function SuperCard({ o, s, ro }: { o: OrgView; s: SuperS | null | undefined; ro:
   const [secrets, setSecrets] = useState(s?.safeSecrets ?? true);
   const [destr, setDestr] = useState(s?.safeDestructive ?? true);
   const [prodTerm, setProdTerm] = useState(s?.autoProdTerminal ?? false);
+  const [warn, setWarn] = useState(s?.warnSoon ?? true);
   const on = !!s?.on;
   const turnOn = () => {
     if (!confirm(t('「{org}」에 슈퍼 권한을 켤까요?\n\n돈이 오가는 일(결제·구매·구독·송금·환불·결제 수단·유료 플랜·광고비)만 빼고, 팀·총괄의 모든 권한 요청(명령 승인·임시 권한·외부 연결 쓰기·브라우저 행동·push·릴리스·배포)을 묻지 않고 허용합니다. 모든 자동 허용은 기록됩니다.', { org: o.name }))) return;
-    void putSuper(o.id, { on: true, duration: dur, safeSecrets: secrets, safeDestructive: destr, autoProdTerminal: prodTerm }, t('슈퍼 권한을 켰습니다'));
+    void putSuper(o.id, { on: true, duration: dur, safeSecrets: secrets, safeDestructive: destr, autoProdTerminal: prodTerm, warnSoon: warn }, t('슈퍼 권한을 켰습니다'));
   };
   return (
     <div className={`super-card${on ? ' on' : ''}`}>
@@ -379,7 +385,8 @@ function SuperCard({ o, s, ro }: { o: OrgView; s: SuperS | null | undefined; ro:
         <label className="chk"><input type="checkbox" disabled={ro} checked={on ? s!.safeSecrets : secrets} onChange={(e) => (on ? void putSuper(o.id, { on: true, safeSecrets: e.target.checked }) : setSecrets(e.target.checked))} />{t('비밀값·토큰을 밖으로 보내는 행동은 계속 막기')}</label>
         <label className="chk"><input type="checkbox" disabled={ro} checked={on ? s!.safeDestructive : destr} onChange={(e) => (on ? void putSuper(o.id, { on: true, safeDestructive: e.target.checked }) : setDestr(e.target.checked))} />{t('강제·삭제 push, 보호 브랜치 push, 되돌리기 어려운 삭제(루트 rm -rf·DB drop)는 계속 막기')}</label>
         <label className="chk"><input type="checkbox" disabled={ro} checked={on ? !!s!.autoProdTerminal : prodTerm} onChange={(e) => (on ? void putSuper(o.id, { on: true, autoProdTerminal: e.target.checked }) : setProdTerm(e.target.checked))} />{t('운영 서버(SSH) 터미널에서 총괄이 실행하는 명령도 묻지 않기(기본: 슈퍼 권한이어도 매번 허락)')}</label>
-        <span className="muted">{t('「돈 빼고 전부」를 원하면 위 두 칸을 끄세요. 끄면 그 행동도 묻지 않고 실행됩니다.')}</span>
+        <label className="chk"><input type="checkbox" disabled={ro} checked={on ? s!.warnSoon !== false : warn} onChange={(e) => (on ? void putSuper(o.id, { on: true, warnSoon: e.target.checked }) : setWarn(e.target.checked))} />{t('만료 15분 전에 알림(만료되어 꺼질 때는 늘 알림)')}</label>
+        <span className="muted">{t('「돈 빼고 전부」를 원하면 위 두 칸을 끄세요. 끄면 그 행동도 묻지 않고 실행됩니다.')} {t('켜진 동안 「총괄이 권한 요청 판단」도 함께 켜져, 슈퍼 권한이 자동 허용하지 못한 요청 중 총괄이 판단할 수 있는 것은 총괄이 처리합니다.')}</span>
       </div>
     </div>
   );

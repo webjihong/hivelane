@@ -111,4 +111,11 @@ export default {
   "복사": "Copy",
   '운영 서버(SSH) 터미널에서 총괄이 실행하는 명령도 묻지 않기(기본: 슈퍼 권한이어도 매번 허락)': 'Also skip asking for commands the Lead runs in production (SSH) terminals (default: ask every time, even with super permission)',
   '「돈 빼고 전부」를 원하면 위 두 칸을 끄세요. 끄면 그 행동도 묻지 않고 실행됩니다.': 'For “everything except money”, turn off the two boxes above. Those actions then run without asking.',
+  '슈퍼 권한이 켜진 동안 총괄 판단도 켜집니다 · 끄거나 만료되면 원래 값({v})으로 돌아갑니다': 'Lead decisions stay on while super permission is on · when it is turned off or expires, this returns to its own value ({v})',
+  '켬': 'on',
+  '끔': 'off',
+  '슈퍼 권한으로 켜짐': 'On via super permission',
+  '원래 값 {v}': 'own value: {v}',
+  '만료 15분 전에 알림(만료되어 꺼질 때는 늘 알림)': 'Notify 15 minutes before expiry (expiry itself is always notified)',
+  '켜진 동안 「총괄이 권한 요청 판단」도 함께 켜져, 슈퍼 권한이 자동 허용하지 못한 요청 중 총괄이 판단할 수 있는 것은 총괄이 처리합니다.': 'While on, “Lead decides permission requests” is on too: requests super permission cannot auto-allow are handled by the Lead when it can decide them.',
 } as Record<string, string>;

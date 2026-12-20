@@ -12,4 +12,9 @@ export default {
   '점검 이상(종료 코드 {code})': 'Check failed (exit code {code})',
   '점검 실패(코드 {code}) → 팀 깨움': 'Check failed (code {code}) → woke the team',
   '점검 정상으로 돌아옴': 'Check back to normal',
+  '슈퍼 권한이 만료되어 꺼졌습니다': 'Super permission expired and was turned off',
+  '팀 권한 요청은 이제 총괄이 판단하고, 돈·위험한 일은 사람에게 갑니다. 계속하려면 설정 › 조직에서 다시 켜세요.': 'The Lead now decides team permission requests; money and risky actions go to a person. To continue, turn it on again in Settings › Organizations.',
+  '「총괄이 권한 요청 판단」도 함께 꺼져, 팀 권한 요청이 사람에게 갑니다. 계속하려면 설정 › 조직에서 다시 켜세요.': '“Lead decides permission requests” was turned off with it, so team permission requests go to a person. To continue, turn it on again in Settings › Organizations.',
+  '슈퍼 권한이 곧 만료됩니다': 'Super permission expires soon',
+  '{time} 에 꺼집니다. 계속하려면 설정 › 조직에서 기한을 늘리세요.': 'Turns off at {time}. To continue, extend it in Settings › Organizations.',
 } as Record<string, string>;

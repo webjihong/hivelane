@@ -12,5 +12,6 @@
  * 7 = 감시(poByOrg.watches · watch 도구 · terminal_run detach)
  * 8 = 조건부 자동 종료(TeamView.finishCondition)
  * 9 = 비용 표시 설정(Settings.showCost)
+ * 10 = 슈퍼 권한 만료 임박 알림(superByOrg.warnSoon)
  */
-export const API_VERSION = 9;
+export const API_VERSION = 10;

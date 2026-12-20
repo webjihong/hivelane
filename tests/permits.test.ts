@@ -186,3 +186,59 @@ describe('기록의 토큰 가리기', () => {
     expect(JSON.stringify(w.store.db.prepare('SELECT * FROM permit_log').all())).not.toContain(tok);
   });
 });
+
+describe('슈퍼 권한이 켜진 동안 「총괄이 권한 요청 판단」도 켜짐', () => {
+  it('설정 값: 켬 → 함께 켜짐(조직 설정은 그대로) · 끔 → 원래 값 · 만료 → 원래 값 + 총괄 사건 · 사람 알림 대상', async () => {
+    const { setSuper, poPermitsOn, expireSupers } = await import('../server/teams/superPerm.ts');
+    const { store } = testEnv();
+    store.updateOrg(DEFAULT_ORG, { po_permits: false });
+    expect(poPermitsOn(store, DEFAULT_ORG)).toBe(false);
+    setSuper(store, DEFAULT_ORG, { on: true, duration: '1h', by: 't' });
+    expect(poPermitsOn(store, DEFAULT_ORG)).toBe(true);
+    expect(store.getOrg(DEFAULT_ORG)!.po_permits).toBe(false); // 원래 값은 그대로
+    setSuper(store, DEFAULT_ORG, { on: false, by: 't' });
+    expect(poPermitsOn(store, DEFAULT_ORG)).toBe(false);
+    // 만료: 15분 전 한 번 알림 → 지나면 꺼짐(사건·알림 한 번)
+    setSuper(store, DEFAULT_ORG, { on: true, duration: '1h', by: 't' });
+    const now = Date.now();
+    expect(expireSupers(store, now)).toEqual([]);
+    expect(expireSupers(store, now + 50 * 60_000)).toEqual([expect.objectContaining({ kind: 'soon' })]);
+    expect(expireSupers(store, now + 51 * 60_000)).toEqual([]); // 임박 알림은 한 번
+    expect(store.pendingPoEvents().some((e) => e.type === 'super_soon')).toBe(true);
+    expect(expireSupers(store, now + 61 * 60_000)).toEqual([expect.objectContaining({ kind: 'expired' })]);
+    expect(expireSupers(store, now + 62 * 60_000)).toEqual([]);
+    expect(poPermitsOn(store, DEFAULT_ORG)).toBe(false);
+    expect(store.pendingPoEvents().find((e) => e.type === 'super_expired')).toBeTruthy();
+    // 임박 알림 끔
+    setSuper(store, DEFAULT_ORG, { on: true, duration: '1h', warnSoon: false, by: 't' });
+    expect(expireSupers(store, Date.now() + 50 * 60_000)).toEqual([]);
+    // 조직 설정이 켜져 있으면 만료 뒤에도 켜짐
+    store.updateOrg(DEFAULT_ORG, { po_permits: true });
+    expect(poPermitsOn(store, DEFAULT_ORG)).toBe(true);
+  });
+
+  it('라우팅: 슈퍼 권한이면 돈 아닌 승인은 묻지 않고 실행(자동) · 돈은 사람 · 슈퍼 권한 꺼지고 조직 설정 꺼짐이면 사람(옵션 꺼짐) · 다시 켜면 그 요청도 총괄이 처리', async () => {
+    const { setSuper } = await import('../server/teams/superPerm.ts');
+    const replies: string[] = [];
+    const w = world(false, (t) => { replies.push(t.requestApproval(REL(''), 'APK 릴리스')); });
+    setSuper(w.store, DEFAULT_ORG, { on: true, duration: '1h', by: 't' });
+    w.orch.message(w.team.id, 'APK 빌드해', 'po');
+    await until(() => replies.length > 0);
+    await w.orch.idle();
+    expect(replies[0]).toContain('승인 없이 실행');
+    expect(w.store.getTeam(w.team.id)!.question).toBeNull();
+    const m = world(false, (t) => t.requestApproval('stripe payouts create --amount 100', '정산'));
+    setSuper(m.store, DEFAULT_ORG, { on: true, duration: '1h', by: 't' });
+    await ask(m);
+    const qm = JSON.parse(m.store.getTeam(m.team.id)!.question!);
+    expect(qm.po_review).toBeUndefined();
+    expect(qm.po_block.detail).toContain('돈');
+    // 슈퍼 권한 꺼짐 + 조직 설정 꺼짐 → 사람(옵션 꺼짐)
+    const o = world(false, (t) => t.requestTools(['Bash'], 'Unity 시험 스크립트'));
+    await ask(o);
+    expect(JSON.parse(o.store.getTeam(o.team.id)!.question!).po_block.code).toBe('off');
+    // 그 뒤 슈퍼 권한을 켜면 총괄 판단도 켜진 것으로 보아, 기다리던 요청을 총괄이 처리할 수 있다
+    setSuper(o.store, DEFAULT_ORG, { on: true, duration: '1h', by: 't' });
+    expect(await o.orch.poPermit(o.team.id, true, '릴리스 지시 범위 · 테스트')).toContain('승인했다');
+  });
+});

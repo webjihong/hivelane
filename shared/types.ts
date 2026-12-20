@@ -620,7 +620,7 @@ export interface StateSnapshot {
   /** 기다리는 외부 연결 허락 카드(묶어서 답하기용) */
   mcpApprovals?: McpApprovalView[];
   /** 조직별 슈퍼 권한(켜져 있을 때만) */
-  superByOrg?: Record<string, { on: boolean; until: string | null; safeSecrets: boolean; safeDestructive: boolean; by: string; at: string; autoProdTerminal?: boolean } | null>;
+  superByOrg?: Record<string, { on: boolean; until: string | null; safeSecrets: boolean; safeDestructive: boolean; by: string; at: string; autoProdTerminal?: boolean; warnSoon?: boolean } | null>;
   vapidPublicKey: string | null;
   /** AI 실행 파일(맥 앱은 내려받아 씀 · 없으면 옛 서버) */
   binaries?: Record<'claude' | 'codex', BinaryView>;

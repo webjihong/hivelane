@@ -14,7 +14,13 @@ import { nowIso, truncate } from '../util.ts';
 import { redact } from '../mcp/index.ts';
 
 export type SuperDuration = '1h' | 'today' | '7d' | 'forever';
-export interface SuperState { on: boolean; until: string | null; safeSecrets: boolean; safeDestructive: boolean; by: string; at: string; /** 운영 서버(SSH) 터미널 실행(terminal_run)도 자동 — 기본 끔(매번 허락) */ autoProdTerminal?: boolean }
+export interface SuperState {
+  on: boolean; until: string | null; safeSecrets: boolean; safeDestructive: boolean; by: string; at: string;
+  /** 운영 서버(SSH) 터미널 실행(terminal_run)도 자동 — 기본 끔(매번 허락) */ autoProdTerminal?: boolean;
+  /** 만료 15분 전 알림(기본 켬) */ warnSoon?: boolean;
+  /** 이번 기한에 임박 알림을 보냄(until 값) */ warned?: string | null;
+  /** 만료로 꺼짐 → 엔진이 사람 알림을 아직 안 보냄 */ expiredNotice?: boolean;
+}
 const KEY = (org: string) => `super:${org}`;
 
 /** 지금 켜진 슈퍼 권한(없거나 기한이 지났으면 null · 지났으면 이때 끈다) */
@@ -23,13 +29,27 @@ export function superOf(store: Store, orgId: string | null | undefined, now = Da
   const s = store.getKv<SuperState | null>(KEY(org), null);
   if (!s?.on) return null;
   if (s.until && Date.parse(s.until) <= now) {
-    store.setKv(KEY(org), { ...s, on: false });
+    store.setKv(KEY(org), { ...s, on: false, expiredNotice: true });
     logSuper(store, org, null, 'super_expired', '기한이 지나 슈퍼 권한이 자동으로 꺼짐', 'off');
+    // 조용히 꺼져 팀이 멈추지 않게: 총괄 사건(사용자에게 알리고 다시 켤지 묻는다) — 알림은 엔진이 보낸다(expireSupers)
+    store.addPoEvent('super_expired', null, { until: s.until, permits: !!store.getOrg(org)?.po_permits }, org);
     bus.changed('org');
     return null;
   }
   return s;
 }
+
+/**
+ * 「총괄이 권한 요청 판단」이 지금 켜져 있는가 — 조직 설정(po_permits) 또는 슈퍼 권한이 켜져 있는 동안.
+ * 슈퍼 권한이 자동 허용하지 못한 것(돈 등) 중 총괄이 판단할 수 있는 것은 총괄에게, 비밀값·운영·되돌리기 어려운 일은 사람에게(하드 차단 판정).
+ * 조직 설정 값은 바꾸지 않는다 → 슈퍼 권한이 꺼지거나 만료되면 원래 값으로 돌아간다.
+ */
+export function poPermitsOn(store: Store, orgId: string | null | undefined): boolean {
+  return !!store.getOrg(orgId ?? 'o-default')?.po_permits || !!superOf(store, orgId);
+}
+
+/** 만료 임박 알림(기본 15분 전 · 조직별 끌 수 있음 SuperState.warnSoon=false) — 한 번만 */
+export const SUPER_WARN_MS = 15 * 60_000;
 export function superView(store: Store, orgId: string): SuperState | null { return superOf(store, orgId); }
 
 export function untilFor(d: SuperDuration, now = new Date()): string | null {
@@ -39,7 +59,7 @@ export function untilFor(d: SuperDuration, now = new Date()): string | null {
   const end = new Date(now); end.setHours(23, 59, 59, 999); return end.toISOString();
 }
 
-export function setSuper(store: Store, orgId: string, p: { on: boolean; duration?: SuperDuration; safeSecrets?: boolean; safeDestructive?: boolean; autoProdTerminal?: boolean; by: string }): SuperState {
+export function setSuper(store: Store, orgId: string, p: { on: boolean; duration?: SuperDuration; safeSecrets?: boolean; safeDestructive?: boolean; autoProdTerminal?: boolean; warnSoon?: boolean; by: string }): SuperState {
   const cur = store.getKv<SuperState | null>(KEY(orgId), null);
   const next: SuperState = {
     on: p.on,
@@ -47,6 +67,8 @@ export function setSuper(store: Store, orgId: string, p: { on: boolean; duration
     safeSecrets: p.safeSecrets ?? cur?.safeSecrets ?? true,
     safeDestructive: p.safeDestructive ?? cur?.safeDestructive ?? true,
     autoProdTerminal: p.autoProdTerminal ?? cur?.autoProdTerminal ?? false,
+    warnSoon: p.warnSoon ?? cur?.warnSoon ?? true,
+    warned: cur?.warned ?? null,
     by: p.by, at: nowIso(),
   };
   store.setKv(KEY(orgId), next);
@@ -55,8 +77,24 @@ export function setSuper(store: Store, orgId: string, p: { on: boolean; duration
   return next;
 }
 
-/** 기한 지난 것 끄기(엔진 주기) */
-export function expireSupers(store: Store, now = Date.now()): void { for (const o of store.listOrgs()) superOf(store, o.id, now); }
+/**
+ * 엔진 주기: 기한 지난 것 끄기(총괄 사건) · 곧 끝나는 것 한 번 알림 → 사람 알림 보낼 목록을 돌려준다
+ */
+export function expireSupers(store: Store, now = Date.now()): { orgId: string; kind: 'expired' | 'soon'; until: string }[] {
+  const out: { orgId: string; kind: 'expired' | 'soon'; until: string }[] = [];
+  for (const o of store.listOrgs()) {
+    const s = superOf(store, o.id, now);
+    // 만료(누가 먼저 superOf 를 불렀든) → 사람 알림 한 번
+    const after = store.getKv<SuperState | null>(KEY(o.id), null);
+    if (after && !after.on && after.expiredNotice) { store.setKv(KEY(o.id), { ...after, expiredNotice: false }); out.push({ orgId: o.id, kind: 'expired', until: after.until ?? '' }); continue; }
+    if (s?.until && s.warnSoon !== false && s.warned !== s.until && Date.parse(s.until) - now <= SUPER_WARN_MS) {
+      store.setKv(KEY(o.id), { ...s, warned: s.until });
+      store.addPoEvent('super_soon', null, { until: s.until, minutes: Math.max(1, Math.round((Date.parse(s.until) - now) / 60_000)) }, o.id);
+      out.push({ orgId: o.id, kind: 'soon', until: s.until });
+    }
+  }
+  return out;
+}
 
 /* ---------- 판정 ---------- */
 /** 돈이 오가는 명령(늘 사람) */

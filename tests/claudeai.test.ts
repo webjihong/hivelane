@@ -122,6 +122,26 @@ describe('claude.ai 계정 연결(연결별 켜기)', () => {
     expect(await call('tu-other')).toMatchObject({ behavior: 'deny' });
   });
 
+  it('열어 둔 입력(openPrompt): 첫 메시지 하나를 주고 close 할 때까지 끝나지 않는다(백그라운드 작업 알림 차례에도 훅이 답하게)', async () => {
+    const { openPrompt } = await import('../server/agents/runner.ts');
+    const p = openPrompt('안녕');
+    const it = p.iter[Symbol.asyncIterator]();
+    const first = await it.next();
+    expect(first.value).toMatchObject({ type: 'user', message: { role: 'user', content: '안녕' } });
+    let ended = false;
+    const next = it.next().then((r) => { ended = !!r.done; });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ended).toBe(false);
+    p.close();
+    await next;
+    expect(ended).toBe(true);
+    // 먼저 닫아도 바로 끝난다
+    const q = openPrompt('x'); q.close();
+    const it2 = q.iter[Symbol.asyncIterator]();
+    await it2.next();
+    expect((await it2.next()).done).toBe(true);
+  });
+
   it('설정 기록: claude.ai 연결을 켜고 끄면 권한 판단 기록에 남는다(누가·언제)', async () => {
     const { store, dir, L } = await setup();
     dir.setOrg(L, ARTIFACTS, { enabled: true });

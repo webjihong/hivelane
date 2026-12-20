@@ -2,7 +2,7 @@ import { st } from '../i18n.ts';
 import { spawn } from 'node:child_process';
 import {
   query, type AgentDefinition, type HookCallbackMatcher, type HookInput, type HookJSONOutput, type McpServerConfig, type Options, type Query,
-  type SDKMessage, type SpawnedProcess, type SpawnOptions,
+  type SDKMessage, type SDKUserMessage, type SpawnedProcess, type SpawnOptions,
 } from '@anthropic-ai/claude-agent-sdk';
 import { logger } from '../log.ts';
 import type { AgentRow, Store, TeamRow } from '../store.ts';
@@ -27,9 +27,11 @@ const log = logger('runner');
 /**
  * 권한 모드. 기본 dontAsk(허용 목록 밖은 거절).
  * claude-artifacts 세션은 default + canUseTool: Claude Code 가 공유된 아티팩트 쓰기에 사람 확인을 요구하면 dontAsk 는 훅이 허락해도 거절한다(실측 2.1.341)
- * → 그 확인은 Hivelane 게이트(허락 카드·허락 기록)를 통과한 호출(gated)에만 내주고, 나머지는 dontAsk 처럼 거절한다.
+ * → 그 확인은 Hivelane 훅(가드·역할 도구·외부 연결 게이트 = 허락 카드·허락 기록)을 통과한 호출(cleared)에만 내주고, 나머지는 dontAsk 처럼 거절한다.
+ *   (훅을 통과한 일반 도구도 포함해야 한다: default 모드는 허용 목록의 Bash 라도 heredoc 등에 따로 확인을 요구해, 게이트 통과만 허락하면 Bash 가 막혔다)
  */
-export function permissionFor(spec: { claudeArtifacts?: boolean }, gated: Set<string>): Pick<Options, 'permissionMode' | 'canUseTool'> {
+export function permissionFor(spec: { claudeArtifacts?: boolean }, cleared: Set<string>): Pick<Options, 'permissionMode' | 'canUseTool'> {
+  const gated = cleared;
   if (!spec.claudeArtifacts) return { permissionMode: 'dontAsk' };
   return {
     permissionMode: 'default',
@@ -37,6 +39,18 @@ export function permissionFor(spec: { claudeArtifacts?: boolean }, gated: Set<st
       ? { behavior: 'allow', updatedInput: input }
       : { behavior: 'deny', message: `Permission to use ${tool} has been denied because it is not pre-approved. 이 세션에 허용되지 않은 도구다.` }),
   };
+}
+
+/** 열어 둔 입력(첫 메시지 하나 + close 할 때까지 대기) — 문자열 프롬프트와 달리 첫 결과 뒤에도 훅·권한 응답이 오간다 */
+export function openPrompt(text: string): { iter: AsyncIterable<SDKUserMessage>; close: () => void } {
+  let done = false;
+  let wake: (() => void) | null = null;
+  const close = () => { done = true; wake?.(); };
+  const iter = (async function* () {
+    yield { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: '' } as SDKUserMessage;
+    if (!done) await new Promise<void>((r) => { wake = r; });
+  })();
+  return { iter, close };
 }
 
 export function mcpIsolation(spec: { envMine?: boolean; userMcp?: boolean; claudeArtifacts?: boolean }): { options: { strictMcpConfig: boolean }; env: Record<string, string> } {
@@ -113,10 +127,13 @@ export class TurnHandle {
   done = false;
   /** Codex 턴(멈춤은 abort 로) */
   codex = false;
+  /** 열어 둔 입력 닫기(백그라운드 작업을 기다리던 턴도 멈출 때 끝나게) */
+  closeInput: (() => void) | null = null;
 
   async interrupt(): Promise<void> {
     this.pauseRequested = true;
     this.interrupted = true;
+    this.closeInput?.();
     const q = this.q;
     if (!q) { if (this.codex && !this.done) this.abort.abort(); return; }
     // 응답이 없으면(프로세스 정지·멈춤 등) 5초 뒤 강제 종료
@@ -160,7 +177,7 @@ export class AgentRunner {
     const subLabel = new Map<string, string>();
     for (const [k, d] of Object.entries(spec.subagents ?? {})) { subByType.set(k, d.roleAgentId); subLabel.set(k, d.roleName); }
     const agentTaskUse = new Map<string, string>(); // Agent tool_use_id → subagent_type
-    // Hivelane 게이트(허락 카드·허락 기록)를 통과한 외부 연결 호출 — Claude Code 가 따로 사람 확인을 요구해도(공유된 아티팩트 쓰기 등) 이것만 허락
+    // Hivelane 훅(가드·역할 도구·외부 연결 게이트)을 통과한 호출 — Claude Code 가 따로 사람 확인을 요구해도(공유된 아티팩트 쓰기·heredoc 등) 이것만 허락
     const gated = new Set<string>();
 
     const ownerOf = (input: HookInput): string => {
@@ -193,7 +210,6 @@ export class AgentRunner {
         const g = await spec.mcpGate(tool, input.tool_input, AbortSignal.any([signal, handle.abort.signal])).catch((e: unknown) => ({ allow: false as const, reason: e instanceof Error ? e.message : String(e) }));
         if (!g.allow) return deny(g.reason);
         if (handle.pauseRequested) return deny('팀이 일시정지되었습니다.');
-        if (id) gated.add(id);
       }
       const mine = toolsOf(input);
       if (!spec.envMine && !tool.startsWith('mcp__') && tool !== 'ToolSearch' && !mine.includes(tool)) {
@@ -266,8 +282,16 @@ export class AgentRunner {
       return {};
     };
     const hookTimeout = 24 * 3600;
+    // 훅을 통과한(거절하지 않은) 호출 → 아티팩트 세션의 canUseTool 이 허락할 대상
+    const preToolCleared = async (input: HookInput, toolUseId: string | undefined, o: { signal: AbortSignal }): Promise<HookJSONOutput> => {
+      const r = await preTool(input, toolUseId, o);
+      const dec = (r as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput?.permissionDecision;
+      const id = toolUseId ?? (input as { tool_use_id?: string }).tool_use_id;
+      if (dec !== 'deny' && id) gated.add(id);
+      return r;
+    };
     const hooks: Partial<Record<'PreToolUse' | 'PostToolUse' | 'PostToolUseFailure', HookCallbackMatcher[]>> = {
-      PreToolUse: [{ hooks: [preTool], timeout: hookTimeout }],
+      PreToolUse: [{ hooks: [preToolCleared], timeout: hookTimeout }],
       PostToolUse: [{ hooks: [postTool], timeout: 30 }],
       PostToolUseFailure: [{ hooks: [postTool], timeout: 30 }],
     };
@@ -324,9 +348,25 @@ export class AgentRunner {
         const exe = await ensureBin('claude', () => store.updateAgent(spec.agent.id, { current_step: st('AI 실행 파일 내려받는 중') }));
         if (exe) options.pathToClaudeCodeExecutable = exe;
       }
-      const q = query({ prompt: spec.prompt, options });
+      // 입력을 열어 둔 채로 시작한다: 문자열 프롬프트면 SDK 가 첫 결과 뒤 입력을 닫아, 백그라운드 작업(run_in_background) 알림으로
+      // 이어진 차례에서 훅(권한 판단)이 답하지 못하고 Claude Code 가 모든 도구를 「The user doesn't want to take this action right now」로
+      // 거절했다(실측). 결과가 와도 백그라운드 작업이 남아 있으면 닫지 않고, 다 끝난 뒤의 결과(또는 멈춤·중단)에서 닫는다.
+      const input = openPrompt(spec.prompt);
+      let background = 0;
+      const q = query({ prompt: input.iter, options });
       handle.q = q;
-      for await (const m of q) this.onMessage(m, spec, { toolOwner, agentTaskUse, subByType, subLabel, teamId, result, setLastText: (t) => { lastText = t; } });
+      handle.closeInput = input.close;
+      for await (const m of q) {
+        if (m.type === 'system' && (m as { subtype?: string }).subtype === 'background_tasks_changed') background = ((m as { tasks?: unknown[] }).tasks ?? []).length;
+        this.onMessage(m, spec, { toolOwner, agentTaskUse, subByType, subLabel, teamId, result, setLastText: (t) => { lastText = t; } });
+        if (m.type === 'result') {
+          if (background > 0 && !handle.interrupted && !handle.pauseRequested && !handle.abort.signal.aborted) {
+            store.updateAgent(spec.agent.id, { state: 'busy', current_step: st('백그라운드 작업 {n}개 끝나기를 기다림', { n: background }) });
+            store.addAgentEvent({ agent_id: spec.agent.id, team_id: teamId, kind: 'wait', body: st('백그라운드 작업 {n}개 끝나기를 기다림 — 끝나면 이어서 진행', { n: background }) });
+          } else input.close();
+        }
+      }
+      input.close();
     } catch (e) {
       result.error = e instanceof Error ? e.message : String(e);
       result.subtype = handle.interrupted ? 'interrupted' : 'exception';
@@ -426,15 +466,17 @@ export class AgentRunner {
       c.result.ok = m.subtype === 'success' && !m.is_error;
       // total_cost_usd 는 세션 누적액 — 이번 턴에 새로 쓴 돈(증분)만 더한다(예전엔 누적액을 통째로 더해 비용이 부풀었다)
       const sessionTotal = m.total_cost_usd ?? 0;
-      c.result.costUsd = store.costDelta(spec.agent.id, m.session_id ?? null, sessionTotal);
+      // 한 턴에 결과가 여러 번 올 수 있다(백그라운드 작업 알림으로 이어진 차례) → 턴 비용은 합
+      const delta = store.costDelta(spec.agent.id, m.session_id ?? null, sessionTotal);
+      c.result.costUsd += delta;
       c.result.sessionId = m.session_id;
       if (m.subtype === 'success') c.result.text = m.result;
       else c.result.error = m.subtype === 'error_max_budget_usd' ? st('예산 상한에 도달했습니다') : st('실행 오류: {code}', { code: m.subtype });
       const u = m.usage as { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
       const billedIn = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-      store.addAgentUsage(spec.agent.id, { cost: c.result.costUsd, inTok: billedIn, outTok: u.output_tokens ?? 0, context: c.result.contextTokens });
-      if (c.teamId) store.addTeamCost(c.teamId, c.result.costUsd);
-      store.addAgentEvent({ agent_id: spec.agent.id, team_id: c.teamId, kind: 'result', body: `${c.result.ok ? st('턴 완료') : c.result.error ?? m.subtype} · $${c.result.costUsd.toFixed(3)} (${st('누적')} $${sessionTotal.toFixed(3)}) · ${st('{n}턴', { n: m.num_turns })}` });
+      store.addAgentUsage(spec.agent.id, { cost: delta, inTok: billedIn, outTok: u.output_tokens ?? 0, context: c.result.contextTokens });
+      if (c.teamId) store.addTeamCost(c.teamId, delta);
+      store.addAgentEvent({ agent_id: spec.agent.id, team_id: c.teamId, kind: 'result', body: `${c.result.ok ? st('턴 완료') : c.result.error ?? m.subtype} · $${delta.toFixed(3)} (${st('누적')} $${sessionTotal.toFixed(3)}) · ${st('{n}턴', { n: m.num_turns })}` });
     }
   }
 }

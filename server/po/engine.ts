@@ -9,7 +9,7 @@ import { decide, slotsFor, ZoneTracker, type PolicyTeam } from './policy.ts';
 import { CpuMeter, descendants, listProcs, load1, memPercent, signalTree, sumUsage, type Proc } from './resources.ts';
 import type { HeavySlots } from './slots.ts';
 import type { Notifier } from '../notify/index.ts';
-import { flushFallbacks } from '../notify/route.ts';
+import { flushFallbacks, leadNotify } from '../notify/route.ts';
 import { expireSupers } from '../teams/superPerm.ts';
 import type { Zone } from '../../shared/types.ts';
 
@@ -109,7 +109,14 @@ export class Engine {
     this.remindUnread(now);
     flushFallbacks(this.deps.store, this.deps.notifier, now);
     this.deps.orch.permitTimeouts(now);
-    expireSupers(this.deps.store, now);
+    // 슈퍼 권한 만료·임박: 조용히 꺼져 팀이 멈추지 않게 사람에게도 알린다(총괄 사건은 superPerm 이 남김)
+    for (const x of expireSupers(this.deps.store, now)) {
+      if (!this.deps.notifier) continue;
+      const permits = !!this.deps.store.getOrg(x.orgId)?.po_permits;
+      leadNotify(this.deps.store, this.deps.notifier, x.orgId, x.kind === 'expired'
+        ? { title: st('슈퍼 권한이 만료되어 꺼졌습니다'), body: permits ? st('팀 권한 요청은 이제 총괄이 판단하고, 돈·위험한 일은 사람에게 갑니다. 계속하려면 설정 › 조직에서 다시 켜세요.') : st('「총괄이 권한 요청 판단」도 함께 꺼져, 팀 권한 요청이 사람에게 갑니다. 계속하려면 설정 › 조직에서 다시 켜세요.'), level: 'warn', url: `/?org=${x.orgId}#po`, tag: `super-${x.orgId}` }
+        : { title: st('슈퍼 권한이 곧 만료됩니다'), body: st('{time} 에 꺼집니다. 계속하려면 설정 › 조직에서 기한을 늘리세요.', { time: new Date(x.until).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) }), level: 'info', url: `/?org=${x.orgId}#po`, tag: `super-${x.orgId}` });
+    }
 
     const ss = slots.stats;
     this.last = { cpu: Math.round(cpu), mem: Math.round(mem), zone: z.zone, heavyRunning: ss.running, heavyWaiting: ss.waiting, takenAt: nowIso() };

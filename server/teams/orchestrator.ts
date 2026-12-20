@@ -8,7 +8,7 @@ import { bus } from '../bus.ts';
 import { logger } from '../log.ts';
 import type { Notice, Notifier } from '../notify/index.ts';
 import { leadNotify, leadOwned, queueFallback } from '../notify/route.ts';
-import { logSuper, SUPER_APPROVAL, superBlocked, superOf } from './superPerm.ts';
+import { isMoneyText, logSuper, poPermitsOn, SUPER_APPROVAL, superBlocked, superOf } from './superPerm.ts';
 import { hardReasonAsync, logPermit, PERMIT_WINDOW_MS, type VisibilityFn } from './permits.ts';
 import { CHOICE_LABEL, choicesFor, roleAccess, type ApprovalChoice, type GateResult, type McpApprovals, type McpRegistry, type SessionMcp, type Who } from '../mcp/index.ts';
 import { beginJob, endJob, estimateNudge, markCurrent, planEstimates, planJob, reportProgress } from '../progress.ts';
@@ -467,10 +467,12 @@ export class Orchestrator {
       if (l.asked) {
         // 「총괄이 권한 요청 판단」을 켠 조직: 명령 승인·임시 권한은 먼저 총괄에게(위험 명령은 늘 사람 · 5분 안에 못 하면 사람)
         const a = l.asked;
-        const permitsOn = !!store.getOrg(after.org_id ?? 'o-default')?.po_permits;
-        // 슈퍼 권한일 때 승인으로 오는 것은 돈이 오가는 일뿐 → 늘 사람
+        // 조직 설정 또는 슈퍼 권한이 켜진 동안(poPermitsOn) — 슈퍼 권한이 자동 허용하지 못한 것 중 총괄이 판단할 수 있는 것은 총괄에게
+        const permitsOn = poPermitsOn(store, after.org_id);
+        // 슈퍼 권한일 때 승인으로 오는 돈이 오가는 일 → 늘 사람 · 그 밖은 하드 차단 판정(비밀값·운영·되돌리기 어려운 일은 사람)
         const superOn = !!superOf(store, after.org_id);
-        const hard = superOn && a.kind ? '하드 차단: 돈이 오가는 일(슈퍼 권한에서도 사람)' : a.kind && permitsOn ? await this.permitHard(after, a.kind, a.command, a.tools) : null;
+        const money = superOn && a.kind === 'approval' && isMoneyText(a.command ?? '');
+        const hard = money ? '하드 차단: 돈이 오가는 일(슈퍼 권한에서도 사람)' : a.kind && permitsOn ? await this.permitHard(after, a.kind, a.command, a.tools) : null;
         const poReview = !!a.kind && !hard && permitsOn;
         // 사람에게 가는 이유(총괄 도구·사건에 그대로 보인다)
         const block = !a.kind || poReview ? null : hard ? { code: 'hard', detail: hard } : { code: 'off', detail: '옵션 꺼짐(조직 설정 「총괄이 권한 요청 판단」)' };
@@ -973,7 +975,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (!q || (q.kind !== 'approval' && q.kind !== 'tools')) return '처리할 수 없다 — 이미 사람이 답했거나 끝났다(이 팀에 기다리는 권한 요청이 없다).';
     if (!q.po_review) {
       // 요청 때 옵션이 꺼져 있었는데 지금은 켜졌으면 다시 판정해 총괄이 처리한다
-      const nowOn = !!store.getOrg(team.org_id ?? 'o-default')?.po_permits;
+      const nowOn = poPermitsOn(store, team.org_id);
       const again = q.po_block?.code === 'off' && nowOn ? await this.permitHard(team, q.kind, q.command, q.tools) : 'x';
       if (again !== null) {
         const why = q.po_block?.code === 'off' ? (nowOn ? `하드 차단 — ${again}` : '옵션 꺼짐(조직 설정 「총괄이 권한 요청 판단」)') : q.po_block?.code === 'timeout' ? '시간 초과(총괄이 5분 안에 판단하지 못해 사람에게 넘어감)' : q.po_block?.detail ?? '사람에게 넘어감';
