@@ -15,6 +15,7 @@ import { parseJson, truncate } from '../util.ts';
 import { forAgent } from '../uploads.ts';
 import { poPrompt } from '../agents/prompts.ts';
 import { TurnHandle } from '../agents/runner.ts';
+import { agentPhase } from '../agents/phase.ts';
 import type { MemberPick, Priority, TemplateRole } from '../../shared/types.ts';
 import { cpus, loadavg } from 'node:os';
 import { CpuMeter, cwdsOf, diagnose, listProcDetails, memPercent } from './resources.ts';
@@ -125,7 +126,7 @@ export class PoAgent {
     if (!this.busy || !this.busySince) return null;
     const agent = this.deps.store.poAgent(this.orgId);
     const steps = agent ? turnSteps(this.deps.store, agent.id, this.busySince) : [];
-    return { since: this.busySince, progress: this.progress, step: agent?.current_step ?? null, steps: steps.slice(-20), total: steps.length };
+    return { since: this.busySince, phase: agent ? agentPhase(agent.id) : null, progress: this.progress, step: agent?.current_step ?? null, steps: steps.slice(-20), total: steps.length };
   }
 
   /** 끝난 턴의 행동 요약(도구를 하나도 안 썼으면 없음) */

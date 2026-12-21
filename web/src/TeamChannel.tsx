@@ -146,7 +146,7 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
         </div>
         <NewBelow show={sb.newBelow} onClick={sb.jump} />
         </div>
-        {tm.state === 'running' && <TeamDock note={tm.busy_note} />}
+        {tm.state === 'running' && <TeamDock note={tm.busy_note} phase={tm.busy_phase} approvals={(snap.mcpApprovals ?? []).filter((x) => x.team_id === tm.id)} />}
         {asking && (
           <div className={`tc-ask${approval ? ' approval' : ''}`}>
             <div className="tc-ask-h">{approval ? t('명령 승인 요청') : t('PM 질문')} · {hhmm(tm.question!.asked_at)} · {t('답하면 바로 다시 일합니다')}</div>

@@ -10,6 +10,7 @@ import { matchesAny, truncate } from '../util.ts';
 import { checkBash, checkWritePath, describeTool, isHeavy, WRITE_TOOLS } from './guard.ts';
 import type { HeavySlots } from '../po/slots.ts';
 import type { Priority, Provider, ToolPreset } from '../../shared/types.ts';
+import { agentPhase, setPhase } from './phase.ts';
 import { runCodexTurn } from './codex.ts';
 
 import { localClaudeBin } from '../mcp/claudeai.ts';
@@ -207,8 +208,10 @@ export class AgentRunner {
       // 내장 Artifact 도구는 승인 카드를 거치지 않는다 → 늘 거절(아티팩트 읽기·고치기·게시는 mcp__claude-artifacts__* 로 · 쓰기는 승인 카드).
       // 도구 목록·거절 규칙에서 빼면 CLI 가 claude-artifacts 연결까지 붙이지 않아(artifact_tool_denied) 여기서 막는다.
       if (tool === 'Artifact') return deny('내장 Artifact 도구는 쓰지 않는다. 아티팩트는 mcp__claude-artifacts__* 도구로 읽고 고친다(고치기·게시는 사람 승인 카드를 거친다).');
+      const main = !(input as { agent_type?: string }).agent_type;
       if (spec.mcpGate && tool.startsWith('mcp__') && !tool.startsWith('mcp__hivelane__')) {
         store.updateAgent(owner, { state: 'busy', current_step: describeTool(tool, input.tool_input) });
+        if (main) setPhase(spec.agent.id, 'gate', describeTool(tool, input.tool_input));
         const g = await spec.mcpGate(tool, input.tool_input, AbortSignal.any([signal, handle.abort.signal])).catch((e: unknown) => ({ allow: false as const, reason: e instanceof Error ? e.message : String(e) }));
         if (!g.allow) return deny(g.reason);
         if (handle.pauseRequested) return deny('팀이 일시정지되었습니다.');
@@ -228,6 +231,7 @@ export class AgentRunner {
           if (note) inp.prompt = `${inp.prompt}\n${note}`;
         }
         store.updateAgent(owner, { state: 'busy', current_step: describeTool(tool, inp) });
+        if (main) setPhase(spec.agent.id, 'tool', describeTool(tool, inp));
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: inp } };
       }
       if (tool in WRITE_TOOLS) {
@@ -248,6 +252,7 @@ export class AgentRunner {
         if (isHeavy(cmd, spec.heavyPatterns ?? [])) {
           const started = Date.now();
           store.updateAgent(owner, { current_step: st('무거운 명령 대기 ({n}번째)', { n: this.deps.slots.waitingPosition(teamId ?? '') || '…' }), state: 'busy' });
+          if (main) setPhase(spec.agent.id, 'heavy', truncate(cmd, 120), this.deps.slots.waitingPosition(teamId ?? '') || null);
           store.addAgentEvent({ agent_id: owner, team_id: teamId, kind: 'wait', name: 'Bash', body: st('무거운 명령 자리 대기: {cmd}', { cmd: truncate(cmd, 120) }) });
           try {
             const release = await this.deps.slots.acquire(teamId ?? 'po', spec.priority ?? 'normal', !!spec.standing, AbortSignal.any([signal, handle.abort.signal]));
@@ -263,6 +268,7 @@ export class AgentRunner {
         }
       }
       store.updateAgent(owner, { state: 'busy', current_step: describeTool(tool, input.tool_input) });
+      if (main) setPhase(spec.agent.id, 'tool', describeTool(tool, input.tool_input));
       if (team) store.touchTeam(team.id);
       // 사람 지시는 PM(메인 스레드)에게만 끼워 넣는다. 서브에이전트가 가져가면 PM 이 못 본다.
       const inj = (input as { agent_type?: string }).agent_type ? null : spec.injectContext?.();
@@ -281,6 +287,8 @@ export class AgentRunner {
       const rel = handle.releases.get(id);
       if (rel) { rel(); handle.releases.delete(id); }
       store.endRun(id, input.hook_event_name === 'PostToolUseFailure' ? 'error' : 'ok');
+      // 도구가 끝나면 다음 단계는 모델 차례(생각·글 쓰기)
+      if (!(input as { agent_type?: string }).agent_type) setPhase(spec.agent.id, 'model');
       const tool = (input as { tool_name?: string }).tool_name ?? '';
       if (spec.mcpAfter && tool.startsWith('mcp__') && !tool.startsWith('mcp__hivelane__')) {
         const resp = (input as { tool_response?: unknown; error?: unknown }).tool_response ?? (input as { error?: unknown }).error;
@@ -348,6 +356,7 @@ export class AgentRunner {
     if (spec.claudeArtifacts) { const bin = localClaudeBin(); if (bin) options.pathToClaudeCodeExecutable = bin; }
 
     store.updateAgent(spec.agent.id, { state: 'busy', current_step: st('생각 중') });
+    setPhase(spec.agent.id, 'model');
     const result: TurnResult = { ok: false, subtype: 'unknown', text: '', costUsd: 0, sessionId: spec.resume ?? null, interrupted: false, error: null, contextTokens: 0 };
     let lastText = '';
     try {
@@ -365,11 +374,15 @@ export class AgentRunner {
       handle.q = q;
       handle.closeInput = input.close;
       for await (const m of q) {
-        if (m.type === 'system' && (m as { subtype?: string }).subtype === 'background_tasks_changed') background = ((m as { tasks?: unknown[] }).tasks ?? []).length;
+        if (m.type === 'system' && (m as { subtype?: string }).subtype === 'background_tasks_changed') {
+          background = ((m as { tasks?: unknown[] }).tasks ?? []).length;
+          if (agentPhase(spec.agent.id)?.kind === 'background') setPhase(spec.agent.id, background > 0 ? 'background' : 'model', null, background || null);
+        }
         this.onMessage(m, spec, { toolOwner, agentTaskUse, subByType, subLabel, teamId, result, setLastText: (t) => { lastText = t; } });
         if (m.type === 'result') {
           if (background > 0 && !handle.interrupted && !handle.pauseRequested && !handle.abort.signal.aborted) {
             store.updateAgent(spec.agent.id, { state: 'busy', current_step: st('백그라운드 작업 {n}개 끝나기를 기다림', { n: background }) });
+            setPhase(spec.agent.id, 'background', null, background);
             store.addAgentEvent({ agent_id: spec.agent.id, team_id: teamId, kind: 'wait', body: st('백그라운드 작업 {n}개 끝나기를 기다림 — 끝나면 이어서 진행', { n: background }) });
           } else input.close();
         }
@@ -380,6 +393,7 @@ export class AgentRunner {
       result.subtype = handle.interrupted ? 'interrupted' : 'exception';
       log.warn(`턴 예외 (${spec.agent.role_key}${teamId ? ' · ' + teamId : ''})`, result.error);
     } finally {
+      setPhase(spec.agent.id, null);
       handle.done = true;
       handle.releaseAll();
       handle.q = null;

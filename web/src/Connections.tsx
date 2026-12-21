@@ -452,5 +452,5 @@ export function ApprovalBatch({ list: all0 }: { list: McpApprovalView[] }) {
 export function McpActionButton({ href, label }: { href: string; label: string }) {
   const [, id, choice] = href.slice('action:'.length).split(':');
   const [done, setDone] = useState(false);
-  return <button type="button" className={`btn${choice === 'once' || choice === 'allow' ? ' primary' : ''}`} disabled={done} onClick={() => void act(async () => { await api(`/api/mcp/approvals/${id}`, 'POST', { choice }); setDone(true); }).catch(() => toast(t('이미 답했거나 없는 승인입니다'), 'info'))}>{label}</button>;
+  return <button type="button" data-mcp={id} className={`btn${choice === 'once' || choice === 'allow' ? ' primary' : ''}`} disabled={done} onClick={() => void act(async () => { await api(`/api/mcp/approvals/${id}`, 'POST', { choice }); setDone(true); }).catch(() => toast(t('이미 답했거나 없는 승인입니다'), 'info'))}>{label}</button>;
 }

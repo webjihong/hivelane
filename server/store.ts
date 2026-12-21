@@ -1,4 +1,5 @@
 import { systemLang } from './i18n.ts';
+import { agentPhase } from './agents/phase.ts';
 import { leadOwned } from './notify/route.ts';
 import { jobSpent, progressView } from './progress.ts';
 import { riskAreas, seedRoles } from './teams/roles.ts';
@@ -763,6 +764,7 @@ export class Store {
       last_check_at: t.last_check_at, last_check_ok: t.last_check_ok == null ? null : !!t.last_check_ok, readable_team_ids: parseJson<string[]>(t.readable_team_ids, []), agents,
       template_id: t.lifetime === 'standing' ? this.getKv<string | null>(`standing_tpl:${t.id}`, null) : task?.template_id ?? null,
       busy_note: busy ? `${busy.role_name}: ${busy.current_step}` : null,
+      busy_phase: (() => { const pm = agents.find((a) => a.role_key === 'pm'); return pm ? agentPhase(pm.id) : null; })(),
       wip: this.getWip(t.id),
       compose_reason: this.getKv<{ reason?: string | null } | null>(`compose:${t.id}`, null)?.reason ?? null,
       work_type: (this.getKv<{ work_type?: string | null } | null>(`compose:${t.id}`, null)?.work_type as TeamView['work_type']) ?? null,

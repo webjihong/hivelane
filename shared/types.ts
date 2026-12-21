@@ -272,6 +272,8 @@ export interface TeamView {
   template_id: string | null;
   agents: AgentView[];
   busy_note: string | null;
+  /** PM 의 지금 상태(새 서버 · API 14+) */
+  busy_phase?: AgentPhase | null;
   /** 팀 구성 이유(총괄이 역할을 조립할 때 쓴 것) */
   compose_reason?: string | null;
   /** 작업 종류 */
@@ -629,8 +631,16 @@ export interface PoQueueView {
   /** 최근 취소한 메시지 id(대화에 「취소됨」 표시) */
   cancelled: number[];
 }
+/**
+ * 지금 무엇을 기다리는가(화면 「생각 중」 한 줄) — 실행기가 메인 세션 기준으로 기록한다.
+ * tool 도구 실행 중 · model 모델 응답 대기(도구 사이 생각·글 쓰기) · heavy 무거운 명령 자리 대기 ·
+ * background 백그라운드 작업 끝나기 대기 · gate 외부 연결 허락 확인 중(카드가 뜨면 화면이 카드 요약을 보여 준다)
+ */
+export interface AgentPhase { kind: 'tool' | 'model' | 'heavy' | 'background' | 'gate'; since: string; detail?: string | null; n?: number | null }
 export interface PoActivity {
   since: string;
+  /** 지금 상태(새 서버 · API 14+) */
+  phase?: AgentPhase | null;
   /** 총괄이 report_progress 로 알린 것 */
   progress: { doing: string; eta_min: number | null; at: string } | null;
   /** 지금 단계 글(도구 호출 기록) */

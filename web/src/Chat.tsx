@@ -241,7 +241,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
       <NewBelow show={sb.newBelow} onClick={sb.jump} />
       </div>
       {/* 입력창 바로 위 고정 영역: 가운데 알약(생각 중 · 지금 하는 일 · 행동/대기/감시) — 대화 스크롤과 무관하게 늘 보임 */}
-      <Safe what={t('생각 중 카드')}><PoDock busy={snap.poBusy} activity={apiAtLeast(snap, 2) ? snap.poByOrg?.[org]?.activity ?? null : null} queue={queue} watches={snap.poByOrg?.[org]?.watches} /></Safe>
+      <Safe what={t('생각 중 카드')}><PoDock busy={snap.poBusy} activity={apiAtLeast(snap, 2) ? snap.poByOrg?.[org]?.activity ?? null : null} queue={queue} watches={snap.poByOrg?.[org]?.watches} approvals={(snap.mcpApprovals ?? []).filter((x) => x.who === 'po' && x.org_id === org)} /></Safe>
       <div className={`chat-f${snap.poBusy && dockStyle() === 'a' ? ' working' : ''}`}>
         <div className="hints">{HINTS.map((h) => <button key={h} className="hint" type="button" disabled={sending} onClick={() => void send(h)}>{h}</button>)}</div>
         <ChatInput typeTarget draftKey={poDraftKey(org)} placeholder={t('총괄에게 지시하거나 질문하기')} label={t('총괄에게 보낼 메시지')} onSend={sendText} modes working={snap.poBusy} onCancel={() => act(() => api('/api/po/cancel', 'POST', {}), t('PO 응답을 취소했습니다'))} />

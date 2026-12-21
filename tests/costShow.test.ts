@@ -49,14 +49,14 @@ describe('비용 표시 — 화면', () => {
 });
 
 describe('고정 영역 — 0개 항목은 링크·펼침 없음', () => {
-  it('행동 0개(새 차례 직후)면 「행동」 링크가 없고, 생기면 꺾쇠·툴팁·aria-expanded 가 있는 링크', () => {
+  it('행동 0개(새 차례 직후)면 「행동」 링크가 없고, 생기면 꺾쇠·툴팁·aria-expanded 가 있는 링크 · 기본 펼침(행동 카드가 바로 보임)', () => {
     const since = new Date().toISOString();
     const empty = renderToString(createElement(D.PoDock, { busy: true, activity: { since, progress: null, step: null, steps: [], total: 0 } }));
     expect(empty).not.toContain('dk-link');
     const one = renderToString(createElement(D.PoDock, { busy: true, activity: { since, progress: null, step: null, steps: [{ tool: 'Read', at: since, end: null, ok: null, title: 'a.ts 읽기' }], total: 1 } }));
     expect(one).toContain('dk-link');
-    expect(one).toContain('aria-expanded="false"');
-    expect(one).toContain('▾');
+    expect(one).toContain('aria-expanded="true"');
+    expect(one).toContain('▴'); expect(one).toContain('dk-split'); expect(one).toContain('dk-st-tool');
     // 대기열이 0 이면 대기 링크 없음 · 아무 상태도 없으면 고정 영역 자체가 없음
     expect(renderToString(createElement(D.PoDock, { busy: false, activity: null, queue: { items: [], resume: null, cancelled: [] }, watches: [] }))).toBe('');
   });
