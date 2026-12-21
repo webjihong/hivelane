@@ -108,7 +108,7 @@ describe('종료 확인 대기 중 총괄 지시', () => {
     const team = env.orch.createFromProposal(env.propose().id);
     await env.orch.start(team.id); await env.orch.idle();
     expect(env.store.getTeam(team.id)!.state).toBe('waiting_human');
-    expect(env.po.tools().sendToTeam(team.id, '테스트 하나 더 추가해')).toContain('다시 일한다');
+    expect(await env.po.tools().sendToTeam(team.id, '테스트 하나 더 추가해')).toContain('다시 일한다');
     await env.orch.idle();
     expect(prompts.length).toBe(2);
     expect(prompts[1]).toContain('총괄 직접 지시: 테스트 하나 더 추가해');
@@ -135,7 +135,7 @@ describe('PM 질문 대기 중 총괄 지시·재개', () => {
     expect(res).toContain('재개하지 못했다');
     expect(res).toContain('send_to_team');
     // 총괄 지시 한 번 → 질문 카드 답변됨(question 비움) + running → PM 이 그 답으로 이어서 일함
-    expect(env.po.tools().sendToTeam(team.id, 'paid 기준으로 해')).toContain('질문의 답으로 전달');
+    expect(await env.po.tools().sendToTeam(team.id, 'paid 기준으로 해')).toContain('질문의 답으로 전달');
     expect(env.store.getTeam(team.id)!.question).toBeNull();
     expect(['running', 'waiting_human']).toContain(env.store.getTeam(team.id)!.state);
     await env.orch.idle();
@@ -150,8 +150,77 @@ describe('PM 질문 대기 중 총괄 지시·재개', () => {
     const team = env.orch.createFromProposal(env.propose().id);
     await env.orch.start(team.id); await env.orch.idle();
     env.store.updateTeam(team.id, { question: JSON.stringify({ text: '예산 상한', options: ['+50%', '여기서 마무리'], kind: 'budget' }) });
-    expect(env.po.tools().sendToTeam(team.id, '계속해')).toContain('사람만 답할 수 있는 질문');
+    expect(await env.po.tools().sendToTeam(team.id, '계속해')).toContain('사람만 답할 수 있는 질문');
     expect(env.store.getTeam(team.id)!.state).toBe('waiting_human');
     expect(await env.po.tools().resumeTeam(team.id)).toContain('재개하지 못했다');
+  });
+});
+
+describe('총괄이 끝난 업무 팀 다시 살리기(reopen_team · send_to_team as:reopen)', () => {
+  it('작업종료된 팀 → reopen_team(지시 포함) → 같은 PM 세션·작업 폴더로 이어서 일함 · 종료 조건·회신 연결 초기화 · 대화 한 줄', async () => {
+    const prompts: { prompt: string; resume: string | null }[] = [];
+    const env = setup(async (spec) => {
+      prompts.push({ prompt: spec.prompt, resume: spec.resume ?? null });
+      if (prompts.length === 1) writeFileSync(join(spec.cwd, 'app', 'index.js'), 'export const add = (a, b) => a + b; // fixed\n');
+      (spec.toolsImpl as TeamTools).report('done', prompts.length === 1 ? '1차 끝' : '2차 끝');
+      return { sessionId: 'sess-1' };
+    });
+    const team = env.orch.createFromProposal(env.propose().id);
+    await env.orch.start(team.id); await env.orch.idle();
+    env.orch.finalizeTask(team.id);
+    const wt = env.store.getTeam(team.id)!.worktree_path!;
+    env.store.setKv(`finishcond:${team.id}`, { text: '예전 조건', quote: 'x', at: '' });
+    env.store.setKv(`xorg:team:${team.id}`, { from: 'o-other' });
+    // 기본 send_to_team 은 거부하되 안내
+    const refused = await env.po.tools().sendToTeam(team.id, '하나 더');
+    expect(refused).toContain('reopen_team');
+    expect(env.store.getTeam(team.id)!.state).toBe('done');
+
+    const r = await env.po.tools().reopenTeam(team.id, '같은 화면에 버튼 하나 더 필요', '버튼도 고쳐 줘');
+    expect(r).toContain('지시를 전했다');
+    await env.orch.idle();
+    expect(prompts.length).toBe(2);
+    expect(prompts[1]!.prompt).toContain('버튼도 고쳐 줘');
+    expect(prompts[1]!.resume).toBe('sess-1'); // 같은 PM 대화
+    const t = env.store.getTeam(team.id)!;
+    expect(t.worktree_path).toBe(wt);
+    expect(readFileSync(join(wt, 'app', 'index.js'), 'utf8')).toContain('fixed');
+    expect(JSON.parse(t.question!).kind).toBe('close'); // 끝나면 다시 종료 확인
+    expect(env.store.getKv(`finishcond:${team.id}`, null)).toBeNull();
+    expect(env.store.getKv(`xorg:team:${team.id}`, null)).toBeNull();
+    expect(env.store.chat(50).some((c) => c.body.includes('업무팀 복귀(총괄)'))).toBe(true);
+    expect(env.store.teamDetail(team.id)!.decisions.some((d) => d.action === 'reopen' && d.actor === 'agent')).toBe(true);
+    // 진행률·실측은 새 일로 다시 시작(지난 일과 섞이지 않음)
+    expect((env.store.db.prepare('SELECT title FROM team_progress WHERE team_id = ?').get(team.id) as { title: string }).title).toContain('버튼도 고쳐 줘');
+  });
+
+  it('worktree 가 지워진 끝난 팀은 브랜치로 복원 · send_to_team as:reopen 으로 한 번에', async () => {
+    let n = 0;
+    const env = setup(async (spec) => { n++; (spec.toolsImpl as TeamTools).report('done', `끝 ${n}`); });
+    const team = env.orch.createFromProposal(env.propose().id);
+    await env.orch.start(team.id); await env.orch.idle();
+    env.orch.finalizeTask(team.id);
+    const { rmSync } = await import('node:fs');
+    rmSync(env.store.getTeam(team.id)!.worktree_path!, { recursive: true, force: true });
+    expect(await env.po.tools().sendToTeam(team.id, '이어서 해', 'reopen')).toContain('복귀');
+    const back = env.store.getTeam(team.id)!;
+    expect(back.worktree_path && existsSync(back.worktree_path)).toBe(true);
+    await env.orch.idle();
+    expect(n).toBe(2);
+  });
+
+  it('보관된 팀·직속 팀·끝나지 않은 팀은 거부', async () => {
+    const env = setup(async (spec) => { (spec.toolsImpl as TeamTools).report('done', '끝'); });
+    const team = env.orch.createFromProposal(env.propose().id);
+    await env.orch.start(team.id); await env.orch.idle();
+    expect(await env.po.tools().reopenTeam(team.id, '이유')).toContain('끝난 팀이 아니다');
+    env.orch.finalizeTask(team.id);
+    await env.orch.closeTask(team.id, '사용자', '보관');
+    expect(await env.po.tools().reopenTeam(team.id, '이유')).toContain('보관');
+    expect(await env.po.tools().sendToTeam(team.id, 'x', 'reopen')).toContain('보관');
+    expect(env.store.getTeam(team.id)!.state).toBe('archived');
+    const s = env.orch.createStanding({ name: '직속', project_id: null, template_id: null, brief: 'x' });
+    env.store.updateTeam(s.id, { state: 'archived' });
+    expect(await env.po.tools().reopenTeam(s.id, '이유')).toContain('직속');
   });
 });

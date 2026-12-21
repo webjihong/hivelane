@@ -27,7 +27,7 @@ import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG, pickTemplate, sizeOf } fro
 import { assemble, checkTeam, compositionStats, listRoles, maxMembers, riskAreas, workTypeStats } from '../teams/roles.ts';
 import { compositionLabel, defaultPicks, typeMismatch, WORK_TYPE_LABEL, type WorkType } from '../../shared/roles.ts';
 import { poPermitsOn } from '../teams/superPerm.ts';
-import { linkProposal, linkTeam, type XorgLink } from '../xorg.ts';
+import { linkProposal, linkTeam, unlinkTeam, type XorgLink } from '../xorg.ts';
 import { clearFallback, leadNotify } from '../notify/route.ts';
 import { CHOICE_LABEL, choicesFor, type McpApprovals, type McpRegistry, type SessionMcp } from '../mcp/index.ts';
 import { estimateBasis, progressView } from '../progress.ts';
@@ -84,7 +84,9 @@ export interface PoTools {
   terminalList(): string; terminalRead(id: string, lines?: number): string; terminalCheck(target: string, command: string): Promise<string>; terminalType(id: string, text: string): string; terminalRun(target: string, command: string, reason: string, timeoutSec?: number, detach?: boolean): Promise<string>; watch(spec: WatchSpec): string; watchCancel(id: string): string;
   gitCleanup(p: { project: string; ids: string[]; discard_changes?: boolean; reason: string }): Promise<string>;
   finishTeam(teamId: string): string; setFinishCondition(teamId: string, condition: string, quote: string): string;
-  sendToTeam(teamId: string, msg: string, as?: 'answer' | 'instruction'): string; approvePermission(teamId: string, reason: string, scope: 'once' | 'task'): Promise<string>; denyPermission(teamId: string, reason: string): Promise<string>; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; reportProgress(doing: string, etaMin?: number | null): string; archiveTeam(teamId: string, reason: string): Promise<string>;
+  sendToTeam(teamId: string, msg: string, as?: 'answer' | 'instruction' | 'reopen'): Promise<string> | string;
+  /** 끝난 업무 팀(작업종료·실패)을 다시 살린다(화면 「업무팀으로 복귀」와 같은 경로) · message 가 있으면 바로 새 지시 */
+  reopenTeam(teamId: string, reason: string, message?: string): Promise<string>; approvePermission(teamId: string, reason: string, scope: 'once' | 'task'): Promise<string>; denyPermission(teamId: string, reason: string): Promise<string>; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; reportProgress(doing: string, etaMin?: number | null): string; archiveTeam(teamId: string, reason: string): Promise<string>;
 }
 
 export class PoAgent {
@@ -743,11 +745,37 @@ ${chat}
         this.chat({ role: 'po', body: st('「{name}」 팀을 넓히자고 제안합니다: {reason}', { name: t.name, reason: truncate(reason, 300) }), proposal_id: pr.id, team_id: teamId });
         return `확장 카드 ${pr.id} 를 올렸다(${label}). 사용자가 승인하면 같은 팀에 더해진다.`;
       },
-      sendToTeam: (teamId, msg, as) => {
+      reopenTeam: async (teamId, reason, msg) => {
         if (!this.own(teamId)) return store.getTeam(teamId) ? OTHER : '없는 팀이다.';
+        const t = store.getTeam(teamId)!;
+        if (t.lifetime !== 'task') return '직속 팀은 복귀 대상이 아니다(직속 팀은 send_to_team 으로 바로 지시한다).';
+        if (t.state === 'archived') return '보관(정리)된 팀이라 총괄이 살리지 않는다. 필요하면 사용자에게 끝난 팀 화면의 「업무팀으로 복귀」를 부탁하거나 새 팀을 제안한다.';
+        if (!['done', 'failed'].includes(t.state)) return `끝난 팀이 아니다(지금 상태 ${t.state}). send_to_team 으로 지시한다.`;
+        let r: { patch: 'none' | 'applied' | 'failed' };
+        try { r = await orch.reopenTask(teamId, '총괄'); } catch (e) { return `복귀하지 못했다: ${e instanceof Error ? e.message : String(e)}`; }
+        // 예전 일의 종료 조건은 버린다 · 회신 연결은 지금 요청 기준(다른 조직 요청 턴이면 그 조직, 아니면 끊음)
+        store.setKv(`finishcond:${teamId}`, null);
+        if (this.fwd?.from) linkTeam(store, teamId, this.fwd); else unlinkTeam(store, teamId);
+        store.addDecision(teamId, 'agent', 'reopen_reason', st('총괄 복귀 이유: {reason}', { reason: truncate(reason, 300) }));
+        // 사용자 화면에는 대화 한 줄만(알림 소음 없이)
+        this.chat({ role: 'event', tone: 'info', body: st('「{name}」 업무팀 복귀(총괄) · {reason}', { name: t.name, reason: truncate(reason, 160) }), team_id: teamId });
+        const patchNote = r.patch === 'applied' ? ' 정리 때 보관한 변경도 되살렸다.' : r.patch === 'failed' ? ' 보관한 변경은 자동으로 못 되살렸다(팀이 브랜치에서 이어 간다).' : '';
+        if (!msg?.trim()) return `팀을 복귀시켰다(같은 PM 대화·작업 폴더).${patchNote} 이어서 할 일을 send_to_team 으로 전한다.`;
+        try { orch.message(teamId, msg, 'po'); } catch (e) { return `복귀는 했지만 지시를 못 전했다: ${e instanceof Error ? e.message : String(e)}`; }
+        return `팀을 복귀시키고 지시를 전했다. 같은 PM 대화·작업 폴더로 이어서 일한다.${patchNote}`;
+      },
+      sendToTeam: async (teamId, msg, as) => {
+        if (!this.own(teamId)) return store.getTeam(teamId) ? OTHER : '없는 팀이다.';
+        const ended = store.getTeam(teamId)!;
+        if (['done', 'failed', 'archived'].includes(ended.state)) {
+          if (as === 'reopen') return this.tools().reopenTeam(teamId, '끝난 팀에 이어서 지시', msg);
+          return ended.lifetime === 'task' && ended.state !== 'archived'
+            ? '끝난 업무 팀이라 지금은 전하지 않았다. 이어서 시키려면 reopen_team(team_id, reason, message) 또는 send_to_team(as: \'reopen\') 으로 다시 살린 뒤 전한다(같은 PM 대화·작업 폴더 유지).'
+            : '끝난 팀이라 전할 수 없다(보관·직속 팀은 복귀 대상 아님).';
+        }
         const before = store.getTeam(teamId)!;
         if (this.fwd?.from) linkTeam(store, teamId, this.fwd); // 다른 조직 요청 → 결과 자동 회신
-        const r = orch.message(teamId, msg, 'po', as);
+        const r = orch.message(teamId, msg, 'po', as === 'reopen' ? undefined : as);
         const asking = before.state === 'waiting_human' && !!before.question && (!parseJson<{ kind?: string } | null>(before.question, null)?.kind || parseJson<{ kind?: string } | null>(before.question, null)?.kind === 'ask');
         if (r === 'delivered') return asking ? (as === 'instruction' ? '새 지시로 전달했고 팀이 다시 일한다(팀의 질문은 답하지 않은 채 그대로 남겼다).' : '팀이 올린 질문의 답으로 전달했고 팀이 다시 일한다(새 지시였다면 as: \'instruction\' 으로 보내야 질문이 그대로 남는다).') : before.state === 'waiting_human' ? '전달했고 팀이 다시 일한다.' : '전달했다.';
         if (before.state === 'waiting_human') return '전달만 해 두었다. 이 팀은 사람만 답할 수 있는 질문(예산·명령 승인·임시 권한)을 기다리고 있어, 사용자가 팀 채널 질문 카드에서 답해야 진행된다. 사용자에게 그렇게 알려라.';
@@ -785,7 +813,7 @@ ${chat}
   }
 }
 
-const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_roles', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'expand_team', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'terminal_run', 'watch', 'watch_cancel', 'forward_to_org', 'finish_team', 'set_finish_condition'].map((n) => `mcp__hivelane__${n}`);
+const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_roles', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'reopen_team', 'expand_team', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'terminal_run', 'watch', 'watch_cancel', 'forward_to_org', 'finish_team', 'set_finish_condition'].map((n) => `mcp__hivelane__${n}`);
 
 /** 총괄의 Bash 는 진단·조회용. 프로세스 종료·시스템 변경은 사람 몫. */
 /** 총괄은 어느 브랜치든 PR 만들기·병합·고치기·닫기를 할 수 있다. 저장소·릴리스 만들기·지우기는 계속 막는다 */
@@ -848,7 +876,10 @@ function poMcpServer(impl: PoTools) {
       async (a) => text(await impl.endStanding(a.team_id, a.reason))),
     T('finish_team', '완료를 보고한 업무 팀을 「업무팀 작업종료」로 끝난 팀에 보낸다. 사용자가 이번 대화에서 종료하라고 했을 때만(worktree·브랜치는 남아 다시 복귀 가능)', { team_id: z.string() }, async (a) => text(impl.finishTeam(a.team_id))),
     T('set_finish_condition', '사용자가 이번 대화에서 「~하면 종료해」처럼 미리 말했을 때: 그 팀이 완료 보고를 하면 자동 종료할 조건을 기록한다. condition = 조건 요약(예: dev 에 올리고 인계 문서까지 끝나면), quote = 사용자 원문 그대로(일부). 완료 보고가 오면 조건 충족을 보고 내용으로 판단해 finish_team', { team_id: z.string(), condition: z.string().min(3).max(300), quote: z.string().min(3).max(500) }, async (a) => text(impl.setFinishCondition(a.team_id, a.condition, a.quote))),
-    T('send_to_team', '팀 PM 에게 말을 전한다. 팀이 질문(ask_human)에 대한 답을 기다리는 중이면 as 로 밝힌다: answer = 그 질문의 답(기본) · instruction = 질문과 별개의 새 지시(질문은 답하지 않은 채 그대로 남는다). 질문의 답인지 애매하면 instruction 으로 보내고 메시지에 이유를 적는다', { team_id: z.string(), message: z.string(), as: z.enum(['answer', 'instruction']).optional() }, async (a) => text(impl.sendToTeam(a.team_id, a.message, a.as))),
+    T('send_to_team', '팀 PM 에게 말을 전한다. 팀이 질문(ask_human)에 대한 답을 기다리는 중이면 as 로 밝힌다: answer = 그 질문의 답(기본) · instruction = 질문과 별개의 새 지시(질문은 답하지 않은 채 그대로 남는다). 질문의 답인지 애매하면 instruction 으로 보내고 메시지에 이유를 적는다', { team_id: z.string(), message: z.string(), as: z.enum(['answer', 'instruction', 'reopen']).optional().describe('reopen = 끝난 업무 팀이면 다시 살린 뒤 전한다') }, async (a) => text(await impl.sendToTeam(a.team_id, a.message, a.as))),
+    T('reopen_team', '끝난 업무 팀(작업종료·실패)을 다시 살려 이어서 일을 시킨다 — 같은 PM 대화·작업 폴더(정리됐으면 브랜치·보관 패치로 복원). 같은 구성으로 새 팀을 만드는 것보다 먼저. 보관(정리)된 팀·직속 팀·다른 조직 팀은 안 됨. message 를 주면 바로 새 지시로 전한다', {
+      team_id: z.string(), reason: z.string().min(3).max(500).describe('왜 다시 살리는지(대화에 한 줄로 보임)'), message: z.string().max(20000).optional().describe('바로 전할 새 지시'),
+    }, async (a) => text(await impl.reopenTeam(a.team_id, a.reason, a.message))),
     T('expand_team', '1인 팀(PM 없음)을 넓힌다: PM·QA 등을 같은 팀·같은 작업 폴더에 더하고, 지금 세션이 PM 이 되어 맥락을 잇는다. 「[사건] 팀 확장 요청」을 받았거나 1인 팀 일이 커졌을 때. 조직이 「총괄이 권한 요청 판단」을 켰으면 바로, 아니면 사용자 확장 카드. 근거 필수', {
       team_id: z.string(), members: z.array(memberSchema).max(12).default([]).describe('더한 뒤 전체 구성 [{role,count}] — 비우면 PM+개발+QA. pm 은 자동 포함'), reason: z.string().min(5).max(1000).describe('왜 넓히는지(카드에 보임)'),
     }, async (a) => text(impl.expandTeam(a.team_id, a.members, a.reason))),

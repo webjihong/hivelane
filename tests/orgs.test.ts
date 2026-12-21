@@ -108,7 +108,7 @@ describe('조직 — 총괄 범위', () => {
     expect(b.listProjects()).not.toContain('lamb-platform');
     expect(b.listTeams()).toContain(art.id);
     expect(b.listTeams()).not.toContain(infra.id);
-    expect(b.sendToTeam(infra.id, 'hi')).toContain('다른 조직');
+    expect(await b.sendToTeam(infra.id, 'hi')).toContain('다른 조직');
     expect(b.getTaskStatus(infra.id)).toContain('다른 조직');
     expect(b.recall('planet-driller-팀구성-아트방침')).toContain('도트');
     expect(b.recall('cpu-메모리-원인-찾기')).toContain('top');

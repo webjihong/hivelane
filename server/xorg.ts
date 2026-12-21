@@ -24,6 +24,8 @@ const propKey = (id: string) => `xorg:proposal:${id}`;
 const PENDING = 'xorg:pending_restart';
 
 export function linkTeam(store: Store, teamId: string, link: XorgLink): void { store.setKv(teamKey(teamId), link); }
+/** 회신 연결 끊기(끝난 팀을 이 조직 일로 다시 살릴 때 — 예전 요청 조직에 새 결과가 가지 않게) */
+export function unlinkTeam(store: Store, teamId: string): void { store.setKv(teamKey(teamId), null); }
 export function linkProposal(store: Store, proposalId: string, link: XorgLink): void { store.setKv(propKey(proposalId), link); }
 export function teamLink(store: Store, teamId: string): XorgLink | null { return store.getKv<XorgLink | null>(teamKey(teamId), null); }
 /** 승인된 제안 → 만들어진 팀으로 연결을 옮긴다 */

@@ -1251,7 +1251,12 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (!t) throw new ConflictError(st('팀이 없습니다'));
     if (t.lifetime !== 'task') throw new ConflictError(st('직속 팀은 복귀할 수 없습니다'));
     if (!['done', 'failed', 'archived'].includes(t.state)) throw new ConflictError(st('끝난 팀만 업무팀으로 복귀할 수 있습니다'));
-    if (t.worktree_path && !existsSync(t.worktree_path)) store.updateTeam(teamId, { worktree_path: null });
+    if (t.worktree_path && !existsSync(t.worktree_path)) {
+      // 폴더만 지워지고 git 에는 worktree 로 남아 있으면 같은 브랜치로 다시 만들 수 없다 → 먼저 정리
+      const p = store.getProject(t.project_id);
+      if (p) await pruneWorktrees(p.path).catch(() => {});
+      store.updateTeam(teamId, { worktree_path: null });
+    }
     let patch: 'none' | 'applied' | 'failed' = 'none';
     if (!store.getTeam(teamId)!.worktree_path) {
       await this.ensureWorkspace(teamId);
@@ -1268,7 +1273,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (t.task_id) store.updateTask(t.task_id, { status: 'open', finished_at: null });
     const note = patch === 'applied' ? st(' · 정리 때 보관한 변경을 되살림') : patch === 'failed' ? st(' · 보관한 변경은 자동으로 못 되살림(끝난 팀 › 정리 기록에서 변경 보기)') : '';
     store.addMessage({ team_id: teamId, from_label: 'PO 엔진', kind: 'engine', body: st('업무팀으로 복귀({by}){note}', { by, note }) });
-    store.addDecision(teamId, 'user', 'reopen', st('업무팀으로 복귀({by})', { by }));
+    store.addDecision(teamId, by === st('총괄') || by === '총괄' ? 'agent' : 'user', 'reopen', st('업무팀으로 복귀({by})', { by }));
     return { patch };
   }
 

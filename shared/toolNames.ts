@@ -50,6 +50,7 @@ const HIVELANE: Record<string, ToolLabel> = {
   git_cleanup: L('🧹', 'git 정리', 'Cleaning up git'),
   finish_team: L('✅', '업무팀 작업종료', 'Ending a task team'),
   send_to_team: L('📨', '팀에 전달', 'Sending to a team'),
+  reopen_team: L('↩️', '끝난 팀 다시 살리기', 'Reopening a finished team'),
   expand_team: L('➕', '팀 넓히기', 'Expanding a team'),
   request_expand: L('➕', '팀 확장 요청', 'Requesting a bigger team'),
   approve_permission: L('🛂', '권한 허용', 'Allowing a permission'),

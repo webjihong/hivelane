@@ -56,4 +56,6 @@ export default {
   '초록 구간 · 자리 있음': 'OK zone · slot available',
   '팀 확장 · 「{name}」 → {roles} · {reason}': 'Team expanded · "{name}" → {roles} · {reason}',
   '「{name}」 팀을 넓히자고 제안합니다: {reason}': 'Proposing to expand the "{name}" team: {reason}',
+  '총괄 복귀 이유: {reason}': 'Reopened by the Lead: {reason}',
+  '「{name}」 업무팀 복귀(총괄) · {reason}': '"{name}" reopened as a task team (Lead) · {reason}',
 } as Record<string, string>;
