@@ -24,6 +24,7 @@ import { logger } from '../log.ts';
 import type { Store } from '../store.ts';
 import { nowIso } from '../util.ts';
 import { binPath } from '../binaries.ts';
+import { nameClass } from './catalog.ts';
 
 const log = logger('claudeai');
 
@@ -49,12 +50,15 @@ const ARTIFACTS_ITEM: ClaudeAiConnector = { key: ARTIFACTS, name: 'claude-artifa
  */
 const CAI_READ = /^(guide|list|get|read|search|fetch|find|query|view|describe|retrieve|lookup|show|count|check|whoami|download|db_(get|list|query|whoami|usage|profiles|rules_get))/i;
 const CAI_DANGER = /(delete|remove|destroy|drop|truncate|purge|wipe|send|transfer|refund|charge|payment|pay_|execute|exec_)/i;
-export function classifyCai(tool: string, input?: unknown): McpToolClass {
-  if (CAI_DANGER.test(tool)) return 'danger';
+export function classifyCai(tool: string, input?: unknown, hints?: { readOnly?: boolean; destructive?: boolean }): McpToolClass {
+  if (CAI_DANGER.test(tool) || hints?.destructive) return 'danger';
   if (CAI_READ.test(tool)) return 'read';
   // 이미 공유된 아티팩트(사람·조직·공개)를 고치면 받은 사람에게 바로 보인다 — Claude Code 도 매번 사람 확인을 요구한다 → 매번 카드
   if (isSharedArtifactWrite(input)) return 'danger';
-  return 'write';
+  // claude.ai 연결 도구는 서비스 접두사가 붙는다(notion-fetch · notion-search) — 낱말로 본다
+  const n = nameClass(tool);
+  if (n) return n;
+  return hints?.readOnly ? 'read' : 'write';
 }
 /** 공유된 아티팩트 쓰기인가(shared_live: users·org·public) */
 export const isSharedArtifactWrite = (input: unknown): boolean => {

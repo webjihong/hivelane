@@ -138,7 +138,7 @@ export class McpRegistry {
     return {
       id: r.id, service: r.service, label: r.label, transport: r.transport as 'http' | 'stdio', url: r.url, command: r.command, args: parseJson<string[]>(r.args, []),
       auth: r.auth as McpConnectionView['auth'], account_name: r.account_name, secret_set: !!r.secret_set, status: r.status as McpConnectionView['status'], status_note: r.status_note,
-      tools: parseJson<{ name: string; cls: McpToolClass }[]>(r.tools, []), checked_at: r.checked_at, created_at: r.created_at, orgs,
+      tools: parseJson<SavedTool[]>(r.tools, []).map((t) => ({ name: t.name, cls: toolClass(r.service, t.name, undefined, t) })), checked_at: r.checked_at, created_at: r.created_at, orgs,
       client_id: parseJson<{ client_id?: string }>(r.oauth_meta, {}).client_id ?? null,
     };
   }
@@ -443,8 +443,9 @@ export class McpRegistry {
     if (!hit) return { allow: false, reason: st('이 세션에 없는 연결입니다: {key}', { key }) };
     const name = m[2]!;
     // 카탈로그 서비스는 늘 지금 규칙으로(예전 연결 시험 때 저장한 분류가 낡았을 수 있음) · 직접 추가만 저장한 분류(도구 annotations) 사용
-    const known = hit.row.service === 'custom' ? parseJson<{ name: string; cls: McpToolClass }[]>(hit.row.tools, []).find((t) => t.name === name)?.cls : undefined;
-    const cls = hit.row.service === 'claudeai' ? classifyCai(name, input) : known ?? classifyTool(hit.row.service, name);
+    // 분류는 늘 지금 규칙으로 다시 계산(저장된 분류는 낡았을 수 있음). 연결 시험 때 받은 도구 주석(readOnlyHint·destructiveHint)은 함께 쓴다.
+    // 주석이 없던 예전 직접 추가 연결은 저장된 분류가 읽기면 readOnly 주석으로 본다(그때 주석으로 정한 것)
+    const cls = toolClass(hit.row.service, name, input, parseJson<SavedTool[]>(hit.row.tools, []).find((t) => t.name === name));
     const grantKey = `${hit.row.id}:${name}`;
     const preview = truncate(redact(JSON.stringify(input ?? {})), 600);
     if (cls === 'read') { this.record(w, hit.row.id, name, cls, 'auto', input); return { allow: true }; }
@@ -453,6 +454,17 @@ export class McpRegistry {
     if (d.r !== 'ask') { this.record(w, hit.row.id, name, cls, d.why, input); return d.r === 'allow' ? { allow: true } : { allow: false, reason: st('사람이 이 항목을 「항상 거절」로 정했습니다: {item}', { item: `${hit.row.label} · ${name}` }) }; }
     return { ask: { service: hit.row.service, label: hit.row.label, connId: hit.row.id, tool: name, cls, grantKey, preview, session } };
   }
+}
+
+/** 연결 시험 때 저장한 도구(분류 + 주석 ro=readOnlyHint · de=destructiveHint) */
+type SavedTool = { name: string; cls: McpToolClass; ro?: boolean; de?: boolean };
+/**
+ * 도구 분류 — 늘 지금 규칙으로 다시 계산한다(저장된 분류는 예전 규칙이라 낡았을 수 있음 → 재시작만으로 바로 반영).
+ * 주석이 없던 예전 직접 추가 연결은 저장 분류가 읽기면 그때 주석으로 정한 것이라 readOnly 로 본다.
+ */
+export function toolClass(service: string, name: string, input?: unknown, saved?: SavedTool): McpToolClass {
+  const hints = saved ? { readOnly: saved.ro ?? (service === 'custom' && saved.cls === 'read'), destructive: !!saved.de } : undefined;
+  return service === 'claudeai' ? classifyCai(name, input, hints) : classifyTool(service, name, hints);
 }
 
 /* ---------- 기다리는 승인(팀 카드·총괄 대화 카드) ---------- */

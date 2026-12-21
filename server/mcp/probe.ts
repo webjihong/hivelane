@@ -10,7 +10,7 @@ import type { McpToolClass } from '../../shared/types.ts';
 import { classifyTool } from './catalog.ts';
 import { redact } from './index.ts';
 
-export interface ProbeResult { ok: boolean; status: 'ok' | 'needs-login' | 'expired' | 'error'; note: string | null; tools: { name: string; cls: McpToolClass }[]; server: string | null; account?: string | null }
+export interface ProbeResult { ok: boolean; status: 'ok' | 'needs-login' | 'expired' | 'error'; note: string | null; tools: { name: string; cls: McpToolClass; ro?: boolean; de?: boolean }[]; server: string | null; account?: string | null }
 
 export async function probe(service: string, cfg: McpServerConfig, timeoutMs = 20_000): Promise<ProbeResult> {
   const client = new Client({ name: 'hivelane', version: '1' });
@@ -22,7 +22,8 @@ export async function probe(service: string, cfg: McpServerConfig, timeoutMs = 2
   try {
     await client.connect(transport);
     const list = await client.listTools();
-    const tools = list.tools.map((t) => ({ name: t.name, cls: classifyTool(service, t.name, { readOnly: !!t.annotations?.readOnlyHint, destructive: !!t.annotations?.destructiveHint }) }));
+    // 주석(ro·de)도 저장 — 실행 때 분류를 지금 규칙으로 다시 계산하며 함께 쓴다
+    const tools = list.tools.map((t) => { const ro = !!t.annotations?.readOnlyHint; const de = !!t.annotations?.destructiveHint; return { name: t.name, cls: classifyTool(service, t.name, { readOnly: ro, destructive: de }), ...(ro ? { ro } : {}), ...(de ? { de } : {}) }; });
     const sv = client.getServerVersion();
     // 계정 이름(읽기 도구가 있으면): GitHub get_me
     let account: string | null = null;

@@ -64,16 +64,40 @@ export const CATALOG: CatalogEntry[] = [
 
 export const catalogOf = (service: string): CatalogEntry | null => CATALOG.find((c) => c.service === service) ?? null;
 
-/** 모든 서비스 공통: 이름이 이런 동사로 시작하면 읽기 */
-const READ = /^(get|list|search|read|fetch|find|query|view|describe|retrieve|lookup|show|count|check|whoami|me$|browse|download)/i;
 /** 서비스를 몰라도 위험한 것 */
 const DANGER = /(delete|remove|destroy|drop|truncate|merge|deploy|publish|refund|charge|payment|pay_|transfer|execute|exec_|run_sql|evaluate|purge|wipe)/i;
 
-/** 도구 하나의 분류. 이름은 MCP 도구 이름(접두사 없이). 모르는 건 쓰기로(안전한 쪽) */
+/**
+ * 도구 이름을 낱말로 쪼갠다. 서비스 접두사(notion-fetch)·뒤에 붙는 동사(scenarios_list)·카멜(getFileContents) 모두.
+ * 예전 규칙은 「이름이 조회 동사로 시작」만 봐서 notion-fetch·notion-search·slack_read_channel·scenarios_list 가 쓰기로 잘못 갔다.
+ */
+export function toolWords(tool: string): string[] {
+  return tool.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+/** 조회 동사(낱말) */
+const READ_W = new Set(['get', 'list', 'search', 'read', 'fetch', 'find', 'query', 'view', 'describe', 'retrieve', 'lookup', 'show', 'count', 'check', 'whoami', 'me', 'browse', 'download', 'context', 'preview', 'inspect', 'status', 'info', 'guide', 'export', 'diff', 'compare', 'summarize', 'summary', 'history', 'log', 'logs', 'stats', 'usage', 'profiles', 'whois', 'validate', 'explain']);
+/** 바꾸는 동사(낱말) — 하나라도 있으면 조회 동사·readOnlyHint 보다 앞선다 */
+const WRITE_W = new Set(['create', 'update', 'edit', 'write', 'add', 'set', 'put', 'insert', 'upsert', 'move', 'rename', 'duplicate', 'copy', 'upload', 'send', 'publish', 'reply', 'invite', 'assign', 'unassign', 'close', 'reopen', 'archive', 'unarchive', 'restore', 'delete', 'remove', 'mark', 'toggle', 'enable', 'disable', 'start', 'stop', 'cancel', 'approve', 'reject', 'submit', 'sync', 'trigger', 'execute', 'import', 'replace', 'append', 'convert', 'unlink', 'pin', 'unpin', 'watch', 'unwatch', 'react', 'share', 'unshare', 'merge', 'push', 'fork', 'deploy', 'install', 'uninstall', 'spawn', 'complete', 'resolve', 'save', 'register', 'join', 'leave', 'kick', 'ban', 'lock', 'unlock', 'grant', 'revoke', 'reset', 'clear', 'apply', 'generate', 'transfer', 'invoke']);
+
+/** 이름만 보고(서비스 규칙 뒤) 읽기/쓰기 — 바꾸는 동사가 있으면 쓰기, 조회 동사만 있으면 읽기, 둘 다 없으면 null */
+export function nameClass(tool: string): 'read' | 'write' | null {
+  const w = toolWords(tool);
+  if (w.some((x) => WRITE_W.has(x))) return 'write';
+  if (w.some((x) => READ_W.has(x))) return 'read';
+  return null;
+}
+
+/**
+ * 도구 하나의 분류. 이름은 MCP 도구 이름(접두사 없이). 모르는 건 쓰기로(안전한 쪽).
+ * 순서: 위험(서비스 규칙·공통 위험 낱말·destructiveHint) → 서비스 덮어쓰기 → 이름 낱말(바꾸는 동사가 먼저) → readOnlyHint → 쓰기.
+ * readOnlyHint 는 서버가 붙인 주석이라 이름에 바꾸는 동사가 있으면 믿지 않는다(위험 쪽 주석만 그대로 따른다).
+ */
 export function classifyTool(service: string, tool: string, hints?: { readOnly?: boolean; destructive?: boolean }): McpToolClass {
   const c = catalogOf(service);
   if (c?.danger?.test(tool) || DANGER.test(tool) || hints?.destructive) return 'danger';
   if (c?.write?.test(tool)) return 'write';
-  if (c?.read?.test(tool) || READ.test(tool) || hints?.readOnly) return 'read';
-  return 'write';
+  if (c?.read?.test(tool)) return 'read';
+  const n = nameClass(tool);
+  if (n) return n;
+  return hints?.readOnly ? 'read' : 'write';
 }
