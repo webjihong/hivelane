@@ -7,6 +7,7 @@ import { ChatInput } from './ChatInput.tsx';
 import { PrRow } from './Prs.tsx';
 import { act, api, clock, debounce, go, onLive, openAgent, refreshState, toast, useBox } from './store.ts';
 import { t } from './i18n.ts';
+import { WORK_TYPE_LABEL } from '../../shared/roles.ts';
 import { AGENT_STATE_LABEL, ConfirmButton, KIND_LABEL, MODE_LABEL, PRI, RichText, Robot, STATE_LABEL, Steps, agoSec, elapsed, hhmm, lampState, money, whoLabel, Cost, COST_TIP } from './ui.tsx';
 import { costShown } from './ui.tsx';
 
@@ -217,6 +218,7 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
         <div className="row meta-row team-compose">
           <span className="muted">{t('구성')}:</span> {tm.agents.map((a) => <span key={a.id} className="chip">{a.role_name}</span>)}
           {tm.agents.length === 1 && <span className="muted small">{t('PM 없이 바로 실행')}</span>}
+          {tm.work_type && <span className="muted small">· {t('작업 종류')}: {t(WORK_TYPE_LABEL[tm.work_type])}</span>}
           {tm.compose_reason && <span className="muted small">· {t('이유')}: {tm.compose_reason}</span>}
         </div>
         <div className="row meta-row">

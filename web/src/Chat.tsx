@@ -18,7 +18,7 @@ import { Safe } from './Safe.tsx';
 import { apiAtLeast, normActivity } from './compat.ts';
 import { queueBadge } from './QueueBar.tsx';
 import { dockStyle, PoDock } from './Dock.tsx';
-import { assembleFrom, checkRoles, compositionLabel, picksOf } from '../../shared/roles.ts';
+import { assembleFrom, checkRoles, compositionLabel, defaultPicks, picksOf, WORK_TYPE_LABEL, WORK_TYPES, type WorkType } from '../../shared/roles.ts';
 
 const HINTS = [t('팀들 지금 어디까지 했어?'), t('어제 바뀐 파일 알려줘')];
 
@@ -47,13 +47,17 @@ function ProposalCard({ p, snap }: { p: ProposalView; snap: StateSnapshot }) {
   };
   const addRole = (key: string) => { if (!key) return; const picks = picksOf(roles); const cur = picks.find((x) => x.role === key); if (cur) cur.count = (cur.count ?? 1) + 1; else picks.push({ role: key }); if (!picks.some((x) => x.role === 'pm') && picks.reduce((n, x) => n + (x.count ?? 1), 0) > 1) picks.unshift({ role: 'pm' }); rebuild(picks); setAddKey(''); };
   const removeAt = (i: number) => { const r = roles[i]!; const k = r.role ?? r.key.replace(/\d+$/, ''); const picks = picksOf(roles).map((x) => (x.role === k ? { ...x, count: (x.count ?? 1) - 1 } : x)); rebuild(picks); };
+  // 작업 종류: 바꾸면 기본 구성을 같은 규칙으로 다시 조립(위험 영역이면 다인 유지)
+  const [workType, setWorkType] = useState<WorkType | ''>(p.work_type ?? '');
+  const changeType = (w: WorkType) => { setWorkType(w); if (catalog.length) rebuild(defaultPicks(w, { risk: p.risk ?? [] })); };
+  const solo = compositionLabel(roles).startsWith('1인');
   const safety = catalog.length ? checkRoles(catalog, roles, { risk: p.risk ?? [], max: snap.settings.maxTeamMembers ?? 5 }) : null;
   const assembled = catalog.length > 0 && roles.some((r) => r.role);
   const approve = async (confirm: boolean) => {
     const b = budget.trim() === '' ? null : Number(budget);
     if (b !== null && (!Number.isFinite(b) || b <= 0)) { void act(() => Promise.reject(new Error(t('예산은 0보다 큰 숫자여야 합니다')))); return; }
     setBusy(true);
-    const r = await act(() => api(`/api/proposals/${encodeURIComponent(p.id)}/approve`, 'POST', { roles, priority, project_id: projectId || null, budget_usd: b, ...(confirm ? { confirm: true } : {}) }), t('승인했습니다 · 팀을 만들었습니다'));
+    const r = await act(() => api(`/api/proposals/${encodeURIComponent(p.id)}/approve`, 'POST', { roles, priority, project_id: projectId || null, budget_usd: b, ...(workType ? { work_type: workType } : {}), ...(confirm ? { confirm: true } : {}) }), p.expand_team_id ? t('승인했습니다 · 팀을 넓혔습니다') : t('승인했습니다 · 팀을 만들었습니다'));
     setBusy(false); setConfirming(false);
     if (r !== undefined) { proposalOutcome.set((o) => ({ ...o, [p.id]: 'approved' })); await refreshState(); }
   };
@@ -67,10 +71,22 @@ function ProposalCard({ p, snap }: { p: ProposalView; snap: StateSnapshot }) {
 
   return (
     <div className="proposal">
-      <div className="pr-title"><b>{p.title}</b>{p.template_name && <span className="muted"> · {t('템플릿 「{name}」', { name: p.template_name })}</span>}</div>
+      <div className="pr-title">{p.expand_team_id && <span className="chip">{t('팀 확장')}</span>} <b>{p.title}</b>{p.template_name && <span className="muted"> · {t('템플릿 「{name}」', { name: p.template_name })}</span>}</div>
       <div className="pr-compose">
+        {(workType || (catalog.length > 0 && !p.expand_team_id)) && (
+          <div className="small">
+            <span className="muted">{t('작업 종류')}:</span>{' '}
+            {catalog.length > 0 && !p.expand_team_id ? (
+              <select aria-label={t('작업 종류')} value={workType} onChange={(e) => { if (e.target.value) changeType(e.target.value as WorkType); }}>
+                {!workType && <option value="">{t('(정하지 않음)')}</option>}
+                {WORK_TYPES.map((w) => <option key={w} value={w}>{t(WORK_TYPE_LABEL[w])}</option>)}
+              </select>
+            ) : <b>{workType ? t(WORK_TYPE_LABEL[workType]) : ''}</b>}
+            <span className="muted"> → {solo ? t('1인') : t('다인')}</span>
+          </div>
+        )}
         <span className="muted">{t('구성')}:</span> {roles.map((r) => <span key={r.key} className="chip">{r.name}</span>)}
-        <span className="muted small"> {compositionLabel(roles).startsWith('1인') ? t('PM 없이 바로 실행') : t('{n}명', { n: roles.length })}</span>
+        <span className="muted small"> {solo ? t('PM 없이 바로 실행') : t('{n}명', { n: roles.length })}</span>
         {p.reason && <div className="muted small">{t('이유')}: {p.reason}</div>}
         {!!p.risk?.length && <div className="small warn-t">⚠ {t('위험 영역: {areas} — 검증 역할 필요', { areas: p.risk.join('·') })}</div>}
       </div>

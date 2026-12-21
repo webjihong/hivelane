@@ -58,4 +58,5 @@ export default {
   'PM 역할의 권한은 바꿀 수 없습니다': 'The PM role’s permissions cannot be changed',
   '지휘(pm) 권한은 PM 역할만 씁니다': 'Only the PM role uses the lead (pm) permission',
   '기본 역할은 지울 수 없습니다(편집만)': 'Built-in roles cannot be deleted (edit only)',
+  '팀 확장 승인 · 「{title}」 → {roles}': 'Team expansion approved · "{title}" → {roles}',
 } as Record<string, string>;

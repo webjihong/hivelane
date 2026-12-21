@@ -111,4 +111,11 @@ export default {
   '끝난 팀으로 보냄 · {why}': 'Moved to finished teams · {why}',
   '폴더가 이미 정리됨(기록만 정리)': 'Folder was already cleaned up (record only)',
   '이 명령을 실행해도 될까요?\n\n`{command}`\n\n대상 저장소: {repo}\n이유: {reason}\n\n승인은 이 명령 그대로 1번에만 유효합니다.': 'Run this command?\n\n`{command}`\n\nRepository: {repo}\nReason: {reason}\n\nApproval is valid for this exact command, once.',
+  '끝난 팀은 넓힐 수 없습니다. 새 업무로 맡기세요.': 'A finished team cannot be expanded. Start a new task instead.',
+  '이미 여러 명인 팀입니다. 확장은 1인 팀에만 씁니다.': 'This team already has several members. Expansion is only for solo teams.',
+  'PM 말고 더할 역할이 없습니다': 'No roles to add besides the PM',
+  '확장': 'Expanded',
+  '팀 확장({by}) · {roles}{why}': 'Team expanded ({by}) · {roles}{why}',
+  '팀 확장 요청 · {reason}': 'Expansion requested · {reason}',
+  '팀 확장 요청: {reason}': 'Team expansion request: {reason}',
 } as Record<string, string>;

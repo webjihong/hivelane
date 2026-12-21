@@ -128,4 +128,10 @@ export default {
   '구성': 'Members',
   'PM 없이 바로 실행': 'Runs directly without a PM',
   '이유': 'Why',
+  '작업 종류': 'Work type',
+  'UI 수정': 'UI change',
+  '단순 기능 수정': 'Simple fix',
+  '기존 기능 수정': 'Change to an existing feature',
+  '기존 기능 대폭 수정': 'Major rework of an existing feature',
+  '새 기능': 'New feature',
 } as Record<string, string>;

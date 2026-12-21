@@ -25,7 +25,9 @@ import { expandGrant, IMAGE_TOOL_NAME, imageMcpServer, teamMcpServer, teamToolNa
 import { resultText, type ImageGen } from '../imagegen.ts';
 import { moveProposalLink, replyToRequester, type SelfRepo } from '../xorg.ts';
 import type { AccountManager } from '../accounts.ts';
-import { isSolo, type Priority, type Project, type TemplateRole, type ToolPreset } from '../../shared/types.ts';
+import { isSolo, type MemberPick, type Priority, type Project, type TemplateRole, type ToolPreset } from '../../shared/types.ts';
+import { compositionLabel } from '../../shared/roles.ts';
+import { assemble, checkTeam } from './roles.ts';
 
 /**
  * PM 도 고칠 수 있나: 쓰기 팀원이 있는 팀이면 PM 에게도 같은 쓰기 도구를 준다(작은 일은 PM 이 직접 고침 — 넘김·재탐색 비용 줄이기).
@@ -129,7 +131,7 @@ export class Orchestrator {
     this.createAgents(team, roles, store.getProject(projectId), false, '');
     store.updateProposal(proposalId, { status: 'approved', task_id: task.id, roles, priority, project_id: projectId, budget_usd: budget });
     moveProposalLink(store, proposalId, team.id); // 다른 조직 요청으로 만든 제안이면 그 팀에 「요청 원 조직」을 잇는다
-    if (p.reason || p.size) store.setKv(`compose:${team.id}`, { reason: p.reason ?? null, size: p.size ?? null });
+    if (p.reason || p.size || p.work_type) store.setKv(`compose:${team.id}`, { reason: p.reason ?? null, size: p.size ?? null, work_type: p.work_type ?? null });
     store.addMessage({ team_id: team.id, from_label: 'PO', to_label: 'PM', kind: 'instruction', body: p.brief });
     store.addDecision(team.id, 'user', 'approve', st('팀 구성 승인 · {roles}', { roles: roles.map((r) => `${r.name}(${r.model}${r.mode === 'session' && r.key !== 'pm' ? st('·독립') : ''})`).join(', ') }));
     store.addChat({ role: 'event', body: st('「{title}」 팀 생성 · {project} · 대기열에 들어감', { title: p.title, project: store.getProject(projectId)?.name ?? st('프로젝트 없음') }), team_id: team.id });
@@ -215,6 +217,56 @@ export class Orchestrator {
       for (const a of existing.values()) store.deleteAgent(a.id);
       store.setKv(`roles:${team.id}`, roles);
     })();
+  }
+
+  /**
+   * 도중 확장: 1인 팀(PM 없음)에 PM·QA 등을 더한다. 지금 세션(지금까지의 작업·맥락)은 그대로 PM 이 되고,
+   * 같은 작업 폴더에서 새 팀원에게 나눠 맡긴다. 안전 규칙(상한·위험 영역 검증·권한)은 새 팀과 같다.
+   */
+  /** 확장 구성을 검증만 한다(바꾸지 않음) — 틀리면 ConflictError. 카드 미리보기·직접 적용 공용 */
+  planExpand(teamId: string, picks: MemberPick[]): TemplateRole[] {
+    const { store } = this.deps;
+    const team = store.getTeam(teamId);
+    if (!team) throw new Error(st('팀이 없습니다'));
+    if (['done', 'failed', 'archived'].includes(team.state)) throw new ConflictError(st('끝난 팀은 넓힐 수 없습니다. 새 업무로 맡기세요.'));
+    const cur = this.rolesOf(teamId);
+    if (!isSolo(cur)) throw new ConflictError(st('이미 여러 명인 팀입니다. 확장은 1인 팀에만 씁니다.'));
+    const want = (picks.length ? picks : [{ role: 'pm' }, { role: 'dev' }, { role: 'qa' }]).filter((x) => (x.count ?? 1) > 0).map((x) => ({ ...x }));
+    if (!want.some((x) => x.role === 'pm')) want.unshift({ role: 'pm' });
+    if (!want.some((x) => x.role !== 'pm')) throw new ConflictError(st('PM 말고 더할 역할이 없습니다'));
+    const a = assemble(store, want);
+    if ('error' in a) throw new ConflictError(a.error);
+    const task = team.task_id ? store.getTask(team.task_id) : null;
+    const bad = checkTeam(store, a.roles, `${team.name}\n${task?.instruction ?? ''}\n${task?.brief ?? team.standing_brief ?? ''}`, { standing: team.lifetime === 'standing' });
+    if (bad) throw new ConflictError(st('안전 규칙: {reason}', { reason: bad }));
+    const pm = store.agentByRole(teamId, 'pm')!;
+    // PM 은 지금 세션·모델 그대로(맥락을 잃지 않게) — 이름과 지시문만 PM 으로
+    return a.roles.map((r) => (r.key === 'pm' ? { ...r, model: pm.model as TemplateRole['model'] } : r));
+  }
+
+  expandTeam(teamId: string, picks: MemberPick[], by: '사용자' | '총괄', reason = ''): TemplateRole[] {
+    const { store } = this.deps;
+    const roles = this.planExpand(teamId, picks);
+    const team = store.getTeam(teamId)!;
+    const project = store.getProject(team.project_id);
+    const pm = store.agentByRole(teamId, 'pm')!;
+    store.db.transaction(() => {
+      store.updateAgent(pm.id, { role_name: roles.find((r) => r.key === 'pm')!.name });
+      for (const r of roles.filter((r) => r.key !== 'pm')) {
+        store.insertAgent({ team_id: teamId, role_key: r.key, role_name: r.name, model: r.model, run_mode: r.mode, parent_agent_id: r.mode === 'subagent' ? pm.id : null, system_prompt: rolePrompt(r, project), allowed_tools: presetTools(r.tools) });
+      }
+      store.setKv(`roles:${teamId}`, roles);
+      const c = store.getKv<{ reason?: string | null; size?: string | null; work_type?: string | null } | null>(`compose:${teamId}`, null);
+      store.setKv(`compose:${teamId}`, { ...(c ?? {}), reason: reason ? `${c?.reason ? `${c.reason} → ` : ''}${st('확장')}: ${reason}` : c?.reason ?? null, size: c?.size ?? null, work_type: c?.work_type ?? null, expanded: true });
+      store.setKv(`expand_req:${teamId}`, null);
+      store.addDecision(teamId, by === '총괄' ? 'agent' : 'user', 'expand', st('팀 확장({by}) · {roles}{why}', { by, roles: compositionLabel(roles), why: reason ? ` · ${truncate(reason, 200)}` : '' }));
+    })();
+    this.refreshPrompts(store.getTeam(teamId)!);
+    bus.changed('team');
+    const names = roles.filter((r) => r.key !== 'pm').map((r) => `${r.key}(${r.name}${r.mode === 'session' ? '·독립 세션 → delegate' : '·서브에이전트 → Agent'})`).join(', ');
+    const note = `[플랫폼] 팀이 확장됐다(${by} 승인). 이제 너는 이 팀의 PM 이다. 지금까지 한 작업·맥락·작업 폴더(같은 worktree)는 그대로다. 새 팀원: ${names}. 남은 일을 할 일 목록으로 다시 정리하고(set_plan), 나눠 맡기고, 검증 역할에게 확인을 받은 뒤 report 해라.`;
+    try { this.message(teamId, note, 'po', 'instruction'); } catch (e) { log.warn(`확장 알림 실패 ${teamId}`, e); }
+    return roles;
   }
 
   private createAgents(team: TeamRow, roles: TemplateRole[], project: Project | null, standing: boolean, brief: string): void {
@@ -600,7 +652,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const env = this.envFor(team, project);
     return {
       agent: pm, team, prompt, cwd: wt, systemAppend: pm.system_prompt + readNote + env.note + (image ? IMAGE_NOTE : ''),
-      allowedTools: [...new Set([...(isSolo(roles) ? soloTools(roles[0]?.cap) : pmWrites(roles, env.envMine) ? [...presetTools('write'), 'Agent'] : presetTools('pm')), ...granted]), ...teamToolNames(sessionRoles.length > 0, readable, !!env.approval, image)],
+      allowedTools: [...new Set([...(isSolo(roles) ? soloTools(roles[0]?.cap) : pmWrites(roles, env.envMine) ? [...presetTools('write'), 'Agent'] : presetTools('pm')), ...granted]), ...teamToolNames(sessionRoles.length > 0, readable, !!env.approval, image, isSolo(roles))],
       additionalDirectories: [...(project?.memory_paths ?? []), ...readAll.map((p) => p.path), cfg.uploadsDir],
       writableRoots: [wt, ...env.extraWritable],
       heavyPatterns: project?.heavy_patterns ?? [],
@@ -609,7 +661,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       userMcp: env.userMcp,
       approval: env.approval,
       superRelaxed: env.superRelaxed,
-      mcpServers: { hivelane: teamMcpServer(impl, { sessionRoles: sessionRoles.map((r) => ({ key: r.key, name: r.name })), readableTeams: readable, approval: !!env.approval, image }) },
+      mcpServers: { hivelane: teamMcpServer(impl, { sessionRoles: sessionRoles.map((r) => ({ key: r.key, name: r.name })), readableTeams: readable, approval: !!env.approval, image, solo: isSolo(roles) }) },
       toolsImpl: impl,
       subagents,
       resume,
@@ -670,6 +722,16 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       report: (status, summary) => { l.reported = { status, summary }; return '보고를 받았다. 턴을 끝내라.'; },
       delegate: (roleKey, instruction) => this.delegate(teamId, roleKey, instruction),
       readTeamRecords: (otherId, q) => this.readTeamRecords(teamId, otherId, q),
+      requestExpand: (reason, members) => {
+        if (!isSolo(this.rolesOf(teamId))) return '이미 여러 명인 팀이다. 확장 요청은 1인 팀만 쓴다.';
+        const prev = store.getKv<string | null>(`expand_req:${teamId}`, null);
+        if (prev && Date.now() - Date.parse(prev) < 30 * 60_000) return '확장 요청이 이미 총괄에게 가 있다. 판단을 기다리며 지금 일을 계속해라.';
+        store.setKv(`expand_req:${teamId}`, nowIso());
+        store.addPoEvent('expand_request', teamId, { reason: truncate(reason, 1500), members });
+        store.addDecision(teamId, 'agent', 'expand_request', st('팀 확장 요청 · {reason}', { reason: truncate(reason, 200) }));
+        store.addMessage({ team_id: teamId, from_label: 'PM', to_label: 'PO', kind: 'question', body: st('팀 확장 요청: {reason}', { reason }) });
+        return '확장 요청을 총괄에게 올렸다. 판단을 기다리는 동안 지금 할 수 있는 일을 계속해라(확장되면 다음 메시지로 알려 준다). 확장 없이 끝낼 수 있으면 그대로 끝내도 된다.';
+      },
       imageGenerate: async (req, by) => {
         const t = store.getTeam(teamId);
         if (!t || !this.deps.imageGen) return '이미지 생성을 쓸 수 없다.';

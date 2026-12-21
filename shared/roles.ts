@@ -122,3 +122,28 @@ export function compositionLabel(roles: TemplateRole[]): string {
   }
   return order.map((k) => { const c = counts.get(k)!; return `${c.name}${c.n > 1 ? `×${c.n}` : ''}`; }).join('+');
 }
+
+/* ---------- 작업 종류(사용자 기준) ---------- */
+/** ui = UI 수정 · simple = 단순 기능 수정 · modify = 이미 만든 기능 수정 → 1인 / major = 만든 기능의 대폭 수정 · new = 새 기능 → PM+개발+QA */
+export type WorkType = 'ui' | 'simple' | 'modify' | 'major' | 'new';
+export const WORK_TYPES: WorkType[] = ['ui', 'simple', 'modify', 'major', 'new'];
+export const WORK_TYPE_LABEL: Record<WorkType, string> = { ui: 'UI 수정', simple: '단순 기능 수정', modify: '기존 기능 수정', major: '기존 기능 대폭 수정', new: '새 기능' };
+/** 이 종류의 기본은 1인인가 */
+export const soloWork = (w: WorkType) => w === 'ui' || w === 'simple' || w === 'modify';
+
+/**
+ * 작업 종류의 기본 구성. 위험 영역이면 종류와 무관하게 PM+개발+QA(검증 역할 필수 · 1인 금지).
+ * ui 는 화면 손질이 크면(레이아웃·스타일 전반·새 화면 구성) 디자인 1명, 아니면 개발 1명.
+ */
+export function defaultPicks(w: WorkType, o: { risk?: string[]; uiHeavy?: boolean } = {}): MemberPick[] {
+  if (o.risk?.length || !soloWork(w)) return [{ role: 'pm' }, { role: 'dev' }, { role: 'qa' }];
+  return [{ role: w === 'ui' && o.uiHeavy ? 'design' : 'dev' }];
+}
+
+/** 직접 고른 구성이 종류의 기본과 크게 어긋나나(1인 종류인데 여러 명 · 다인 종류인데 1명). 위험 영역으로 다인이 된 것은 어긋남 아님 */
+export function typeMismatch(w: WorkType, roles: TemplateRole[], risk: string[] = []): string | null {
+  const solo = !roles.some((r) => r.key !== 'pm');
+  if (soloWork(w) && !solo && !risk.length) return `「${WORK_TYPE_LABEL[w]}」은 기본이 1인인데 ${roles.length}명으로 구성했다`;
+  if (!soloWork(w) && solo) return `「${WORK_TYPE_LABEL[w]}」은 기본이 PM+개발+QA 인데 1명으로 구성했다`;
+  return null;
+}

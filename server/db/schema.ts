@@ -647,4 +647,14 @@ ALTER TABLE proposals ADD COLUMN reason TEXT;
 ALTER TABLE work_runs ADD COLUMN roles TEXT;
 `,
   },
+  {
+    // 작업 종류(사용자 기준 1인/다인) · 도중 확장 카드
+    id: 19,
+    name: 'work_type_expand',
+    sql: `
+ALTER TABLE proposals ADD COLUMN work_type TEXT;
+ALTER TABLE proposals ADD COLUMN expand_team_id TEXT;
+ALTER TABLE work_runs ADD COLUMN work_type TEXT;
+`,
+  },
 ];

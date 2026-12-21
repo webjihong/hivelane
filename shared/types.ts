@@ -274,6 +274,8 @@ export interface TeamView {
   busy_note: string | null;
   /** 팀 구성 이유(총괄이 역할을 조립할 때 쓴 것) */
   compose_reason?: string | null;
+  /** 작업 종류 */
+  work_type?: import('./roles.ts').WorkType | null;
   /** 작업 중 변경: worktree 의 커밋 안 한 변경 수(git status · 1분마다) — 「바뀐 파일」이 0이어도 일하는 중임을 보인다 */
   wip?: { n: number; at: string } | null;
 }
@@ -318,6 +320,10 @@ export interface ProposalView {
   size?: 'small' | 'normal' | 'large' | null;
   reason?: string | null;
   risk?: string[];
+  /** 작업 종류(ui·simple·modify → 1인 / major·new → 다인) */
+  work_type?: import('./roles.ts').WorkType | null;
+  /** 도중 확장 카드: 이 팀에 역할을 더한다(새 팀을 만들지 않음) */
+  expand_team_id?: string | null;
 }
 
 export interface ChatView {

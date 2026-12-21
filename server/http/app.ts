@@ -50,6 +50,7 @@ import type { Search } from '../search/index.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG, type Store } from '../store.ts';
 import { ConflictError, normalizeRoles, type Orchestrator } from '../teams/orchestrator.ts';
 import { checkTeam, deleteRole, getRole, listRoles, upsertRole } from '../teams/roles.ts';
+import { compositionLabel, picksOf, WORK_TYPES, type WorkType } from '../../shared/roles.ts';
 import type { ClaudeAiState, Priority, StateSnapshot, TemplateRole } from '../../shared/types.ts';
 
 const log = logger('http');
@@ -413,10 +414,21 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.delete('/api/knowledge/:id', (c) => { if (!store.deleteKnowledge(c.req.param('id'))) throw new HttpError(404, st('없는 항목입니다')); return c.json({ ok: true }); });
 
   app.post('/api/proposals/:id/approve', async (c) => {
-    const b = await body(c, z.object({ roles: z.array(roleZ).optional(), priority: priorityZ.optional(), project_id: z.string().nullable().optional(), budget_usd: z.number().positive().nullable().optional(), confirm: z.boolean().optional() }));
+    const b = await body(c, z.object({ roles: z.array(roleZ).optional(), priority: priorityZ.optional(), project_id: z.string().nullable().optional(), budget_usd: z.number().positive().nullable().optional(), work_type: z.enum(WORK_TYPES as [WorkType, ...WorkType[]]).optional(), confirm: z.boolean().optional() }));
     if (c.get('access') === 'remote' && !b.confirm) throw new HttpError(409, st('원격에서는 한 번 더 확인이 필요합니다'));
     // 카드에서 역할을 더하거나 뺐으면 안전 규칙(위험 영역 검증 필수·상한·권한)을 다시 본다
     const p = store.getProposal(c.req.param('id'));
+    // 팀 확장 카드: 같은 팀에 더한다(지금 세션이 PM 이 됨)
+    if (p?.expand_team_id) {
+      if (p.status !== 'pending') throw new HttpError(409, st('이미 처리된 제안입니다'));
+      const roles = b.roles ? normalizeRoles(b.roles as TemplateRole[]) : p.roles;
+      try { orch.expandTeam(p.expand_team_id, picksOf(roles), '사용자', p.reason ?? ''); }
+      catch (e) { throw new HttpError(409, e instanceof Error ? e.message : String(e)); }
+      store.updateProposal(p.id, { status: 'approved', roles });
+      store.addChat({ role: 'event', body: st('팀 확장 승인 · 「{title}」 → {roles}', { title: p.title, roles: compositionLabel(roles) }), team_id: p.expand_team_id, proposal_id: p.id });
+      return c.json({ team: store.teamView(store.getTeam(p.expand_team_id)!) });
+    }
+    if (p && b.work_type && b.work_type !== p.work_type) store.updateProposal(p.id, { work_type: b.work_type });
     if (p && b.roles) {
       const bad = checkTeam(store, normalizeRoles(b.roles as TemplateRole[]), `${p.title}\n${p.instruction}\n${p.brief}`);
       if (bad) throw new HttpError(409, st('안전 규칙: {reason}', { reason: bad }));
@@ -424,7 +436,17 @@ export function createApp(d: AppDeps): Hono<Env> {
     const t = orch.createFromProposal(c.req.param('id'), { roles: b.roles as TemplateRole[] | undefined, priority: b.priority, project_id: b.project_id, budget_usd: b.budget_usd });
     return c.json({ team: store.teamView(t) });
   });
-  app.post('/api/proposals/:id/reject', (c) => { store.updateProposal(c.req.param('id'), { status: 'rejected' }); store.addChat({ role: 'event', body: st('제안을 거절했습니다'), proposal_id: c.req.param('id') }); return c.json({ ok: true }); });
+  app.post('/api/proposals/:id/reject', (c) => {
+    const p = store.getProposal(c.req.param('id'));
+    store.updateProposal(c.req.param('id'), { status: 'rejected' });
+    store.addChat({ role: 'event', body: st('제안을 거절했습니다'), proposal_id: c.req.param('id') });
+    // 확장 카드를 거절하면 팀에 알려 지금 구성으로 계속하게 한다
+    if (p?.expand_team_id && p.status === 'pending') {
+      store.setKv(`expand_req:${p.expand_team_id}`, null);
+      try { orch.message(p.expand_team_id, '[플랫폼] 사용자가 팀 확장을 거절했다. 지금 구성(1인)으로 계속해라.', 'po', 'instruction'); } catch { /* 끝난 팀 */ }
+    }
+    return c.json({ ok: true });
+  });
 
   /* ---------- 팀 조작 ---------- */
   app.post('/api/teams/:id/pause', async (c) => { team(c.req.param('id')); await orch.pause(c.req.param('id'), 'user', st('사용자가 멈춤')); return c.json({ ok: true }); });

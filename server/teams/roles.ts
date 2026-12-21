@@ -91,3 +91,13 @@ export function compositionStats(store: Store, orgId: string | null, limit = 200
   return [...by.entries()].map(([label, xs]) => { const v = [...xs].sort((a, b) => a - b); return { label, n: v.length, median_min: Math.round(v[Math.floor(v.length / 2)]! * 10) / 10 }; })
     .sort((a, b) => b.n - a.n);
 }
+
+/** 작업 종류별 실측(1인/다인) — 사용자 기준(ui·simple·modify → 1인 / major·new → 다인)이 맞는지 점검 */
+export function workTypeStats(store: Store, orgId: string | null, limit = 300): { work_type: string; solo: boolean; n: number; median_min: number }[] {
+  const rows = store.db.prepare("SELECT work_type, roles, ai_min FROM work_runs WHERE coalesce(org_id, '') = coalesce(?, '') AND work_type IS NOT NULL ORDER BY id DESC LIMIT ?").all(orgId, limit) as { work_type: string; roles: string | null; ai_min: number }[];
+  const by = new Map<string, number[]>();
+  for (const r of rows) { const k = `${r.work_type}|${(r.roles ?? '').startsWith('1인') ? 1 : 0}`; if (!by.has(k)) by.set(k, []); by.get(k)!.push(r.ai_min); }
+  const order = ['ui', 'simple', 'modify', 'major', 'new'];
+  return [...by.entries()].map(([k, xs]) => { const [w, s1] = k.split('|'); const v = [...xs].sort((a, b) => a - b); return { work_type: w!, solo: s1 === '1', n: v.length, median_min: Math.round(v[Math.floor(v.length / 2)]! * 10) / 10 }; })
+    .sort((a, b) => order.indexOf(a.work_type) - order.indexOf(b.work_type) || Number(b.solo) - Number(a.solo));
+}
