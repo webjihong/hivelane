@@ -618,4 +618,10 @@ CREATE TABLE cost_recalc (
 );
 `,
   },
+  {
+    // 「시간을 어디에 썼나」 실측(JSON: 첫 수정까지·넘김·줄 대기·도구·모델) — 느린 원인 근거
+    id: 17,
+    name: 'work_runs_spent',
+    sql: `ALTER TABLE work_runs ADD COLUMN spent TEXT;`,
+  },
 ];

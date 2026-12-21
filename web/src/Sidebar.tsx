@@ -213,7 +213,7 @@ function TeamItem({ tm, r, now }: { tm: TeamView; r: Route; now: number }) {
   const on = r.name === 'team' && r.id === tm.id;
   const loud = tm.unread > 0 || dot === 'ask';
   return (
-    <a href={`#team-${tm.id}`} className={`sb-item${on ? ' on' : ''}${loud ? ' loud' : ''}${dot === 'idle' ? ' dim' : ''}`} title={`${tm.title || tm.name} · ${DOT_LABEL[dot]}${tm.busy_note ? ` · ${tm.busy_note}` : ''}`}>
+    <a href={`#team-${tm.id}`} className={`sb-item${on ? ' on' : ''}${loud ? ' loud' : ''}${dot === 'idle' ? ' dim' : ''}`} title={`${tm.title || tm.name} · ${DOT_LABEL[dot]}${tm.busy_note ? ` · ${tm.busy_note}` : ''}${tm.wip?.n ? ` · ${t('작업 중 변경 {n}개', { n: tm.wip.n })}` : ''}`}>
       <span className={`sdot ${dot}`} aria-label={DOT_LABEL[dot]} />
       <span className="sb-name">{tm.title || tm.name}</span>
       {note && (note.cls === 'b-ask' ? <span className="sb-badge ask">{note.text}</span> : <span className={`sb-note ${note.cls}`}>{note.text}</span>)}

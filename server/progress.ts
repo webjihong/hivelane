@@ -9,9 +9,10 @@ import { computeProgress, NOMINAL_STEP_MIN, parseEstMin, progressWorthy, type Pr
 import type { TeamProgressView } from '../shared/types.ts';
 import { nowIso, truncate } from './util.ts';
 import { costShown } from './costShow.ts';
+import { timeSpent } from './teams/timeSpent.ts';
 
 interface Row { team_id: string; title: string; started_at: string; planned_at: string | null; done_at: string | null; status: string | null; active_ms: number; run_since: number | null; shown: number; reported: number | null; note: string | null; cost_start: number }
-export interface WorkRun { id: number; team_id: string; org_id: string | null; title: string; est_min: number | null; ai_min: number; wait_min: number; cost_usd: number; steps: number; status: string; started_at: string; finished_at: string }
+export interface WorkRun { id: number; team_id: string; org_id: string | null; title: string; est_min: number | null; ai_min: number; wait_min: number; cost_usd: number; steps: number; status: string; started_at: string; finished_at: string; spent?: string | null }
 
 const row = (store: Store, teamId: string) => store.db.prepare('SELECT * FROM team_progress WHERE team_id = ?').get(teamId) as Row | undefined;
 const activeOf = (r: Row, now: number) => r.active_ms + (r.run_since != null ? Math.max(0, now - r.run_since) : 0);
@@ -101,11 +102,13 @@ export function endJob(store: Store, team: TeamRow, status: 'done' | 'failed', n
   const total = Math.max(0, now - Date.parse(r.started_at));
   const ts = nowIso();
   store.db.prepare('UPDATE team_progress SET done_at = ?, status = ?, active_ms = ?, run_since = NULL, shown = 100, updated_at = ? WHERE team_id = ?').run(ts, status, active, ts, team.id);
-  const run = { team_id: team.id, org_id: t.org_id ?? null, project_id: t.project_id, title: r.title, est_min: est, ai_min: Math.round((active / 60_000) * 10) / 10, wait_min: Math.round((Math.max(0, total - active) / 60_000) * 10) / 10, cost_usd: Math.max(0, t.cost_usd - r.cost_start), steps: steps.length, status, started_at: r.started_at, finished_at: ts };
+  let spent: string | null = null;
+  try { const s = timeSpent(store.db, team.id, r.started_at, ts, now); spent = s ? JSON.stringify({ ...s, handoff_list: s.handoff_list.slice(0, 10) }) : null; } catch { /* 실측은 덤 */ }
+  const run = { team_id: team.id, org_id: t.org_id ?? null, project_id: t.project_id, title: r.title, est_min: est, spent, ai_min: Math.round((active / 60_000) * 10) / 10, wait_min: Math.round((Math.max(0, total - active) / 60_000) * 10) / 10, cost_usd: Math.max(0, t.cost_usd - r.cost_start), steps: steps.length, status, started_at: r.started_at, finished_at: ts };
   // 아주 짧은 일(1분 미만·계획 없음)은 근거로 쓸 가치가 없어 남기지 않는다
   if (run.ai_min < 1 && !steps.length) { bus.changed('team'); return null; }
-  const id = Number(store.db.prepare(`INSERT INTO work_runs (team_id, org_id, project_id, title, est_min, ai_min, wait_min, cost_usd, steps, status, started_at, finished_at)
-    VALUES (@team_id, @org_id, @project_id, @title, @est_min, @ai_min, @wait_min, @cost_usd, @steps, @status, @started_at, @finished_at)`).run(run).lastInsertRowid);
+  const id = Number(store.db.prepare(`INSERT INTO work_runs (team_id, org_id, project_id, title, est_min, ai_min, wait_min, cost_usd, steps, status, started_at, finished_at, spent)
+    VALUES (@team_id, @org_id, @project_id, @title, @est_min, @ai_min, @wait_min, @cost_usd, @steps, @status, @started_at, @finished_at, @spent)`).run(run).lastInsertRowid);
   bus.changed('team');
   return { id, ...run };
 }
@@ -129,6 +132,13 @@ function phaseOf(team: TeamRow, r: Row): ProgPhase {
   if (team.state === 'queued') return 'queued';
   if (['paused', 'down', 'reviving'].includes(team.state)) return 'paused';
   return 'wait';
+}
+
+/** 지금(또는 마지막) 일의 「시간을 어디에 썼나」 — 팀 화면용 */
+export function jobSpent(store: Store, teamId: string, now = Date.now()) {
+  const r = row(store, teamId);
+  if (!r) return null;
+  try { return timeSpent(store.db, teamId, r.started_at, r.done_at, now); } catch { return null; }
 }
 
 /** 단계당 AI 분(과거 실측): 이 팀 → 이 조직 → 없으면 NOMINAL_STEP_MIN */

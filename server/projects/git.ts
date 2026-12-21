@@ -173,6 +173,17 @@ function isLink(p: string): boolean { try { return lstatSync(p).isSymbolicLink()
 export interface ChangeRow { path: string; change_type: string; lines_added: number; lines_removed: number }
 
 /** base 커밋 대비 지금 worktree 의 변경(커밋된 것 + 안 된 것 + 새 파일). node_modules 링크는 제외. */
+/**
+ * 작업 중 변경 수: 커밋 안 한 변경(수정·추가·삭제·추적 안 한 파일). 가벼운 git status 한 번(색인 잠금 없이) · 실패하면 null.
+ * 추적 안 한 폴더는 하나로 센다(-unormal) — 정확한 줄 수가 아니라 「지금 고치고 있다」를 보이려는 값이다.
+ */
+export async function wipCount(wt: string): Promise<number | null> {
+  if (!existsSync(wt)) return null;
+  const r = await run('git', ['--no-optional-locks', '-C', wt, 'status', '--porcelain', '-unormal'], { timeoutMs: 15_000 });
+  if (r.code !== 0) return null;
+  return r.stdout.split('\n').filter((l) => l.trim() && !l.includes('node_modules')).length;
+}
+
 export async function collectChanges(wt: string, baseSha: string): Promise<ChangeRow[]> {
   const [num, status, untracked] = await Promise.all([
     git(wt, ['diff', '--numstat', '-M', baseSha]),

@@ -1,6 +1,6 @@
 import { systemLang } from './i18n.ts';
 import { leadOwned } from './notify/route.ts';
-import { progressView } from './progress.ts';
+import { jobSpent, progressView } from './progress.ts';
 import type { DB } from './db/index.ts';
 import { bus, type AgentEventRow, type ChatRow } from './bus.ts';
 import { newId, nowIso, parseJson } from './util.ts';
@@ -104,6 +104,20 @@ export function effectiveBlocked(p: Project | null): string[] {
 
 export class Store {
   constructor(readonly db: DB) {}
+  /** 작업 중 변경(커밋 안 한 변경 수) — 메모리에만(엔진이 1분마다 git status 로 채움) */
+  private wip = new Map<string, { n: number; at: string }>();
+  /** 바뀌었으면 true(화면 갱신) */
+  setWip(teamId: string, n: number | null): boolean {
+    const cur = this.wip.get(teamId);
+    if (n == null) { if (!cur) return false; this.wip.delete(teamId); bus.changed('team'); return true; }
+    this.wip.set(teamId, { n, at: nowIso() });
+    if (cur?.n === n) return false;
+    bus.changed('team');
+    return true;
+  }
+  /** 이 목록에 없는 팀의 작업 중 변경을 지운다(끝난 팀) */
+  keepWip(live: Set<string>): void { for (const id of [...this.wip.keys()]) if (!live.has(id)) this.setWip(id, null); }
+  getWip(teamId: string): { n: number; at: string } | null { return this.wip.get(teamId) ?? null; }
 
   /* ---------- settings ---------- */
   getSettings(): Settings {
@@ -746,6 +760,7 @@ export class Store {
       last_check_at: t.last_check_at, last_check_ok: t.last_check_ok == null ? null : !!t.last_check_ok, readable_team_ids: parseJson<string[]>(t.readable_team_ids, []), agents,
       template_id: t.lifetime === 'standing' ? this.getKv<string | null>(`standing_tpl:${t.id}`, null) : task?.template_id ?? null,
       busy_note: busy ? `${busy.role_name}: ${busy.current_step}` : null,
+      wip: this.getWip(t.id),
       unread: this.teamUnread(t.id),
       lead_quiet: this.leadQuiet(t),
       env_mode: t.env_mode === 'mine' ? 'mine' : 'isolated',
@@ -763,6 +778,7 @@ export class Store {
       files: this.teamFiles(id),
       decisions: this.db.prepare('SELECT id, actor, action, reason, created_at FROM po_decisions WHERE team_id = ? ORDER BY id DESC LIMIT 100').all(id) as TeamDetail['decisions'],
       summaries: this.summaries(id, 30),
+      spent: jobSpent(this, id),
       images: (this.db.prepare('SELECT * FROM image_gen_log WHERE team_id = ? ORDER BY id DESC LIMIT 30').all(id) as (Omit<ImageGenRecord, 'files' | 'ok'> & { files: string; ok: number })[]).map((r) => ({ ...r, files: parseJson<string[]>(r.files, []), ok: !!r.ok })),
     };
   }
@@ -828,4 +844,30 @@ export const BUILTIN_TEMPLATES: TeamTemplate[] = [
 export function seedTemplates(store: Store): void {
   const have = new Set(store.listTemplates().map((t) => t.id));
   for (const t of BUILTIN_TEMPLATES) if (!have.has(t.id)) store.upsertTemplate(t);
+  // 소규모·긴급 빠른 경로용 1인팀: 사용자가 만든 1인팀(역할 하나)이 없을 때만
+  if (!soloTemplate(store)) store.upsertTemplate(SOLO_TEMPLATE);
+}
+
+export const SOLO_TEMPLATE: TeamTemplate = { id: 'tpl-solo', name: '1인팀', description: '작은 일·긴급 · PM 혼자 조사·수정·검사(넘김 없음)', builtin: true, roles: [
+  { key: 'pm', name: 'PM', model: 'opus', mode: 'session', tools: 'pm' }] };
+
+/** 1인팀 템플릿(역할 하나): 사용자 것(tpl-1 등) 먼저, 없으면 기본 tpl-solo */
+export function soloTemplate(store: Store): TeamTemplate | null {
+  const all = store.listTemplates().filter((t) => t.roles.length === 1 && t.id !== 'tpl-ops');
+  return all.find((t) => !t.builtin) ?? all.find((t) => t.id === SOLO_TEMPLATE.id) ?? all[0] ?? null;
+}
+
+export type TeamSize = 'small' | 'normal' | 'large';
+/**
+ * 제안의 템플릿: 총괄이 고른 것이 있으면 그것. 없으면 크기(긴급은 「작음」으로 봄) → 작음 = 1인팀 · 큼 = 큰 기능 팀 · 보통 = 프로젝트 기본 → 기본 개발팀.
+ */
+export function pickTemplate(store: Store, p: { template_id?: string | null; size?: TeamSize | null; priority?: string | null; projectDefault?: string | null }): TeamTemplate {
+  const chosen = store.getTemplate(p.template_id);
+  if (chosen) return chosen;
+  const size = p.size ?? (p.priority === 'urgent' ? 'small' : 'normal');
+  const all = store.listTemplates();
+  const byId = (id: string | null | undefined) => (id ? all.find((t) => t.id === id) ?? null : null);
+  if (size === 'small') { const s = soloTemplate(store); if (s) return s; }
+  if (size === 'large') { const b = byId('tpl-big'); if (b) return b; }
+  return byId(p.projectDefault) ?? byId('tpl-dev') ?? all[0]!;
 }

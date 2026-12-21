@@ -13,5 +13,6 @@
  * 8 = 조건부 자동 종료(TeamView.finishCondition)
  * 9 = 비용 표시 설정(Settings.showCost)
  * 10 = 슈퍼 권한 만료 임박 알림(superByOrg.warnSoon)
+ * 11 = 작업 중 변경(TeamView.wip) · 시간 분해(TeamDetail.spent · TimeSpent)
  */
-export const API_VERSION = 10;
+export const API_VERSION = 11;

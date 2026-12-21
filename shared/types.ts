@@ -245,6 +245,27 @@ export interface TeamView {
   template_id: string | null;
   agents: AgentView[];
   busy_note: string | null;
+  /** 작업 중 변경: worktree 의 커밋 안 한 변경 수(git status · 1분마다) — 「바뀐 파일」이 0이어도 일하는 중임을 보인다 */
+  wip?: { n: number; at: string } | null;
+}
+
+/** 「시간을 어디에 썼나」(분) — 팀원별 합이라 여러 명이 함께 일하면 total 보다 클 수 있다 */
+export interface TimeSpent {
+  total_min: number;
+  /** 일 시작 → 처음 파일 수정 */
+  first_edit_min: number | null;
+  /** PM → 팀원 넘김 횟수·걸린 시간·첫 움직임까지 지연 합 */
+  handoffs: number;
+  handoff_min: number;
+  handoff_lag_min: number;
+  handoff_list: { to: string; min: number; lag_sec: number | null }[];
+  /** 무거운 명령 줄 대기 */
+  queue_min: number;
+  /** 도구 실행(넘김·줄 대기 빼고) */
+  tool_min: number;
+  /** 모델 응답 대기(앞 도구 끝 → 다음 도구 시작) */
+  model_min: number;
+  agents: number;
 }
 
 export interface ProposalView {
@@ -647,6 +668,8 @@ export interface TeamDetail {
   summaries: { stage: string; body: string; created_at: string }[];
   /** 이 팀의 이미지 생성 기록(최근 것부터) */
   images?: ImageGenRecord[];
+  /** 지금(또는 마지막) 일의 시간 분해 */
+  spent?: TimeSpent | null;
 }
 
 /** 이미지 생성(Codex) 설정 */

@@ -39,4 +39,6 @@ export default {
   '진행 취소': 'Cancel run',
   '끝난 팀입니다. 이어서 하려면 총괄에게 새 업무로 맡기세요.': 'This team is finished. To continue, give the Lead a new task.',
   '닫기': 'Close',
+  '작업 중 변경 {n}개': '{n} uncommitted changes',
+  '커밋 전 변경(1분마다 잼) — 「바뀐 파일」은 팀원 턴이 끝날 때 모입니다': 'Uncommitted changes (measured every minute) — “Changed files” is collected when a member’s turn ends',
 } as Record<string, string>;

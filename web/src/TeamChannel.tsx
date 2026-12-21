@@ -70,6 +70,7 @@ function Head({ tm, snap, detail }: { tm: TeamView; snap: StateSnapshot; detail:
           {tm.lifetime === 'standing' ? t('직속 팀') : t('업무 팀')}{tm.project_name ? ` · ${tm.project_name}` : ''} · {note?.text ?? DOT_LABEL[dot]}
           {tm.env_mode === 'mine' && <span className="tc-chip">{t('내 환경')}</span>}
           {tm.busy_note && tm.state === 'running' && <span className="muted"> · {tm.busy_note}</span>}
+          {!!tm.wip?.n && <span className="muted" title={t('커밋 전 변경(1분마다 잼) — 「바뀐 파일」은 팀원 턴이 끝날 때 모입니다')}> · {t('작업 중 변경 {n}개', { n: tm.wip.n })}</span>}
           <span className="muted"><Cost usd={tm.cost_usd} sep=" · " /></span>
         </div>
       </div>

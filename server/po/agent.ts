@@ -9,7 +9,7 @@ import type { AppConfig } from '../config.ts';
 import { logger } from '../log.ts';
 import type { Notifier } from '../notify/index.ts';
 import type { Search } from '../search/index.ts';
-import type { Store, TeamRow } from '../store.ts';
+import type { Store, TeamRow, TeamSize } from '../store.ts';
 import { Orchestrator, type TurnRunner } from '../teams/orchestrator.ts';
 import { parseJson, truncate } from '../util.ts';
 import { forAgent } from '../uploads.ts';
@@ -22,7 +22,7 @@ import { applyCleanup, countRemoved, formatScan, scanGit } from '../projects/git
 import { st } from '../i18n.ts';
 import { archiveForCleanup } from '../projects/cleanwatch.ts';
 import { readPatch } from '../projects/archive.ts';
-import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG } from '../store.ts';
+import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG, pickTemplate } from '../store.ts';
 import { linkProposal, linkTeam, type XorgLink } from '../xorg.ts';
 import { clearFallback, leadNotify } from '../notify/route.ts';
 import { CHOICE_LABEL, choicesFor, type McpApprovals, type McpRegistry, type SessionMcp } from '../mcp/index.ts';
@@ -67,7 +67,7 @@ export interface PoTools {
   readTeamPatch(teamId: string, path?: string): string; getTimeline(fromIso?: string, toIso?: string, project?: string, scope?: 'org' | 'all'): string;
   searchRecords(q: string, project?: string, scope?: 'org' | 'all'): Promise<string>;
   forwardToOrg(org: string, message: string): string;
-  proposeTeam(p: { project: string | null; title: string; instruction: string; brief: string; template_id: string; roles?: TemplateRole[]; priority: Priority; budget_usd?: number | null; note?: string }): string;
+  proposeTeam(p: { project: string | null; title: string; instruction: string; brief: string; template_id?: string | null; size?: TeamSize; roles?: TemplateRole[]; priority: Priority; budget_usd?: number | null; note?: string }): string;
   systemStatus(): Promise<string>;
   learn(k: { kind: 'skill' | 'note'; name: string; when_to_use?: string; body: string; source?: string }): string; recall(name: string): string; forget(name: string): string;
   createStanding(p: { name: string; project: string | null; template_id: string; brief: string; roles?: TemplateRole[]; check_command?: string | null; check_interval_sec?: number | null }): string;
@@ -510,9 +510,9 @@ ${chat}
       proposeTeam: (p) => {
         const s = store.getSettings();
         const o = this.org();
-        const tpl = store.getTemplate(p.template_id) ?? store.listTemplates()[0]!;
         const mine = store.listProjects(org);
         const pid = projectId(p.project) ?? (mine.length === 1 ? mine[0]!.id : null);
+        const tpl = pickTemplate(store, { template_id: p.template_id, size: p.size, priority: p.priority, projectDefault: pid ? store.getProject(pid)?.default_template_id : null });
         const prop = (() => { const pr = store.insertProposal({ org_id: org, project_id: pid, title: p.title, instruction: p.instruction, brief: p.brief, template_id: tpl.id, roles: p.roles?.length ? p.roles : tpl.roles, priority: p.priority, budget_usd: p.budget_usd ?? o?.default_budget_usd ?? s.defaultBudgetUsd, note: p.note ?? '' }); if (this.fwd?.from) linkProposal(store, pr.id, this.fwd); return pr; })();
         this.chat({ role: 'po', body: p.note?.trim() || st('「{title}」 팀 구성을 제안합니다.', { title: p.title }), proposal_id: prop.id });
         if (o?.auto_approve ?? s.autoApprove) {
@@ -520,7 +520,7 @@ ${chat}
           this.chat({ role: 'event', body: st('자동 승인 · 「{title}」 팀 생성', { title: p.title }), team_id: team.id, tone: 'good' });
           return `제안 ${prop.id} 를 만들었고 자동 승인 설정이라 팀 ${team.id} 가 생성됐다.`;
         }
-        return `제안 ${prop.id} 를 만들었다. 사용자가 화면에서 승인하면 팀이 생긴다.`;
+        return `제안 ${prop.id} 를 만들었다(템플릿 ${tpl.name} · ${tpl.id}). 사용자가 화면에서 승인하면 팀이 생긴다.`;
       },
       terminalList: () => this.terminals?.describeForAi() ?? '터미널 기능이 없습니다.',
       terminalRead: (id, lines) => { if (!this.terminals) return '터미널 기능이 없습니다.'; try { return this.terminals.readText(id, lines ?? 200) || '(출력 없음)'; } catch (e) { return e instanceof Error ? e.message : String(e); } },
@@ -735,7 +735,9 @@ function poMcpServer(impl: PoTools) {
     T('forward_to_org', '다른 조직의 총괄에게 말을 전한다. 사용자가 이번 대화에서 그 조직(총괄)에게 전하라고 명시했을 때만. 원문만 넘어가고 기록·첨부는 넘기지 않는다', { org: z.string().describe('조직 이름 또는 id'), message: z.string().min(1).max(4000) }, async (a) => text(impl.forwardToOrg(a.org, a.message))),
     T('propose_team', '팀 구성을 제안한다(사용자가 승인해야 생성)', {
       project: z.string().nullable().describe('프로젝트 id 또는 이름'), title: z.string(), instruction: z.string().describe('사용자 원문'), brief: z.string().describe('PM에게 줄 구체적 지시'),
-      template_id: z.string(), roles: z.array(roleSchema).optional().describe('템플릿 역할을 바꿀 때만'), priority: z.enum(['urgent', 'normal', 'low']).default('normal'),
+      template_id: z.string().optional().describe('list_templates 에서. 비우면 size(긴급은 small)로 고른다'),
+      size: z.enum(['small', 'normal', 'large']).optional().describe('small = 고칠 위치가 지시서에 있고 정할 것이 없는 작은 일(1인팀) · normal = 기본 개발팀 · large = 여러 단계·큰 기능(큰 기능 팀)'),
+      roles: z.array(roleSchema).optional().describe('템플릿 역할을 바꿀 때만'), priority: z.enum(['urgent', 'normal', 'low']).default('normal'),
       budget_usd: z.number().optional().describe('사용자가 상한을 말했을 때만. 없으면 설정 기본값(기본 무제한)'), note: z.string().optional().describe('사용자에게 보일 한두 문장'),
     }, async (a) => text(impl.proposeTeam({ ...a, project: a.project ?? null, roles: a.roles as TemplateRole[] | undefined }))),
     T('system_status', '맥 전체 CPU·메모리와 누가 쓰고 있는지(출처별 합계: Claude Code 세션·앱·Hivelane 팀, CPU·메모리 상위 프로세스, 작업 디렉토리). 리소스 질문엔 먼저 이것', {}, async () => text(await impl.systemStatus())),
@@ -800,13 +802,15 @@ export function taskStatusText(team: { id: string }, d: NonNullable<ReturnType<S
   const todo = d.checklist.filter((c) => !c.done);
   const doneN = d.checklist.length - todo.length;
   const files = d.files.map((f) => f.path);
+  // 「바뀐 파일」은 턴이 끝날 때 모인다 — 긴 턴 동안에는 커밋 전 변경 수(1분마다)로 일하는 중임을 보인다
+  const wip = d.team.wip ? ` · 작업 중 변경 ${d.team.wip.n}개(커밋 전 · ${Math.max(0, Math.round((Date.now() - Date.parse(d.team.wip.at)) / 60_000))}분 전 잰 값)` : '';
   if (!detail) {
     return [
       head,
       `할 일: ${doneN}/${d.checklist.length} 완료${todo.length ? `\n남은 일:\n${todo.slice(0, 8).map((c) => `- [ ] ${truncate(c.text, 160)}`).join('\n')}${todo.length > 8 ? `\n… 외 ${todo.length - 8}개` : ''}` : ''}`,
       `질문: ${d.team.question?.text ? truncate(d.team.question.text, 600) : '-'}`,
       `최근 보고:\n${d.summaries.slice(0, 2).map((s) => `[${s.stage}] ${truncate(s.body, 700)}`).join('\n') || '-'}`,
-      `바뀐 파일 ${files.length}개${files.length ? `: ${files.slice(0, 10).join(', ')}${files.length > 10 ? ` … (전체는 detail: true)` : ''}` : ''}`,
+      `바뀐 파일 ${files.length}개${files.length ? `: ${files.slice(0, 10).join(', ')}${files.length > 10 ? ` … (전체는 detail: true)` : ''}` : ''}${wip}`,
     ].join('\n');
   }
   const out = [
@@ -814,7 +818,7 @@ export function taskStatusText(team: { id: string }, d: NonNullable<ReturnType<S
     `할 일:\n${d.checklist.map((c) => `- [${c.done ? 'x' : ' '}] ${truncate(c.text, 300)}`).join('\n') || '(없음)'}`,
     `질문: ${d.team.question?.text ?? '-'}`,
     `최근 요약:\n${d.summaries.slice(0, 4).map((s) => `[${s.stage}] ${truncate(s.body, 1500)}`).join('\n')}`,
-    `바뀐 파일 ${files.length}개: ${files.slice(0, 200).join(', ') || '-'}${files.length > 200 ? ` … 외 ${files.length - 200}개(find_changes 로 좁혀 보기)` : ''}`,
+    `바뀐 파일 ${files.length}개: ${files.slice(0, 200).join(', ') || '-'}${files.length > 200 ? ` … 외 ${files.length - 200}개(find_changes 로 좁혀 보기)` : ''}${wip}`,
   ].join('\n');
   return out.length > 30_000 ? `${out.slice(0, 30_000)}\n…(길어서 줄임)` : out;
 }

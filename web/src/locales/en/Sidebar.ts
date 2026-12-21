@@ -143,4 +143,5 @@ export default {
   '확인?': 'Confirm?',
   '업무 팀@목록': 'Task teams',
   'worktree·로컬 브랜치를 살펴보는 중입니다(서버가 다시 시작하면 몇 분 걸림)': 'Checking worktrees and local branches (takes a few minutes after the server restarts)',
+  '작업 중 변경 {n}개': '{n} uncommitted changes',
 } as Record<string, string>;

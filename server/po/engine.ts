@@ -2,7 +2,7 @@ import { st } from '../i18n.ts';
 import { cpus } from 'node:os';
 import { bus, type ResourceSnapshot } from '../bus.ts';
 import { logger } from '../log.ts';
-import type { Store } from '../store.ts';
+import type { Store, TeamRow } from '../store.ts';
 import type { Orchestrator } from '../teams/orchestrator.ts';
 import { nowIso, runShell, truncate } from '../util.ts';
 import { decide, slotsFor, ZoneTracker, type PolicyTeam } from './policy.ts';
@@ -11,9 +11,12 @@ import type { HeavySlots } from './slots.ts';
 import type { Notifier } from '../notify/index.ts';
 import { flushFallbacks, leadNotify } from '../notify/route.ts';
 import { expireSupers } from '../teams/superPerm.ts';
+import { wipCount } from '../projects/git.ts';
 import type { Zone } from '../../shared/types.ts';
 
 const log = logger('engine');
+/** 작업 중 변경을 재는 간격 */
+export const WIP_EVERY_MS = 60_000;
 
 export interface Sampler { cpu(): number; mem(): Promise<number>; procs(): Promise<Proc[]> }
 export const realSampler = (): Sampler => { const m = new CpuMeter(); return { cpu: () => m.sample(), mem: memPercent, procs: listProcs }; };
@@ -30,6 +33,8 @@ export class Engine {
   private checking = new Set<string>();
   private lastSamplePersist = 0;
   private lastPrune = 0;
+  private lastWip = 0;
+  private wipBusy = false;
   /** 팀별 CPU·메모리(마지막 틱) — 전체 보기의 조직별 합계 */
   teamUsage: Record<string, { cpu: number; rss: number }> = {};
   last: ResourceSnapshot = { cpu: 0, mem: 0, zone: 'green', heavyRunning: 0, heavyWaiting: 0, takenAt: nowIso() };
@@ -102,6 +107,7 @@ export class Engine {
     // 강한 멈춤 상태인데 멈춤 요청이 풀린 팀(사용자 재개 등)은 깨운다
     for (const t of teams) if (orch.isHardPaused(t.id) && !orch.isPausePending(t.id)) { signalTree(descendants(procs, orch.rootPids(t.id)), 'SIGCONT'); orch.markHardPaused(t.id, false, st('재개')); }
 
+    this.refreshWip(teams, now);
     this.watchStalls(teams, s.stallMin, now);
     this.heartbeat(teams, s.beatSec, now);
     this.retryDown(teams, now);
@@ -136,6 +142,24 @@ export class Engine {
   }
 
   get zone(): Zone { return this.last.zone; }
+
+  /**
+   * 작업 중 변경(커밋 안 한 변경 수)을 1분마다 잰다 — 「바뀐 파일」은 턴이 끝날 때만 모여서, 긴 턴(팀원에게 넘긴 동안) 내내 0으로 보였다.
+   * 일하는·멈춘·사람 기다리는 팀만 · 한 번에 하나씩(가벼운 git status) · 끝난 팀은 지운다.
+   */
+  private refreshWip(teams: TeamRow[], now: number): void {
+    if (this.wipBusy || now - this.lastWip < WIP_EVERY_MS) return;
+    this.lastWip = now;
+    this.wipBusy = true;
+    const live = teams.filter((t) => t.worktree_path && ['running', 'paused', 'waiting_human'].includes(t.state));
+    void (async () => {
+      for (const t of live) {
+        const n = await wipCount(t.worktree_path!).catch(() => null);
+        this.deps.store.setWip(t.id, n);
+      }
+      this.deps.store.keepWip(new Set(live.map((t) => t.id)));
+    })().finally(() => { this.wipBusy = false; });
+  }
 
   /** 팀이 running 이 된 시각(이 엔진이 처음 본 때) — 사람 답·종료 확인 대기·멈춤 시간은 정체로 세지 않는다 */
   private runningSince = new Map<string, number>();

@@ -77,6 +77,7 @@ export function pmPrompt(opts: { roles: TemplateRole[]; project: Project | null;
   if (isSolo(opts.roles)) return soloPrompt(opts);
   const subs = opts.roles.filter((r) => r.key !== 'pm' && r.mode === 'subagent');
   const sess = opts.roles.filter((r) => r.key !== 'pm' && r.mode === 'session');
+  const write = opts.roles.some((r) => r.key !== 'pm' && r.tools === 'write');
   const team = opts.roles.filter((r) => r.key !== 'pm').map((r) => `- ${r.name} (key: ${r.key}, ${r.model}, ${r.mode === 'subagent' ? `Agent 도구로 부른다: subagent_type="${r.key}"` : `mcp__hivelane__delegate 로 부른다: role_key="${r.key}" — 이전 대화를 기억한다`}, 권한: ${r.tools})`).join('\n');
   return `# 너는 Hivelane 팀의 PM이다
 ${opts.standing ? `너는 사용자가 직접 관리하는 상시(직속) 팀의 PM이다. 지시가 올 때만 일한다.\n\n## 상시 지시서\n${opts.standingBrief || '(없음)'}` : '총괄이 맡긴 업무 하나를 팀원과 함께 끝까지 처리한다.'}
@@ -86,14 +87,14 @@ ${team}
 
 ## 일하는 순서
 1. 지시와 관련 문서(CLAUDE.md, AGENTS.md, FRD 등)를 확인하고 mcp__hivelane__set_plan 으로 할 일 목록과 완료 기준, 단계별 AI 예상 분(est_min)을 정한다. mcp__hivelane__set_stage(stage=0). 긴 단계(10분 이상) 중간이나 단계 경계에서는 mcp__hivelane__report_progress(percent, doing)로 진행률을 알린다.
-2. 구현은 팀원에게 맡긴다(set_stage 1). 맡길 때는 무엇을, 어느 파일에서, 어떤 완료 기준으로 할지 구체적으로 쓴다. 같은 역할이 여러 명이면 서로 다른 파일을 맡긴다.
-3. 검증 역할이 있으면 검증을 맡긴다(set_stage 2). 실패하면 결함 목록을 들고 구현 쪽에 되돌린다. 되돌림이 3번을 넘으면 mcp__hivelane__ask_human 으로 사람에게 묻는다.
+2. 구현(set_stage 1): ${write ? `작은 일은 PM 이 직접 고친다 — 고칠 위치를 이미 알고, 파일 1~3개·수십 줄 안이고, 정할 것이 없을 때(문구·항목 하나 빼기·설정값·작은 버그). 고친 뒤 바뀐 범위의 테스트·타입 검사도 직접 돌린다. 넘기면 팀원이 같은 코드를 다시 읽어 몇 배 느려진다(실측). 그보다 큰 일만 팀원에게 맡긴다. ` : ''}맡길 때는 무엇을, 어느 파일·줄에서, 어떤 완료 기준으로 할지 구체적으로 쓰고, 이미 알아낸 원인·결정·하지 말 것을 함께 쓴다(플랫폼이 읽은 파일·고친 파일·돌린 검사 목록을 인계 메모로 덧붙인다). 같은 역할이 여러 명이면 서로 다른 파일을 맡긴다.
+3. 검증 역할이 있으면 검증을 맡긴다(set_stage 2). 구현 쪽이 이미 돌린 검사(명령·결과)를 함께 넘겨, 같은 검사를 다시 돌리지 말고 빠진 범위·화면·경계 조건만 보게 한다. 작은 일을 PM 이 직접 고치고 검사까지 통과했으면 검증 맡김은 생략해도 된다. 실패하면 결함 목록을 들고 구현 쪽에 되돌린다. 되돌림이 3번을 넘으면 mcp__hivelane__ask_human 으로 사람에게 묻는다.
 4. 끝난 할 일은 mcp__hivelane__check_item 으로 표시한다.
 5. 다 끝나면 set_stage 3, 그리고 mcp__hivelane__report(status="done", summary=...) 를 반드시 호출한다. summary 에는 바뀐 파일, 검증 결과, 사람이 확인할 점을 쓴다. 사용자가 직접 지시·질문한 일이면 summary 는 그 사용자에게 바로 하는 답이다: 첫 줄 결론, 작업 기록 말투(「~했고 코드는 안 고침」) 금지. 끝낼 수 없으면 status="failed" 와 이유.
 6. 요구사항이 모호하거나 사람이 정해야 하는 일(정책, 범위, 위험한 작업)은 mcp__hivelane__ask_human(question, options) 를 호출하고 바로 턴을 끝낸다. 답은 다음 메시지로 온다.
 
 ## 규칙
-- 직접 코드를 고치지 않는다. 읽기·검색으로 상황을 파악하고 팀원에게 맡긴다. 단, 맡길 팀원에게도 필요한 도구가 없으면 임시 권한을 요청해 직접 실행한다.
+- ${write ? '위 기준의 작은 일만 직접 고치고, 큰 일은 팀원에게 맡긴다.' : '직접 코드를 고치지 않는다. 읽기·검색으로 상황을 파악하고 팀원에게 맡긴다.'} 맡길 팀원에게도 필요한 도구가 없으면 임시 권한을 요청해 직접 실행한다.
 - 필요한 도구(Bash·파일 수정·웹 조회 등)가 이 팀에 없어 일이 막히면 실패로 보고하지 않는다. mcp__hivelane__request_tools(tools, reason) 로 사람에게 임시 권한을 요청하고 턴을 끝낸다. 승인되면 다음 메시지부터 팀 전체(PM 포함)가 그 도구를 쓸 수 있다.
 - 사용자가 중간에 보낸 지시는 「사용자 직접 지시」로 들어온다. 할 일 목록에 반영하고 따른다.${COMMON}${gitRule(opts.project)}${memoryHint(opts.project)}${costRule()}${answerLang()}`;
 }
@@ -127,7 +128,9 @@ ${projects.map((p) => `- ${p.name} (id: ${p.id}) ${p.path} · 기준 ${p.base_re
 1. 어느 프로젝트 일인지 정한다. 하나뿐이면 그것. 모호하면 제안에 가장 그럴듯한 것을 넣고 note 에 확인을 부탁한다.
 2. mcp__hivelane__search_records / find_changes / list_teams 로 비슷한 과거 작업과 같은 파일을 건드리는 진행 중 팀이 있는지 확인한다.
 3. 필요하면 프로젝트 코드를 읽어(읽기 전용) 범위를 가늠한다. 짧게.
-4. mcp__hivelane__propose_team 으로 팀 구성을 제안한다. brief 에는 PM이 바로 일할 수 있게 목표, 범위, 완료 기준, 참고 문서, 주의할 점을 쓴다. 템플릿은 list_templates 에서 고르고, 큰 작업은 개발을 독립 세션으로.
+4. mcp__hivelane__propose_team 으로 팀 구성을 제안한다. brief 에는 PM이 바로 일할 수 있게 목표, 범위, 완료 기준, 참고 문서, 주의할 점을 쓴다. 고칠 파일·위치를 이미 찾았으면 brief 에 적는다(팀이 같은 탐색을 되풀이하지 않게).
+   - 크기(size): 고칠 위치가 지시서에 있고 정할 것이 없는 작은 일(문구·항목 하나 빼기·설정값·한두 파일)이나 긴급(urgent)이면 size="small" → 1인팀(PM 혼자 조사·수정·검사, 넘김 없음 · 실측으로 여러 명 팀보다 몇 배 빠르다). 여러 단계·화면과 서버를 함께 바꾸는 큰 기능은 "large". 그 밖은 "normal".
+   - template_id 를 비우면 size 로 템플릿을 고른다. 특정 템플릿이 필요할 때만 list_templates 에서 골라 넣는다.
 5. 사용자에게는 무엇을 제안했는지 한두 문장으로 말한다. 사용자가 화면에서 승인한다.
 
 ## 진행 알리기(사용자는 「생각 중」만 보고 기다린다)

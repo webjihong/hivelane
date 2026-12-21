@@ -140,7 +140,7 @@ export function Now({ snap }: { snap: StateSnapshot }) {
             {working.map((tm) => (
               <a key={tm.id} href={`#team-${tm.id}`} className="nw-row">
                 <span className={`sdot ${dotOf(tm)}`} />
-                <span className="nw-text"><b>{tm.title || tm.name}</b> · {tm.project_name ?? t('프로젝트 없음')} · {tm.state === 'paused' ? (tm.paused_reason ?? t('멈춤')) : tm.state === 'queued' ? t('대기열') : tm.busy_note ?? t('진행 중')}</span>
+                <span className="nw-text"><b>{tm.title || tm.name}</b> · {tm.project_name ?? t('프로젝트 없음')} · {tm.state === 'paused' ? (tm.paused_reason ?? t('멈춤')) : tm.state === 'queued' ? t('대기열') : tm.busy_note ?? t('진행 중')}{tm.wip?.n ? <span className="muted"> · {t('작업 중 변경 {n}개', { n: tm.wip.n })}</span> : null}</span>
                 {tm.lifetime === 'task' && <span className="nw-steps" aria-label={t('{stage} 단계', { stage: STAGE[Math.min(tm.stage, 3)]! })}>{STAGE.map((s, i) => <span key={s} className={i < tm.stage ? 'd' : i === tm.stage ? 'n' : ''} />)}</span>}
                 {tm.lifetime === 'task' && <span className="nw-when">{ago(tm.started_at, now, true)}</span>}
               </a>

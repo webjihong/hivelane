@@ -1,6 +1,6 @@
 import { CLOSABLE, TeamCleanButton } from './GitClean.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Priority, StateSnapshot, TeamDetail, TeamView } from '../../shared/types.ts';
+import type { Priority, StateSnapshot, TeamDetail, TeamView, TimeSpent } from '../../shared/types.ts';
 import { ImageRecords } from './ImageGen.tsx';
 import { MODEL_LABEL } from './art.ts';
 import { ChatInput } from './ChatInput.tsx';
@@ -95,6 +95,27 @@ function Agents({ tm }: { tm: TeamView }) {
 type Msg = { id: number; from_label: string; to_label: string | null; kind: string; body: string; created_at: string };
 
 /** 사용자가 이 팀에 직접 한 지시·답과 그에 대한 PM 의 답. 최신이 위. */
+/** 「시간을 어디에 썼나」 — 지금(또는 마지막) 일의 시간 분해(도구 실행 기록 기준) */
+function SpentPanel({ s }: { s: TimeSpent }) {
+  const fmt = (m: number) => (m < 1 ? t('{n}초', { n: Math.round(m * 60) }) : t('{n}분', { n: Math.round(m * 10) / 10 }));
+  const rows: { k: string; m: number; tip: string; note?: string }[] = [
+    { k: t('모델 응답 대기'), m: s.model_min, tip: t('도구와 도구 사이 — 모델이 읽고 생각하고 답을 쓰는 시간') },
+    { k: t('도구 실행'), m: s.tool_min, tip: t('명령·테스트·파일 읽기·수정이 실제로 돈 시간(줄 대기·넘김 빼고)') },
+    { k: t('무거운 명령 줄'), m: s.queue_min, tip: t('테스트·빌드 같은 무거운 명령이 자리를 기다린 시간') },
+    { k: t('팀원에게 넘김'), m: s.handoff_min, tip: t('PM 이 팀원 일을 기다린 시간(팀원의 모델·도구 시간과 겹침)'), note: s.handoffs ? t('{n}번 · 첫 움직임까지 {lag}', { n: s.handoffs, lag: fmt(s.handoff_lag_min) }) : undefined },
+  ];
+  const max = Math.max(1, ...rows.map((r) => r.m));
+  return (
+    <div className="panel spent"><h3>{t('시간을 어디에 썼나')} <small className="muted">{t('전체 {total}', { total: fmt(s.total_min) })}</small></h3>
+      <div className="kv"><div><small>{t('첫 파일 수정까지')}</small><b>{s.first_edit_min == null ? t('아직 없음') : fmt(s.first_edit_min)}</b></div></div>
+      <table className="spent-t"><tbody>{rows.map((r) => (
+        <tr key={r.k} title={r.tip}><th>{r.k}</th><td className="mono">{fmt(r.m)}</td><td className="spent-bar"><span style={{ width: `${Math.round((r.m / max) * 100)}%` }} /></td>{r.note ? <td className="muted small">{r.note}</td> : <td />}</tr>
+      ))}</tbody></table>
+      {s.agents > 1 && <p className="muted small">{t('팀원별 합이라 여러 명이 함께 일하면 전체 시간보다 클 수 있습니다.')}</p>}
+    </div>
+  );
+}
+
 function qaPairs(msgs: Msg[]): { q: Msg; a: Msg | null }[] {
   const sorted = [...msgs].sort((x, y) => x.id - y.id);
   const out: { q: Msg; a: Msg | null }[] = [];
@@ -298,13 +319,14 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
               <div className="panel"><h3>{t('할 일 · 완료 기준')}</h3>
                 <ul className="check">{check.length ? check.map((c) => <li key={c.idx} className={c.done ? 'ok' : ''}><span className="bx">{c.done ? '✓' : ''}</span><span>{c.text}</span></li>) : <li className="muted">{t('아직 없음')}</li>}</ul>
               </div>
-              <div className="panel"><h3>{t('바뀐 파일')}</h3>
+              <div className="panel"><h3>{t('바뀐 파일')}{!!tm.wip?.n && <small className="muted" title={t('커밋 전 변경(1분마다 잼) — 「바뀐 파일」은 팀원 턴이 끝날 때 모입니다')}> · {t('작업 중 변경 {n}개', { n: tm.wip.n })}</small>}</h3>
                 <ul className="files">{files.length ? files.map((f) => (
                   <li key={f.path}><button type="button" className="file-btn" title={f.path} onClick={() => setDiffPath(f.path)}><span className="p mono">{f.change_type === 'added' ? '＋ ' : f.change_type === 'deleted' ? '－ ' : ''}{f.path.split('/').slice(-2).join('/')}</span></button><span className="mono"><span className="add">+{f.lines_added}</span> <span className="del">−{f.lines_removed}</span></span></li>
                 )) : <li className="muted">{t('아직 없음')}</li>}</ul>
               </div>
             </>
           )}
+          {detail?.spent && <SpentPanel s={detail.spent} />}
           {!!detail?.images?.length && <div className="panel"><h3>{t('이미지 생성')}</h3><ImageRecords rows={detail.images} /></div>}
           <div className="panel"><h3>{t('총괄 결정 기록')}</h3>
             <ul className="decisions">{decs.length ? decs.map((d) => <li key={d.id}><span className="mono muted">{hhmm(d.created_at)}</span><span><b>{ACTOR[d.actor] ?? d.actor}</b> · {d.reason || d.action}</span></li>) : <li className="muted">{t('없음')}</li>}</ul>

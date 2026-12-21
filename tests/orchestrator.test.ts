@@ -7,7 +7,7 @@ import { HeavySlots } from '../server/po/slots.ts';
 import { Search } from '../server/search/index.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY } from '../server/store.ts';
 import type { TeamTools } from '../server/teams/tools.ts';
-import { Orchestrator, type TurnRunner } from '../server/teams/orchestrator.ts';
+import { Orchestrator, pmWrites, type TurnRunner } from '../server/teams/orchestrator.ts';
 import { sleep } from '../server/util.ts';
 import { makeRepo, testEnv } from './helpers.ts';
 
@@ -277,15 +277,22 @@ describe('리뷰 지적 회귀', () => {
     expect(spec.blockedPatterns?.length).toBeGreaterThan(0);
   });
 
-  it('팀원이 있는 팀의 PM 은 기존대로 읽기·지휘 도구와 PM 프롬프트', async () => {
+  it('쓰기 팀원이 있는 팀의 PM 은 작은 일을 직접 고칠 수 있다(쓰기 도구 + 기준) · 지휘 도구는 그대로', async () => {
     const env = setup(async (spec) => { tools(spec).report('done', 'ok'); });
     const team = env.orch.createFromProposal(env.propose().id);
     await env.orch.start(team.id); await env.orch.idle();
     const spec = env.runner.calls[0]!;
-    expect(spec.allowedTools).not.toContain('Edit');
-    expect(spec.allowedTools).not.toContain('Bash');
-    expect(spec.systemAppend).toContain('직접 코드를 고치지 않는다');
+    expect(spec.allowedTools).toContain('Edit');
+    expect(spec.allowedTools).toContain('Bash');
+    expect(spec.allowedTools).toContain('Agent');
+    expect(spec.systemAppend).toContain('작은 일은 PM 이 직접 고친다');
     expect(spec.systemAppend).not.toContain('1인 팀');
+  });
+
+  it('쓰기 팀원이 없는 팀(조사팀)의 PM 은 기존대로 읽기·지휘만', () => {
+    expect(pmWrites([{ key: 'pm', tools: 'pm' }, { key: 'explore', tools: 'read' }], false)).toBe(false);
+    expect(pmWrites([{ key: 'pm', tools: 'pm' }, { key: 'dev', tools: 'write' }], false)).toBe(true);
+    expect(pmWrites([{ key: 'pm', tools: 'pm' }, { key: 'explore', tools: 'read' }], true)).toBe(true);
   });
 
   it('M7: 보관 기간이 지난 팀의 세부 기록과 처리된 PO 사건을 정리, 파일 색인은 바뀐 것만', async () => {

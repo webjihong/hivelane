@@ -16,6 +16,7 @@ import { localClaudeBin } from '../mcp/claudeai.ts';
 import { ensureBin } from '../binaries.ts';
 import { isReadCall } from './readOnly.ts';
 import { stepDetail } from '../../shared/stepTitle.ts';
+import { handoffNote } from '../teams/handoff.ts';
 
 const log = logger('runner');
 
@@ -173,6 +174,7 @@ export class AgentRunner {
     const teamId = team?.id ?? null;
     const writable = spec.writableRoots ?? [spec.cwd];
     const toolOwner = new Map<string, string>(); // tool_use_id → agent id (서브에이전트 귀속)
+    const turnStarted = new Date().toISOString();
     const subByType = new Map<string, string>(); // subagent_type → role agent id
     const subLabel = new Map<string, string>();
     for (const [k, d] of Object.entries(spec.subagents ?? {})) { subByType.set(k, d.roleAgentId); subLabel.set(k, d.roleName); }
@@ -219,6 +221,12 @@ export class AgentRunner {
         // 서브에이전트는 끝날 때까지 기다리게 한다(백그라운드·격리 실행 금지)
         const inp: Record<string, unknown> = { ...(input.tool_input as Record<string, unknown>), run_in_background: false };
         delete inp.isolation; delete inp.team_name; delete inp.mode;
+        // PM 이 넘길 때: 이번 일에서 이미 읽은 파일·고친 파일·돌린 검사를 인계 메모로 붙인다(같은 탐색·검사 반복 방지)
+        if (team && typeof inp.prompt === 'string' && !(input as { agent_type?: string }).agent_type) {
+          const since = (store.db.prepare('SELECT started_at FROM team_progress WHERE team_id = ? AND done_at IS NULL').get(team.id) as { started_at: string } | undefined)?.started_at ?? turnStarted;
+          const note = handoffNote(store.db, { teamId: team.id, pmId: owner, since, cwd: input.cwd || spec.cwd });
+          if (note) inp.prompt = `${inp.prompt}\n${note}`;
+        }
         store.updateAgent(owner, { state: 'busy', current_step: describeTool(tool, inp) });
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: inp } };
       }

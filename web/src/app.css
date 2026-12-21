@@ -1735,3 +1735,10 @@ body.tf-moving, body.tf-moving * { cursor: grabbing !important; user-select: non
 .dk-link.on { color: var(--accent); font-weight: 600; }
 .dk-caret { font-size: 10px; opacity: .8; }
 @media (max-width: 760px), (pointer: coarse) { .dk-link { min-height: 32px; padding: 4px 10px; } }
+
+/* 시간을 어디에 썼나 */
+.spent-t { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 13px; }
+.spent-t th { text-align: left; font-weight: 500; white-space: nowrap; padding: 2px 8px 2px 0; }
+.spent-t td { padding: 2px 6px 2px 0; white-space: nowrap; }
+.spent-t .spent-bar { width: 45%; }
+.spent-t .spent-bar span { display: block; height: 8px; border-radius: 4px; background: var(--accent, #6b8afd); min-width: 2px; }

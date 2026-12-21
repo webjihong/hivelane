@@ -12,7 +12,7 @@ import { isMoneyText, logSuper, poPermitsOn, SUPER_APPROVAL, superBlocked, super
 import { hardReasonAsync, logPermit, PERMIT_WINDOW_MS, type VisibilityFn } from './permits.ts';
 import { CHOICE_LABEL, choicesFor, roleAccess, type ApprovalChoice, type GateResult, type McpApprovals, type McpRegistry, type SessionMcp, type Who } from '../mcp/index.ts';
 import { beginJob, endJob, estimateNudge, markCurrent, planEstimates, planJob, reportProgress } from '../progress.ts';
-import { addWorktree, collectChanges, isGoneWorktreeError, prepareDeps, pruneWorktrees, removeWorktree, slug, unmergedPaths } from '../projects/git.ts';
+import { addWorktree, collectChanges, wipCount, isGoneWorktreeError, prepareDeps, pruneWorktrees, removeWorktree, slug, unmergedPaths } from '../projects/git.ts';
 import { saveWorktreePatch } from '../projects/archive.ts';
 import { ASKER_SQL, effectiveBlocked, GH_RELEASE_APPROVAL, splitApproval, type AgentRow, type Store, type TeamRow } from '../store.ts';
 import { matchesAny } from '../util.ts';
@@ -26,6 +26,14 @@ import { resultText, type ImageGen } from '../imagegen.ts';
 import { moveProposalLink, replyToRequester, type SelfRepo } from '../xorg.ts';
 import type { AccountManager } from '../accounts.ts';
 import { isSolo, type Priority, type Project, type TemplateRole } from '../../shared/types.ts';
+
+/**
+ * PM 도 고칠 수 있나: 쓰기 팀원이 있는 팀이면 PM 에게도 같은 쓰기 도구를 준다(작은 일은 PM 이 직접 고침 — 넘김·재탐색 비용 줄이기).
+ * 조사·점검 팀(쓰기 팀원 없음)의 PM 은 읽기만.
+ */
+export function pmWrites(roles: Pick<TemplateRole, 'key' | 'tools'>[], envMine: boolean): boolean {
+  return envMine || roles.some((r) => r.key !== 'pm' && r.tools === 'write');
+}
 
 const log = logger('team');
 
@@ -584,7 +592,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const env = this.envFor(team, project);
     return {
       agent: pm, team, prompt, cwd: wt, systemAppend: pm.system_prompt + readNote + env.note + (image ? IMAGE_NOTE : ''),
-      allowedTools: [...new Set([...(isSolo(roles) ? [...presetTools('write'), 'Agent', 'WebFetch', 'WebSearch'] : presetTools(env.envMine ? 'write' : 'pm')), ...granted]), ...teamToolNames(sessionRoles.length > 0, readable, !!env.approval, image)],
+      allowedTools: [...new Set([...(isSolo(roles) ? [...presetTools('write'), 'Agent', 'WebFetch', 'WebSearch'] : pmWrites(roles, env.envMine) ? [...presetTools('write'), 'Agent'] : presetTools('pm')), ...granted]), ...teamToolNames(sessionRoles.length > 0, readable, !!env.approval, image)],
       additionalDirectories: [...(project?.memory_paths ?? []), ...readAll.map((p) => p.path), cfg.uploadsDir],
       writableRoots: [wt, ...env.extraWritable],
       heavyPatterns: project?.heavy_patterns ?? [],
@@ -813,8 +821,9 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const t = store.getTeam(teamId);
     if (!t?.worktree_path || !t.base_sha) return;
     try {
-      const rows = await collectChanges(t.worktree_path, t.base_sha);
+      const [rows, wip] = await Promise.all([collectChanges(t.worktree_path, t.base_sha), wipCount(t.worktree_path).catch(() => null)]);
       store.replaceFileChanges(teamId, rows);
+      store.setWip(teamId, wip);
       if (!t.project_id || !rows.length) return;
       // 겹침은 「일하는 중인 팀끼리」 · 「아직 기준 브랜치에 병합되지 않은 변경」만 본다(끝난 팀·종료 확인 대기 팀·이미 dev 에 들어간 변경은 소음)
       const base = store.getProject(t.project_id)?.base_ref ?? '';
