@@ -25,12 +25,19 @@ import { expandGrant, IMAGE_TOOL_NAME, imageMcpServer, teamMcpServer, teamToolNa
 import { resultText, type ImageGen } from '../imagegen.ts';
 import { moveProposalLink, replyToRequester, type SelfRepo } from '../xorg.ts';
 import type { AccountManager } from '../accounts.ts';
-import { isSolo, type Priority, type Project, type TemplateRole } from '../../shared/types.ts';
+import { isSolo, type Priority, type Project, type TemplateRole, type ToolPreset } from '../../shared/types.ts';
 
 /**
  * PM 도 고칠 수 있나: 쓰기 팀원이 있는 팀이면 PM 에게도 같은 쓰기 도구를 준다(작은 일은 PM 이 직접 고침 — 넘김·재탐색 비용 줄이기).
  * 조사·점검 팀(쓰기 팀원 없음)의 PM 은 읽기만.
  */
+/** 1인 팀 도구: 권한 상한(역할 목록 수준)까지. 상한이 없거나 쓰기면 모두(조사·수정·실행·커밋) */
+export function soloTools(cap: ToolPreset | undefined): string[] {
+  if (cap === 'read') return [...presetTools('read'), 'TodoWrite', 'WebFetch', 'WebSearch'];
+  if (cap === 'verify') return [...presetTools('verify'), 'WebFetch', 'WebSearch'];
+  return [...presetTools('write'), 'Agent', 'WebFetch', 'WebSearch'];
+}
+
 export function pmWrites(roles: Pick<TemplateRole, 'key' | 'tools'>[], envMine: boolean): boolean {
   return envMine || roles.some((r) => r.key !== 'pm' && r.tools === 'write');
 }
@@ -122,6 +129,7 @@ export class Orchestrator {
     this.createAgents(team, roles, store.getProject(projectId), false, '');
     store.updateProposal(proposalId, { status: 'approved', task_id: task.id, roles, priority, project_id: projectId, budget_usd: budget });
     moveProposalLink(store, proposalId, team.id); // 다른 조직 요청으로 만든 제안이면 그 팀에 「요청 원 조직」을 잇는다
+    if (p.reason || p.size) store.setKv(`compose:${team.id}`, { reason: p.reason ?? null, size: p.size ?? null });
     store.addMessage({ team_id: team.id, from_label: 'PO', to_label: 'PM', kind: 'instruction', body: p.brief });
     store.addDecision(team.id, 'user', 'approve', st('팀 구성 승인 · {roles}', { roles: roles.map((r) => `${r.name}(${r.model}${r.mode === 'session' && r.key !== 'pm' ? st('·독립') : ''})`).join(', ') }));
     store.addChat({ role: 'event', body: st('「{title}」 팀 생성 · {project} · 대기열에 들어감', { title: p.title, project: store.getProject(projectId)?.name ?? st('프로젝트 없음') }), team_id: team.id });
@@ -592,7 +600,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const env = this.envFor(team, project);
     return {
       agent: pm, team, prompt, cwd: wt, systemAppend: pm.system_prompt + readNote + env.note + (image ? IMAGE_NOTE : ''),
-      allowedTools: [...new Set([...(isSolo(roles) ? [...presetTools('write'), 'Agent', 'WebFetch', 'WebSearch'] : pmWrites(roles, env.envMine) ? [...presetTools('write'), 'Agent'] : presetTools('pm')), ...granted]), ...teamToolNames(sessionRoles.length > 0, readable, !!env.approval, image)],
+      allowedTools: [...new Set([...(isSolo(roles) ? soloTools(roles[0]?.cap) : pmWrites(roles, env.envMine) ? [...presetTools('write'), 'Agent'] : presetTools('pm')), ...granted]), ...teamToolNames(sessionRoles.length > 0, readable, !!env.approval, image)],
       additionalDirectories: [...(project?.memory_paths ?? []), ...readAll.map((p) => p.path), cfg.uploadsDir],
       writableRoots: [wt, ...env.extraWritable],
       heavyPatterns: project?.heavy_patterns ?? [],
@@ -1276,7 +1284,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
   }
 }
 
-function normalizeRoles(roles: TemplateRole[]): TemplateRole[] {
+export function normalizeRoles(roles: TemplateRole[]): TemplateRole[] {
   const out = roles.map((r) => ({ ...r, mode: r.key === 'pm' ? 'session' as const : r.mode, tools: r.key === 'pm' ? 'pm' as const : r.tools }));
   if (!out.some((r) => r.key === 'pm')) out.unshift({ key: 'pm', name: 'PM', model: 'opus', mode: 'session', tools: 'pm' });
   const seen = new Set<string>();

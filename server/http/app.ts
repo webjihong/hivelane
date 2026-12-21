@@ -48,7 +48,8 @@ import { applyMigration, backupDb, busyCount, mergeAll, migrationDraft, OrgError
 import { diffText, initRepo, inspectRepo } from '../projects/git.ts';
 import type { Search } from '../search/index.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG, type Store } from '../store.ts';
-import { ConflictError, type Orchestrator } from '../teams/orchestrator.ts';
+import { ConflictError, normalizeRoles, type Orchestrator } from '../teams/orchestrator.ts';
+import { checkTeam, deleteRole, getRole, listRoles, upsertRole } from '../teams/roles.ts';
 import type { ClaudeAiState, Priority, StateSnapshot, TemplateRole } from '../../shared/types.ts';
 
 const log = logger('http');
@@ -59,7 +60,7 @@ type Env = { Bindings: HttpBindings; Variables: { access: 'local' | 'remote'; lo
 /** 지시·답·총괄 대화 한 번에 보낼 수 있는 글자 수(긴 로그·명세 붙여넣기도 되게) · 상시 지시서 */
 export const MSG_MAX = 100_000;
 const BRIEF_MAX = 20_000;
-const roleZ = z.object({ key: z.string().min(1).max(20).regex(/^[a-z0-9_-]+$/), name: z.string().min(1).max(20), model: z.enum(['opus', 'sonnet', 'haiku']), mode: z.enum(['session', 'subagent']), tools: z.enum(['pm', 'write', 'verify', 'read']), prompt: z.string().max(4000).optional(), account: z.string().max(40).nullable().optional(), connections: z.record(z.string().max(40), z.enum(['none', 'read', 'write'])).optional() });
+const roleZ = z.object({ key: z.string().min(1).max(20).regex(/^[a-z0-9_-]+$/), name: z.string().min(1).max(20), model: z.enum(['opus', 'sonnet', 'haiku']), mode: z.enum(['session', 'subagent']), tools: z.enum(['pm', 'write', 'verify', 'read']), prompt: z.string().max(4000).optional(), account: z.string().max(40).nullable().optional(), connections: z.record(z.string().max(40), z.enum(['none', 'read', 'write'])).optional(), role: z.string().max(40).optional(), cap: z.enum(['pm', 'write', 'verify', 'read']).optional(), note: z.string().max(2000).optional() });
 const priorityZ = z.enum(['urgent', 'normal', 'low']);
 
 class HttpError extends Error { constructor(public status: 400 | 403 | 404 | 409, msg: string) { super(msg); } }
@@ -159,7 +160,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   /* ---------- 상태·스트림 ---------- */
   app.get('/api/state', (c) => {
     const snap: StateSnapshot = {
-      api: API_VERSION, version: VERSION, update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings: store.getSettings(), resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(),
+      api: API_VERSION, version: VERSION, update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings: store.getSettings(), resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(), roleCatalog: listRoles(store),
       teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id) })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id), activity: po.activityOf(o.id), queue: po.queueOf(o.id), watches: po.watchesOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, mcpApprovals: [...(d.mcp?.approvals.list() ?? []), ...(d.termRun?.list() ?? [])], superByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, superView(store, o.id)])), acctUsage: d.accounts?.usageSnap(store.listOrgs(), snapshotTeams(store.listTeams()).map((t) => ({ id: t.id, account: orch.rolesOf(t.id).find((r) => r.key === 'pm')?.account }))), vapidPublicKey: notifier.vapidPublicKey(), binaries: bins()?.status(),
     };
     return c.json(snap);
@@ -414,6 +415,12 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.post('/api/proposals/:id/approve', async (c) => {
     const b = await body(c, z.object({ roles: z.array(roleZ).optional(), priority: priorityZ.optional(), project_id: z.string().nullable().optional(), budget_usd: z.number().positive().nullable().optional(), confirm: z.boolean().optional() }));
     if (c.get('access') === 'remote' && !b.confirm) throw new HttpError(409, st('원격에서는 한 번 더 확인이 필요합니다'));
+    // 카드에서 역할을 더하거나 뺐으면 안전 규칙(위험 영역 검증 필수·상한·권한)을 다시 본다
+    const p = store.getProposal(c.req.param('id'));
+    if (p && b.roles) {
+      const bad = checkTeam(store, normalizeRoles(b.roles as TemplateRole[]), `${p.title}\n${p.instruction}\n${p.brief}`);
+      if (bad) throw new HttpError(409, st('안전 규칙: {reason}', { reason: bad }));
+    }
     const t = orch.createFromProposal(c.req.param('id'), { roles: b.roles as TemplateRole[] | undefined, priority: b.priority, project_id: b.project_id, budget_usd: b.budget_usd });
     return c.json({ team: store.teamView(t) });
   });
@@ -763,6 +770,23 @@ export function createApp(d: AppDeps): Hono<Env> {
   });
   app.delete('/api/templates/:id', (c) => { localOnly(c); store.deleteTemplate(c.req.param('id')); return c.json({ ok: true }); });
 
+  /* ---------- 역할 목록(역할 조립의 재료 · 맥에서만 바꿈) ---------- */
+  app.put('/api/roles/:key', async (c) => {
+    localOnly(c);
+    const key = c.req.param('key');
+    if (!/^[a-z][a-z0-9_-]{0,19}$/.test(key) || /\d$/.test(key)) throw new HttpError(400, st('역할 키는 소문자로 시작하는 20자 이하(숫자로 끝나지 않게)'));
+    const b = await body(c, z.object({ name: z.string().min(1).max(20), description: z.string().max(200).default(''), tools: z.enum(['pm', 'write', 'verify', 'read']), model: z.enum(['opus', 'sonnet', 'haiku']), mode: z.enum(['session', 'subagent']), prompt: z.string().max(4000).default(''), verify: z.boolean().default(false) }));
+    if (key === 'pm' && b.tools !== 'pm') throw new HttpError(400, st('PM 역할의 권한은 바꿀 수 없습니다'));
+    if (key !== 'pm' && b.tools === 'pm') throw new HttpError(400, st('지휘(pm) 권한은 PM 역할만 씁니다'));
+    const cur = getRole(store, key);
+    return c.json(upsertRole(store, { key, ...b, builtin: cur?.key === key ? cur.builtin : false }));
+  });
+  app.delete('/api/roles/:key', (c) => {
+    localOnly(c);
+    if (!deleteRole(store, c.req.param('key'))) throw new HttpError(400, st('기본 역할은 지울 수 없습니다(편집만)'));
+    return c.json({ ok: true });
+  });
+
   const settingsZ = z.object({
     engine: z.object({
       cap: z.number().int().min(1).max(20), slotsGreen: z.number().int().min(0).max(10), slotsYellow: z.number().int().min(0).max(10),
@@ -771,7 +795,7 @@ export function createApp(d: AppDeps): Hono<Env> {
       stallMin: z.number().int().min(1).max(600), beatSec: z.number().int().min(10).max(3600),
     }).partial(),
     autoApprove: z.boolean(), showCost: z.boolean(), defaultBudgetUsd: z.number().positive().max(10000).nullable(), poModel: z.enum(['opus', 'sonnet', 'haiku']), contextLimitTokens: z.number().int().min(20000).max(1_000_000),
-    remindUnreadMin: z.number().int().min(0).max(1440), leadWorkTeamNotify: z.boolean(), leadNotifyFallbackMin: z.number().int().min(1).max(1440), autoCleanDays: z.number().int().min(0).max(365), ownerLogin: z.string().max(200).nullable(), slackWebhook: z.string().url().nullable().or(z.literal('').transform(() => null)),
+    remindUnreadMin: z.number().int().min(0).max(1440), leadWorkTeamNotify: z.boolean(), leadNotifyFallbackMin: z.number().int().min(1).max(1440), autoCleanDays: z.number().int().min(0).max(365), maxTeamMembers: z.number().int().min(1).max(12).optional(), ownerLogin: z.string().max(200).nullable(), slackWebhook: z.string().url().nullable().or(z.literal('').transform(() => null)),
     embedding: z.object({ provider: z.enum(['off', 'ollama', 'voyage']), model: z.string().max(100), url: z.string().max(200) }).partial(),
     defaultAccount: z.string().max(40), poAccount: z.string().max(40).nullable(), lang: z.enum(['ko', 'en']),
     accountSwitch: z.object({ mode: z.enum(['off', 'ask', 'auto']), thresholdPct: z.number().int().min(10).max(100), order: z.array(z.string().max(40)).max(20) }).partial(),

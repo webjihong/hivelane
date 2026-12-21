@@ -1742,3 +1742,8 @@ body.tf-moving, body.tf-moving * { cursor: grabbing !important; user-select: non
 .spent-t td { padding: 2px 6px 2px 0; white-space: nowrap; }
 .spent-t .spent-bar { width: 45%; }
 .spent-t .spent-bar span { display: block; height: 8px; border-radius: 4px; background: var(--accent, #6b8afd); min-width: 2px; }
+
+/* 역할 조립: 제안 카드 구성 */
+.pr-compose { margin: 4px 0 6px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.pr-compose > div { flex-basis: 100%; }
+.team-compose { gap: 4px; }

@@ -125,4 +125,7 @@ export default {
   '전체 {total}': 'total {total}',
   '첫 파일 수정까지': 'Until first file edit',
   '팀원별 합이라 여러 명이 함께 일하면 전체 시간보다 클 수 있습니다.': 'Summed per member, so it can exceed the total when several work at once.',
+  '구성': 'Members',
+  'PM 없이 바로 실행': 'Runs directly without a PM',
+  '이유': 'Why',
 } as Record<string, string>;

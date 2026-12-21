@@ -214,6 +214,11 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
         </div>
         <h1>{tm.title || tm.name}</h1>
         {!standing && <Steps stage={tm.stage} />}
+        <div className="row meta-row team-compose">
+          <span className="muted">{t('구성')}:</span> {tm.agents.map((a) => <span key={a.id} className="chip">{a.role_name}</span>)}
+          {tm.agents.length === 1 && <span className="muted small">{t('PM 없이 바로 실행')}</span>}
+          {tm.compose_reason && <span className="muted small">· {t('이유')}: {tm.compose_reason}</span>}
+        </div>
         <div className="row meta-row">
           {tm.branch && <span className="mono muted">{tm.branch}</span>}
           <span className="muted"><Cost usd={tm.cost_usd} />{tm.budget_usd != null && costShown() ? t(' / 상한 {amount}', { amount: money(tm.budget_usd) }) : ''}</span>

@@ -18,6 +18,7 @@ import { Safe } from './Safe.tsx';
 import { apiAtLeast, normActivity } from './compat.ts';
 import { queueBadge } from './QueueBar.tsx';
 import { dockStyle, PoDock } from './Dock.tsx';
+import { assembleFrom, checkRoles, compositionLabel, picksOf } from '../../shared/roles.ts';
 
 const HINTS = [t('팀들 지금 어디까지 했어?'), t('어제 바뀐 파일 알려줘')];
 
@@ -33,6 +34,21 @@ function ProposalCard({ p, snap }: { p: ProposalView; snap: StateSnapshot }) {
   const sessions = roles.filter((r) => r.mode === 'session').length;
 
   const setRole = (i: number, patch: Partial<TemplateRole>) => setRoles((l) => l.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  // 역할 조립: 역할 목록이 있으면(새 서버) 더하기·빼기 → 같은 규칙으로 다시 조립하고 안전 규칙을 미리 본다
+  const catalog = snap.roleCatalog ?? [];
+  const [addKey, setAddKey] = useState('');
+  const [rebuildErr, setRebuildErr] = useState<string | null>(null);
+  const rebuild = (picks: ReturnType<typeof picksOf>) => {
+    const a = assembleFrom(catalog, picks.filter((x) => (x.count ?? 1) > 0));
+    if ('error' in a) { setRebuildErr(a.error); return; }
+    setRebuildErr(null);
+    // 이미 바꾼 모델·실행 방식은 같은 키면 남긴다
+    setRoles(a.roles.map((r) => { const old = roles.find((o) => o.key === r.key && (o.role ?? o.key) === (r.role ?? r.key)); return old ? { ...r, model: old.model, mode: r.key === 'pm' ? 'session' : old.mode } : r; }));
+  };
+  const addRole = (key: string) => { if (!key) return; const picks = picksOf(roles); const cur = picks.find((x) => x.role === key); if (cur) cur.count = (cur.count ?? 1) + 1; else picks.push({ role: key }); if (!picks.some((x) => x.role === 'pm') && picks.reduce((n, x) => n + (x.count ?? 1), 0) > 1) picks.unshift({ role: 'pm' }); rebuild(picks); setAddKey(''); };
+  const removeAt = (i: number) => { const r = roles[i]!; const k = r.role ?? r.key.replace(/\d+$/, ''); const picks = picksOf(roles).map((x) => (x.role === k ? { ...x, count: (x.count ?? 1) - 1 } : x)); rebuild(picks); };
+  const safety = catalog.length ? checkRoles(catalog, roles, { risk: p.risk ?? [], max: snap.settings.maxTeamMembers ?? 5 }) : null;
+  const assembled = catalog.length > 0 && roles.some((r) => r.role);
   const approve = async (confirm: boolean) => {
     const b = budget.trim() === '' ? null : Number(budget);
     if (b !== null && (!Number.isFinite(b) || b <= 0)) { void act(() => Promise.reject(new Error(t('예산은 0보다 큰 숫자여야 합니다')))); return; }
@@ -52,6 +68,12 @@ function ProposalCard({ p, snap }: { p: ProposalView; snap: StateSnapshot }) {
   return (
     <div className="proposal">
       <div className="pr-title"><b>{p.title}</b>{p.template_name && <span className="muted"> · {t('템플릿 「{name}」', { name: p.template_name })}</span>}</div>
+      <div className="pr-compose">
+        <span className="muted">{t('구성')}:</span> {roles.map((r) => <span key={r.key} className="chip">{r.name}</span>)}
+        <span className="muted small"> {compositionLabel(roles).startsWith('1인') ? t('PM 없이 바로 실행') : t('{n}명', { n: roles.length })}</span>
+        {p.reason && <div className="muted small">{t('이유')}: {p.reason}</div>}
+        {!!p.risk?.length && <div className="small warn-t">⚠ {t('위험 영역: {areas} — 검증 역할 필요', { areas: p.risk.join('·') })}</div>}
+      </div>
       {p.brief && <details className="pr-brief"><summary>{t('지시서 보기')}</summary><div className="prompt pre">{p.brief}</div></details>}
       <table>
         <tbody>
@@ -68,10 +90,22 @@ function ProposalCard({ p, snap }: { p: ProposalView; snap: StateSnapshot }) {
                   <option value="session">{t('독립 세션')}</option><option value="subagent">{t('서브에이전트')}</option>
                 </select>
               ) : MODE_LABEL[r.key === 'pm' ? 'session' : r.mode]}</td>
+              {editing && catalog.length > 0 && <td><button type="button" className="link-btn" aria-label={t('{name} 빼기', { name: r.name })} disabled={roles.length <= 1} onClick={() => removeAt(i)}>✕</button></td>}
             </tr>
           ))}
         </tbody>
       </table>
+      {editing && catalog.length > 0 && (
+        <div className="row">
+          <select aria-label={t('더할 역할')} value={addKey} onChange={(e) => setAddKey(e.target.value)}>
+            <option value="">{t('역할 더하기…')}</option>
+            {catalog.filter((d) => !(d.key === 'pm' && roles.some((r) => r.key === 'pm' && !(r.role && r.role !== 'pm')))).map((d) => <option key={d.key} value={d.key}>{d.name}{d.verify ? ` · ${t('검증')}` : ''}</option>)}
+          </select>
+          <button className="btn" type="button" disabled={!addKey} onClick={() => addRole(addKey)}>{t('더하기')}</button>
+          {assembled && <span className="muted small">{t('권한·모델 기본값은 역할 목록 값 그대로')}</span>}
+        </div>
+      )}
+      {(rebuildErr || safety) && <div className="task-note warn">{rebuildErr ?? safety}</div>}
       {editing ? (
         <div className="pr-fields">
           <label>{t('프로젝트')}
@@ -98,7 +132,7 @@ function ProposalCard({ p, snap }: { p: ProposalView; snap: StateSnapshot }) {
         </div>
       ) : (
         <div className="row">
-          <button className="btn primary" type="button" disabled={busy} onClick={() => (remote ? setConfirming(true) : void approve(false))}>{t('승인하고 시작')}</button>
+          <button className="btn primary" type="button" disabled={busy || !!safety} title={safety ?? undefined} onClick={() => (remote ? setConfirming(true) : void approve(false))}>{t('승인하고 시작')}</button>
           <button className="btn" type="button" onClick={() => setEditing(!editing)}>{editing ? t('수정 끝') : t('구성 수정')}</button>
           <button className="btn" type="button" disabled={busy} onClick={() => void reject()}>{t('거절')}</button>
         </div>

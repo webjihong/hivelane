@@ -1,6 +1,7 @@
 import { systemLang } from './i18n.ts';
 import { leadOwned } from './notify/route.ts';
 import { jobSpent, progressView } from './progress.ts';
+import { riskAreas, seedRoles } from './teams/roles.ts';
 import type { DB } from './db/index.ts';
 import { bus, type AgentEventRow, type ChatRow } from './bus.ts';
 import { newId, nowIso, parseJson } from './util.ts';
@@ -33,7 +34,7 @@ export interface TaskRow {
   template_id: string | null; budget_usd: number | null; created_at: string; updated_at: string; finished_at: string | null;
 }
 interface ProjectRow { org_id: string | null; id: string; name: string; path: string; base_ref: string; deps_strategy: string; heavy_patterns: string; blocked_patterns: string; memory_paths: string; default_template_id: string | null; git_mode: string | null; protected_branches: string | null }
-interface ProposalRow { org_id: string | null; id: string; project_id: string | null; title: string; instruction: string; brief: string; template_id: string | null; roles: string; priority: Priority; budget_usd: number | null; note: string; status: 'pending' | 'approved' | 'rejected'; task_id: string | null; created_at: string; decided_at: string | null }
+interface ProposalRow { org_id: string | null; id: string; project_id: string | null; title: string; instruction: string; brief: string; template_id: string | null; roles: string; priority: Priority; budget_usd: number | null; note: string; status: 'pending' | 'approved' | 'rejected'; task_id: string | null; created_at: string; decided_at: string | null; size?: string | null; reason?: string | null }
 
 /** 조직 기능 전부터 있던 모든 것이 들어가는 조직(이관 뒤엔 조직 A). 지우거나 보관할 수 없다 */
 /**
@@ -282,10 +283,10 @@ export class Store {
   }
 
   /* ---------- proposals ---------- */
-  insertProposal(p: Omit<ProposalView, 'id' | 'status' | 'task_id' | 'project_name' | 'template_name' | 'org_id'> & { org_id?: string | null }): ProposalView {
+  insertProposal(p: Omit<ProposalView, 'id' | 'status' | 'task_id' | 'project_name' | 'template_name' | 'org_id' | 'risk'> & { org_id?: string | null }): ProposalView {
     const id = newId('pr');
-    this.db.prepare(`INSERT INTO proposals (id, project_id, title, instruction, brief, template_id, roles, priority, budget_usd, note, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`)
-      .run(id, p.project_id, p.title, p.instruction, p.brief, p.template_id, JSON.stringify(p.roles), p.priority, p.budget_usd, p.note, nowIso());
+    this.db.prepare(`INSERT INTO proposals (id, project_id, title, instruction, brief, template_id, roles, priority, budget_usd, note, status, created_at, size, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`)
+      .run(id, p.project_id, p.title, p.instruction, p.brief, p.template_id, JSON.stringify(p.roles), p.priority, p.budget_usd, p.note, nowIso(), p.size ?? null, p.reason ?? null);
     if (p.org_id && !p.project_id) this.db.prepare('UPDATE proposals SET org_id = ? WHERE id = ?').run(p.org_id, id);
     bus.changed('proposal');
     return this.getProposal(id)!;
@@ -314,6 +315,7 @@ export class Store {
       id: r.id, org_id: r.org_id, project_id: r.project_id, project_name: this.getProject(r.project_id)?.name ?? null, title: r.title, instruction: r.instruction, brief: r.brief,
       template_id: r.template_id, template_name: this.getTemplate(r.template_id)?.name ?? null, roles: parseJson<TemplateRole[]>(r.roles, []),
       priority: r.priority, budget_usd: r.budget_usd, note: r.note, status: r.status, task_id: r.task_id,
+      size: (r.size as ProposalView['size']) ?? null, reason: r.reason ?? null, risk: riskAreas(`${r.title}\n${r.instruction}\n${r.brief}`),
     };
   }
 
@@ -761,6 +763,7 @@ export class Store {
       template_id: t.lifetime === 'standing' ? this.getKv<string | null>(`standing_tpl:${t.id}`, null) : task?.template_id ?? null,
       busy_note: busy ? `${busy.role_name}: ${busy.current_step}` : null,
       wip: this.getWip(t.id),
+      compose_reason: this.getKv<{ reason?: string | null } | null>(`compose:${t.id}`, null)?.reason ?? null,
       unread: this.teamUnread(t.id),
       lead_quiet: this.leadQuiet(t),
       env_mode: t.env_mode === 'mine' ? 'mine' : 'isolated',
@@ -844,30 +847,21 @@ export const BUILTIN_TEMPLATES: TeamTemplate[] = [
 export function seedTemplates(store: Store): void {
   const have = new Set(store.listTemplates().map((t) => t.id));
   for (const t of BUILTIN_TEMPLATES) if (!have.has(t.id)) store.upsertTemplate(t);
-  // 소규모·긴급 빠른 경로용 1인팀: 사용자가 만든 1인팀(역할 하나)이 없을 때만
-  if (!soloTemplate(store)) store.upsertTemplate(SOLO_TEMPLATE);
-}
-
-export const SOLO_TEMPLATE: TeamTemplate = { id: 'tpl-solo', name: '1인팀', description: '작은 일·긴급 · PM 혼자 조사·수정·검사(넘김 없음)', builtin: true, roles: [
-  { key: 'pm', name: 'PM', model: 'opus', mode: 'session', tools: 'pm' }] };
-
-/** 1인팀 템플릿(역할 하나): 사용자 것(tpl-1 등) 먼저, 없으면 기본 tpl-solo */
-export function soloTemplate(store: Store): TeamTemplate | null {
-  const all = store.listTemplates().filter((t) => t.roles.length === 1 && t.id !== 'tpl-ops');
-  return all.find((t) => !t.builtin) ?? all.find((t) => t.id === SOLO_TEMPLATE.id) ?? all[0] ?? null;
+  seedRoles(store);
 }
 
 export type TeamSize = 'small' | 'normal' | 'large';
+/** 크기(긴급은 「작음」)만 줬을 때의 기본 구성: 작음 = 개발 1명(PM 없이 바로) */
+export const sizeOf = (p: { size?: TeamSize | null; priority?: string | null }): TeamSize => p.size ?? (p.priority === 'urgent' ? 'small' : 'normal');
 /**
- * 제안의 템플릿: 총괄이 고른 것이 있으면 그것. 없으면 크기(긴급은 「작음」으로 봄) → 작음 = 1인팀 · 큼 = 큰 기능 팀 · 보통 = 프로젝트 기본 → 기본 개발팀.
+ * 제안의 템플릿(호환): 총괄이 고른 것이 있으면 그것. 없으면 큼 = 큰 기능 팀 · 보통 = 프로젝트 기본 → 기본 개발팀.
+ * (작음은 템플릿이 아니라 역할 조립 「개발 1명」 — po/agent.ts)
  */
 export function pickTemplate(store: Store, p: { template_id?: string | null; size?: TeamSize | null; priority?: string | null; projectDefault?: string | null }): TeamTemplate {
   const chosen = store.getTemplate(p.template_id);
   if (chosen) return chosen;
-  const size = p.size ?? (p.priority === 'urgent' ? 'small' : 'normal');
   const all = store.listTemplates();
   const byId = (id: string | null | undefined) => (id ? all.find((t) => t.id === id) ?? null : null);
-  if (size === 'small') { const s = soloTemplate(store); if (s) return s; }
-  if (size === 'large') { const b = byId('tpl-big'); if (b) return b; }
+  if (sizeOf(p) === 'large') { const b = byId('tpl-big'); if (b) return b; }
   return byId(p.projectDefault) ?? byId('tpl-dev') ?? all[0]!;
 }

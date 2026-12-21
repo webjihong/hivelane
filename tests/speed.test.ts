@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beginJob, endJob } from '../server/progress.ts';
-import { DEFAULT_BLOCKED, DEFAULT_HEAVY, pickTemplate, soloTemplate } from '../server/store.ts';
+import { DEFAULT_BLOCKED, DEFAULT_HEAVY, pickTemplate, sizeOf } from '../server/store.ts';
 import { wipCount } from '../server/projects/git.ts';
 import { isEditRun, timeSpent } from '../server/teams/timeSpent.ts';
 import { handoffNote } from '../server/teams/handoff.ts';
@@ -88,23 +88,16 @@ describe('작업 중 변경(커밋 전)', () => {
   });
 });
 
-describe('소규모·긴급 빠른 경로(템플릿 고르기)', () => {
-  it('size small · urgent → 1인팀, large → 큰 기능 팀, 보통 → 프로젝트 기본, 직접 고른 템플릿은 그대로', () => {
+describe('소규모·긴급 빠른 경로(크기 → 기본 구성)', () => {
+  it('작음·긴급은 「작음」(개발 1명 — 역할 조립), 큼 → 큰 기능 팀, 보통 → 프로젝트 기본, 직접 고른 템플릿은 그대로', () => {
     const { store } = env();
-    const solo = soloTemplate(store)!;
-    expect(solo.roles).toHaveLength(1);
-    expect(pickTemplate(store, { size: 'small' }).id).toBe(solo.id);
-    expect(pickTemplate(store, { priority: 'urgent' }).id).toBe(solo.id);
+    expect(sizeOf({ size: 'small' })).toBe('small');
+    expect(sizeOf({ priority: 'urgent' })).toBe('small');
+    expect(sizeOf({ priority: 'urgent', size: 'normal' })).toBe('normal');
     expect(pickTemplate(store, { priority: 'urgent', size: 'normal', projectDefault: 'tpl-research' }).id).toBe('tpl-research');
     expect(pickTemplate(store, { size: 'large' }).id).toBe('tpl-big');
     expect(pickTemplate(store, {}).id).toBe('tpl-dev');
     expect(pickTemplate(store, { template_id: 'tpl-dev', size: 'small' }).id).toBe('tpl-dev');
-  });
-
-  it('사용자가 만든 1인팀(역할 하나)이 있으면 그것을 먼저', () => {
-    const { store } = env();
-    store.upsertTemplate({ id: 'tpl-1', name: '1인팀', description: '', roles: [{ key: 'pm', name: 'PM', model: 'opus', mode: 'session', tools: 'pm' }] });
-    expect(soloTemplate(store)!.id).toBe('tpl-1');
   });
 });
 

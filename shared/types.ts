@@ -25,7 +25,31 @@ export interface TemplateRole {
   account?: string | null;
   /** 외부 연결(서비스별) 권한: none 없음 · read 읽기만 · write 쓰기 허용(쓰기는 승인 규칙을 거침). 비우면 기본(PM: 1인 팀이면 write, 아니면 read · 다른 역할 none) */
   connections?: Record<string, McpAccess>;
+  /** 역할 조립: 역할 목록의 어느 역할에서 왔나(키) — 권한 상한 판정 */
+  role?: string;
+  /** 1인 팀(PM 없이 한 명)의 권한 상한 — 역할 목록의 권한 수준(조사 1명이면 read). 비우면 1인 팀은 모두 */
+  cap?: ToolPreset;
+  /** 이 일에 맞춘 덧붙임(총괄이 쓴 메모 · 프롬프트 끝에 붙고 권한은 바꾸지 못한다) */
+  note?: string;
 }
+
+/** 역할 목록(팀을 조립하는 재료) — 역할마다 권한 수준·모델·실행 방식·기본 프롬프트가 정해져 있다 */
+export interface RoleDef {
+  key: string;
+  name: string;
+  description: string;
+  tools: ToolPreset;
+  model: Model;
+  mode: RunMode;
+  /** 비우면 권한 수준별 기본 프롬프트 */
+  prompt: string;
+  /** 검증 역할(QA·검토): 위험 영역 일에는 하나 이상 필수 */
+  verify: boolean;
+  builtin: boolean;
+}
+
+/** 총괄이 고른 팀 구성의 한 줄 */
+export interface MemberPick { role: string; count?: number; note?: string }
 
 /* ---------- 외부 연결(MCP) ---------- */
 export type McpAccess = 'none' | 'read' | 'write';
@@ -122,6 +146,8 @@ export interface Settings {
   accountSwitch: { mode: 'off' | 'ask' | 'auto'; thresholdPct: number; order: string[] };
   /** AI 답변·알림·서버가 만드는 글의 언어. 처음엔 맥 언어(한국어가 아니면 영어) */
   lang?: Lang;
+  /** 팀원 수 상한(PM 포함) — 역할 조립 안전 규칙 */
+  maxTeamMembers?: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -146,6 +172,7 @@ export const DEFAULT_SETTINGS: Settings = {
   slackWebhook: null,
   embedding: { provider: 'off', model: 'bge-m3', url: 'http://127.0.0.1:11434' },
   autoCleanDays: 7,
+  maxTeamMembers: 5,
 };
 
 export interface AgentView {
@@ -245,6 +272,8 @@ export interface TeamView {
   template_id: string | null;
   agents: AgentView[];
   busy_note: string | null;
+  /** 팀 구성 이유(총괄이 역할을 조립할 때 쓴 것) */
+  compose_reason?: string | null;
   /** 작업 중 변경: worktree 의 커밋 안 한 변경 수(git status · 1분마다) — 「바뀐 파일」이 0이어도 일하는 중임을 보인다 */
   wip?: { n: number; at: string } | null;
 }
@@ -285,6 +314,10 @@ export interface ProposalView {
   note: string;
   status: 'pending' | 'approved' | 'rejected';
   task_id: string | null;
+  /** 역할 조립: 크기 힌트·구성 이유·지시에서 찾은 위험 영역(있으면 검증 역할 필수) */
+  size?: 'small' | 'normal' | 'large' | null;
+  reason?: string | null;
+  risk?: string[];
 }
 
 export interface ChatView {
@@ -628,6 +661,8 @@ export interface StateSnapshot {
   finishedCount: { done: number; failed: number; archived: number };
   projects: Project[];
   templates: TeamTemplate[];
+  /** 역할 목록(없으면 옛 서버) */
+  roleCatalog?: RoleDef[];
   teams: TeamView[];
   proposals: ProposalView[];
   poBusy: boolean;

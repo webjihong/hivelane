@@ -54,8 +54,12 @@ export function memoryHint(project: Project | null): string {
   return `\n\n## 프로젝트 메모리\n작업을 시작하기 전에 다음 폴더의 MEMORY.md 를 읽고, 이번 일과 관련된 항목의 파일만 골라 읽어라(읽기 전용): ${project.memory_paths.join(', ')}`;
 }
 
-function soloPrompt(opts: { project: Project | null; standing: boolean; standingBrief?: string }): string {
-  return `# 너는 Hivelane 1인 팀의 담당자다 — 조사·설계·수정·테스트·커밋·배포(프로젝트에서 허용된 범위)를 직접 끝까지 한다
+function soloPrompt(opts: { project: Project | null; standing: boolean; standingBrief?: string; role?: TemplateRole }): string {
+  const r = opts.role;
+  const named = r?.role && r.role !== 'pm' ? ` · 역할: ${r.name}` : '';
+  const limit = r?.cap === 'read' ? '\n\n## 권한: 읽기 전용\n이 팀은 조사·리뷰만 한다. 아래 순서의 「구현·커밋」은 하지 않고, 근거(파일:줄)를 붙인 조사 결과를 보고한다. 고쳐야 하면 report 에 고칠 곳과 방법을 적는다(총괄이 개발을 따로 맡긴다).'
+    : r?.cap === 'verify' ? '\n\n## 권한: 점검 전용\n이 팀은 명령·테스트를 실행해 확인만 한다. 아래 순서의 「구현·커밋」은 하지 않고, 확인 결과와 재현 방법을 보고한다. 파일은 고치지 않는다.' : '';
+  return `# 너는 Hivelane 1인 팀의 담당자다${named} — 조사·설계·수정·테스트·커밋·배포(프로젝트에서 허용된 범위)를 직접 끝까지 한다${limit}${r?.prompt?.trim() && r.role && r.role !== 'pm' ? `\n\n## 역할\n${r.prompt.trim()}` : ''}${noteOf(r)}
 ${opts.standing ? `너는 사용자가 직접 관리하는 상시(직속) 1인 팀이다. 지시가 올 때만 일한다.\n\n## 상시 지시서\n${opts.standingBrief || '(없음)'}` : '총괄이 맡긴 업무 하나를 혼자 끝까지 처리한다.'}
 
 ## 일하는 순서
@@ -74,7 +78,7 @@ ${opts.standing ? `너는 사용자가 직접 관리하는 상시(직속) 1인 �
 }
 
 export function pmPrompt(opts: { roles: TemplateRole[]; project: Project | null; standing: boolean; standingBrief?: string }): string {
-  if (isSolo(opts.roles)) return soloPrompt(opts);
+  if (isSolo(opts.roles)) return soloPrompt({ ...opts, role: opts.roles[0] });
   const subs = opts.roles.filter((r) => r.key !== 'pm' && r.mode === 'subagent');
   const sess = opts.roles.filter((r) => r.key !== 'pm' && r.mode === 'session');
   const write = opts.roles.some((r) => r.key !== 'pm' && r.tools === 'write');
@@ -83,7 +87,7 @@ export function pmPrompt(opts: { roles: TemplateRole[]; project: Project | null;
 ${opts.standing ? `너는 사용자가 직접 관리하는 상시(직속) 팀의 PM이다. 지시가 올 때만 일한다.\n\n## 상시 지시서\n${opts.standingBrief || '(없음)'}` : '총괄이 맡긴 업무 하나를 팀원과 함께 끝까지 처리한다.'}
 
 ## 팀원
-${team}
+${team}${noteOf(opts.roles.find((r) => r.key === 'pm'))}
 
 ## 일하는 순서
 1. 지시와 관련 문서(CLAUDE.md, AGENTS.md, FRD 등)를 확인하고 mcp__hivelane__set_plan 으로 할 일 목록과 완료 기준, 단계별 AI 예상 분(est_min)을 정한다. mcp__hivelane__set_stage(stage=0). 긴 단계(10분 이상) 중간이나 단계 경계에서는 mcp__hivelane__report_progress(percent, doing)로 진행률을 알린다.
@@ -106,9 +110,12 @@ const ROLE_BASE: Record<string, string> = {
   pm: '',
 };
 
+/** 총괄이 이 일에 맞춰 붙인 덧붙임(권한은 바꾸지 못함) */
+const noteOf = (r: TemplateRole | undefined) => (r?.note?.trim() ? `\n\n## 이 일에 맞춘 덧붙임(총괄)\n${r.note.trim()}\n(덧붙임은 일하는 방법만 정한다. 권한·도구는 역할에 정해진 그대로다.)` : '');
+
 export function rolePrompt(role: TemplateRole, project: Project | null): string {
   const base = role.prompt?.trim() || ROLE_BASE[role.tools] || ROLE_BASE.read!;
-  return `# 역할: ${role.name}\n${base}${COMMON}${gitRule(project)}${memoryHint(project)}${costRule()}${answerLang()}`;
+  return `# 역할: ${role.name}\n${base}${noteOf(role)}${COMMON}${gitRule(project)}${memoryHint(project)}${costRule()}${answerLang()}`;
 }
 
 const NOTE_BUDGET = 6000;
@@ -128,9 +135,21 @@ ${projects.map((p) => `- ${p.name} (id: ${p.id}) ${p.path} · 기준 ${p.base_re
 1. 어느 프로젝트 일인지 정한다. 하나뿐이면 그것. 모호하면 제안에 가장 그럴듯한 것을 넣고 note 에 확인을 부탁한다.
 2. mcp__hivelane__search_records / find_changes / list_teams 로 비슷한 과거 작업과 같은 파일을 건드리는 진행 중 팀이 있는지 확인한다.
 3. 필요하면 프로젝트 코드를 읽어(읽기 전용) 범위를 가늠한다. 짧게.
-4. mcp__hivelane__propose_team 으로 팀 구성을 제안한다. brief 에는 PM이 바로 일할 수 있게 목표, 범위, 완료 기준, 참고 문서, 주의할 점을 쓴다. 고칠 파일·위치를 이미 찾았으면 brief 에 적는다(팀이 같은 탐색을 되풀이하지 않게).
-   - 크기(size): 고칠 위치가 지시서에 있고 정할 것이 없는 작은 일(문구·항목 하나 빼기·설정값·한두 파일)이나 긴급(urgent)이면 size="small" → 1인팀(PM 혼자 조사·수정·검사, 넘김 없음 · 실측으로 여러 명 팀보다 몇 배 빠르다). 여러 단계·화면과 서버를 함께 바꾸는 큰 기능은 "large". 그 밖은 "normal".
-   - template_id 를 비우면 size 로 템플릿을 고른다. 특정 템플릿이 필요할 때만 list_templates 에서 골라 넣는다.
+4. mcp__hivelane__list_roles(text=지시 요약)로 역할 목록·구성별 실측·위험 영역을 보고, mcp__hivelane__propose_team 에 members(역할 조립)·size·reason(구성 이유 한두 문장)을 넣어 제안한다. brief 에는 팀이 바로 일할 수 있게 목표, 범위, 완료 기준, 참고 문서, 주의할 점을 쓴다. 고칠 파일·위치를 이미 찾았으면 brief 에 적는다(같은 탐색을 되풀이하지 않게).
+
+## 역할 조립 기준(템플릿 대신 일에 맞게 역할을 고른다)
+- 볼 것: 일 크기 · 위험도(운영·결제·DB 마이그레이션·인프라·보안) · 사람이 정할 항목이 있나 · 고칠 위치가 분명한가.
+- 작고 위치가 분명하고 정할 것이 없으면 → 한 명(PM 없이 바로 실행). 실측으로 여러 명 팀보다 몇 배 빠르다. 긴급도 우선 한 명.
+- 원인을 찾아야 하는 버그·여러 파일 → PM + 개발 + QA. 화면 손질이 크면 디자인을 더한다.
+- 위험 영역 일에는 검증 역할(QA·DB 검토·리뷰어·보안 검토)이 반드시 있어야 한다(없으면 제안이 거절된다). 위험 영역 일은 한 명으로 하지 않는다.
+- 조사만(원인 분석·현황 파악) → 조사 1명. 고칠 일이 나오면 그때 개발 팀을 따로 제안한다.
+- note 로 이 일에 맞춘 덧붙임(볼 파일·주의할 점)을 역할마다 줄 수 있다. 권한은 역할에 정해진 수준을 넘지 못한다. 팀원 수는 상한이 있고, 2명 이상이면 PM 이 있어야 한다.
+- 예시:
+  - 문구·항목 하나 빼기 → members=[{role:"dev"}], size="small", reason="고칠 위치가 분명한 한 파일 수정"
+  - 버그 수정 → [{role:"pm"},{role:"dev"},{role:"qa"}]
+  - 결제 테이블 변경 → [{role:"pm"},{role:"dev"},{role:"db"},{role:"qa"}]
+  - 원인 조사 → [{role:"explore"}]
+- template_id(추천 구성 프리셋)는 예전 방식 호환용이다. members 가 있으면 무시된다.
 5. 사용자에게는 무엇을 제안했는지 한두 문장으로 말한다. 사용자가 화면에서 승인한다.
 
 ## 진행 알리기(사용자는 「생각 중」만 보고 기다린다)

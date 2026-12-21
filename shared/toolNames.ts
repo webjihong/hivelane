@@ -30,6 +30,7 @@ const HIVELANE: Record<string, ToolLabel> = {
   // 총괄
   list_projects: L('📁', '프로젝트 목록 보기', 'Listing projects'),
   list_templates: L('🧩', '팀 템플릿 보기', 'Listing team templates'),
+  list_roles: L('🧩', '역할 목록 보기', 'Listing roles'),
   list_teams: L('👥', '팀 목록 보기', 'Listing teams'),
   get_task_status: L('📋', '팀 진행 확인', 'Checking team progress'),
   find_changes: L('🔎', '바뀐 파일 찾기', 'Finding changed files'),

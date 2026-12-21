@@ -15,18 +15,20 @@ import { parseJson, truncate } from '../util.ts';
 import { forAgent } from '../uploads.ts';
 import { poPrompt } from '../agents/prompts.ts';
 import { TurnHandle } from '../agents/runner.ts';
-import type { Priority, TemplateRole } from '../../shared/types.ts';
+import type { MemberPick, Priority, TemplateRole } from '../../shared/types.ts';
 import { cpus, loadavg } from 'node:os';
 import { CpuMeter, cwdsOf, diagnose, listProcDetails, memPercent } from './resources.ts';
 import { applyCleanup, countRemoved, formatScan, scanGit } from '../projects/gitclean.ts';
 import { st } from '../i18n.ts';
 import { archiveForCleanup } from '../projects/cleanwatch.ts';
 import { readPatch } from '../projects/archive.ts';
-import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG, pickTemplate } from '../store.ts';
+import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG, pickTemplate, sizeOf } from '../store.ts';
+import { assemble, checkTeam, compositionStats, listRoles, maxMembers, riskAreas } from '../teams/roles.ts';
+import { compositionLabel } from '../../shared/roles.ts';
 import { linkProposal, linkTeam, type XorgLink } from '../xorg.ts';
 import { clearFallback, leadNotify } from '../notify/route.ts';
 import { CHOICE_LABEL, choicesFor, type McpApprovals, type McpRegistry, type SessionMcp } from '../mcp/index.ts';
-import { progressView } from '../progress.ts';
+import { estimateBasis, progressView } from '../progress.ts';
 import { join } from 'node:path';
 import type { AccountManager } from '../accounts.ts';
 import type { TerminalManager } from '../terminals.ts';
@@ -67,10 +69,11 @@ export interface PoTools {
   readTeamPatch(teamId: string, path?: string): string; getTimeline(fromIso?: string, toIso?: string, project?: string, scope?: 'org' | 'all'): string;
   searchRecords(q: string, project?: string, scope?: 'org' | 'all'): Promise<string>;
   forwardToOrg(org: string, message: string): string;
-  proposeTeam(p: { project: string | null; title: string; instruction: string; brief: string; template_id?: string | null; size?: TeamSize; roles?: TemplateRole[]; priority: Priority; budget_usd?: number | null; note?: string }): string;
+  listRoles(text?: string): string;
+  proposeTeam(p: { project: string | null; title: string; instruction: string; brief: string; template_id?: string | null; size?: TeamSize; members?: MemberPick[]; reason?: string; roles?: TemplateRole[]; priority: Priority; budget_usd?: number | null; note?: string }): string;
   systemStatus(): Promise<string>;
   learn(k: { kind: 'skill' | 'note'; name: string; when_to_use?: string; body: string; source?: string }): string; recall(name: string): string; forget(name: string): string;
-  createStanding(p: { name: string; project: string | null; template_id: string; brief: string; roles?: TemplateRole[]; check_command?: string | null; check_interval_sec?: number | null }): string;
+  createStanding(p: { name: string; project: string | null; template_id?: string | null; members?: MemberPick[]; brief: string; roles?: TemplateRole[]; check_command?: string | null; check_interval_sec?: number | null }): string;
   updateStanding(teamId: string, p: { name?: string; brief?: string; check_command?: string | null; check_interval_sec?: number | null; project?: string | null; template_id?: string }): Promise<string>;
   endStanding(teamId: string, reason: string): Promise<string>;
   scanGitCleanup(project: string): Promise<string>;
@@ -472,6 +475,15 @@ ${chat}
     const wide = (scope?: 'org' | 'all') => scope === 'all' && this.userTurn;
     return {
       listProjects: () => store.listProjects(org).map((p) => `- ${p.id} ${p.name} · ${p.path} · 기준 ${p.base_ref} · 의존성 ${p.deps_strategy}`).join('\n') || '등록된 프로젝트가 없다.',
+      listRoles: (q) => {
+        const roles = listRoles(store).map((r) => `- ${r.key} ${r.name}: ${r.description} · 권한 ${r.tools} · ${r.model}/${r.mode}${r.verify ? ' · 검증 역할' : ''}`);
+        const stats = compositionStats(store, org).slice(0, 8).map((x) => `- ${x.label}: 중앙값 ${x.median_min}분(${x.n}건)`);
+        const similar = q ? estimateBasis(store, org, q) : null;
+        return [`## 역할 목록(팀원 상한 ${maxMembers(store)}명, PM 포함)`, ...roles,
+          '', '## 구성별 실측(이 조직 최근 일 · AI 분)', ...(stats.length ? stats : ['- (아직 기록 없음)']),
+          ...(similar ? ['', similar] : []),
+          ...(q ? ['', `## 이 지시에서 찾은 위험 영역: ${riskAreas(q).join('·') || '없음'}${riskAreas(q).length ? ' → 검증 역할 필수' : ''}`] : [])].join('\n');
+      },
       listTemplates: () => store.listTemplates().map((t) => `- ${t.id} ${t.name}: ${t.description} · ${t.roles.map((r) => `${r.key}(${r.name}/${r.model}/${r.mode})`).join(', ')}`).join('\n'),
       listTeams: (state) => store.listTeams(state ? `state = '${state.replace(/'/g, '')}'` : "state != 'archived'", org).slice(0, 60).map(teamLine).join('\n') || '팀이 없다.',
       getTaskStatus: (teamId, detail) => {
@@ -512,15 +524,33 @@ ${chat}
         const o = this.org();
         const mine = store.listProjects(org);
         const pid = projectId(p.project) ?? (mine.length === 1 ? mine[0]!.id : null);
-        const tpl = pickTemplate(store, { template_id: p.template_id, size: p.size, priority: p.priority, projectDefault: pid ? store.getProject(pid)?.default_template_id : null });
-        const prop = (() => { const pr = store.insertProposal({ org_id: org, project_id: pid, title: p.title, instruction: p.instruction, brief: p.brief, template_id: tpl.id, roles: p.roles?.length ? p.roles : tpl.roles, priority: p.priority, budget_usd: p.budget_usd ?? o?.default_budget_usd ?? s.defaultBudgetUsd, note: p.note ?? '' }); if (this.fwd?.from) linkProposal(store, pr.id, this.fwd); return pr; })();
+        // 역할 조립(members) → 템플릿(호환) → 크기(작음·긴급 = 개발 1명이 바로)
+        let roles: TemplateRole[];
+        let tplId: string | null = null;
+        let via: string;
+        const size = sizeOf(p);
+        if (p.members?.length || (!p.template_id && !p.roles?.length && size === 'small')) {
+          const a = assemble(store, p.members?.length ? p.members : [{ role: 'dev' }]);
+          if ('error' in a) return `제안하지 않았다: ${a.error}`;
+          roles = a.roles;
+          via = `구성 ${compositionLabel(roles)}`;
+        } else {
+          const tpl = pickTemplate(store, { template_id: p.template_id, size: p.size, priority: p.priority, projectDefault: pid ? store.getProject(pid)?.default_template_id : null });
+          roles = p.roles?.length ? p.roles : tpl.roles;
+          if (!roles.some((r) => r.key === 'pm') && roles.length > 1) roles = [{ key: 'pm', name: 'PM', model: 'opus', mode: 'session', tools: 'pm' }, ...roles];
+          tplId = tpl.id;
+          via = `템플릿 ${tpl.name}(${tpl.id}) · 구성 ${compositionLabel(roles)}`;
+        }
+        const bad = checkTeam(store, roles, `${p.title}\n${p.instruction}\n${p.brief}`);
+        if (bad) return `제안하지 않았다(안전 규칙): ${bad}`;
+        const prop = (() => { const pr = store.insertProposal({ org_id: org, project_id: pid, title: p.title, instruction: p.instruction, brief: p.brief, template_id: tplId, roles, priority: p.priority, budget_usd: p.budget_usd ?? o?.default_budget_usd ?? s.defaultBudgetUsd, note: p.note ?? '', size: p.size ?? null, reason: p.reason?.trim() || null }); if (this.fwd?.from) linkProposal(store, pr.id, this.fwd); return pr; })();
         this.chat({ role: 'po', body: p.note?.trim() || st('「{title}」 팀 구성을 제안합니다.', { title: p.title }), proposal_id: prop.id });
         if (o?.auto_approve ?? s.autoApprove) {
           const team = orch.createFromProposal(prop.id);
           this.chat({ role: 'event', body: st('자동 승인 · 「{title}」 팀 생성', { title: p.title }), team_id: team.id, tone: 'good' });
           return `제안 ${prop.id} 를 만들었고 자동 승인 설정이라 팀 ${team.id} 가 생성됐다.`;
         }
-        return `제안 ${prop.id} 를 만들었다(템플릿 ${tpl.name} · ${tpl.id}). 사용자가 화면에서 승인하면 팀이 생긴다.`;
+        return `제안 ${prop.id} 를 만들었다(${via}). 사용자가 화면에서 승인하면 팀이 생긴다.`;
       },
       terminalList: () => this.terminals?.describeForAi() ?? '터미널 기능이 없습니다.',
       terminalRead: (id, lines) => { if (!this.terminals) return '터미널 기능이 없습니다.'; try { return this.terminals.readText(id, lines ?? 200) || '(출력 없음)'; } catch (e) { return e instanceof Error ? e.message : String(e); } },
@@ -597,8 +627,15 @@ ${chat}
         if (!this.userTurn) return '거절: 직속 팀은 사용자가 이번 대화에서 만들라고 했을 때만 만든다.';
         const pid = projectId(p.project);
         if (p.project && !pid) return `거절: 프로젝트 「${p.project}」 없음. list_projects 로 확인해라.`;
-        if (!store.getTemplate(p.template_id)) return `거절: 템플릿 ${p.template_id} 없음.`;
-        const t = orch.createStanding({ org_id: org, name: p.name, project_id: pid, template_id: p.template_id, roles: p.roles, brief: p.brief, check_command: p.check_command ?? null, check_interval_sec: p.check_command ? (p.check_interval_sec ?? 300) : null });
+        let roles = p.roles;
+        if (p.members?.length) {
+          const a = assemble(store, p.members);
+          if ('error' in a) return `거절: ${a.error}`;
+          roles = a.roles;
+          const bad = checkTeam(store, roles, p.brief, { standing: true });
+          if (bad) return `거절(안전 규칙): ${bad}`;
+        } else if (!store.getTemplate(p.template_id)) return `거절: 템플릿 ${p.template_id ?? '(없음)'} 없음. members 로 역할을 고르거나 list_templates 의 템플릿을 쓴다.`;
+        const t = orch.createStanding({ org_id: org, name: p.name, project_id: pid, template_id: p.members?.length ? null : p.template_id ?? null, roles, brief: p.brief, check_command: p.check_command ?? null, check_interval_sec: p.check_command ? (p.check_interval_sec ?? 300) : null });
         if (this.fwd?.from) linkTeam(store, t.id, this.fwd);
         this.chat({ role: 'event', body: st('직속 팀 생성 · 「{name}」 (총괄이 사용자 지시로 만듦)', { name: t.name }), team_id: t.id, tone: 'good' });
         return `직속 팀 ${t.id} 「${t.name}」 를 만들었다. 평소 대기하다가 지시·점검 이상 때 깨어나고, 사용자가 끝내라고 할 때까지 유지된다.`;
@@ -711,13 +748,14 @@ ${chat}
   }
 }
 
-const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'terminal_run', 'watch', 'watch_cancel', 'forward_to_org', 'finish_team', 'set_finish_condition'].map((n) => `mcp__hivelane__${n}`);
+const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_roles', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'terminal_run', 'watch', 'watch_cancel', 'forward_to_org', 'finish_team', 'set_finish_condition'].map((n) => `mcp__hivelane__${n}`);
 
 /** 총괄의 Bash 는 진단·조회용. 프로세스 종료·시스템 변경은 사람 몫. */
 /** 총괄은 어느 브랜치든 PR 만들기·병합·고치기·닫기를 할 수 있다. 저장소·릴리스 만들기·지우기는 계속 막는다 */
 export const PO_GIT_BLOCKED = DEFAULT_BLOCKED.map((p) => (p === '\\bgh\\s+(pr|release|repo)\\s+(create|merge|delete|edit)' ? '\\bgh\\s+(release|repo)\\s+(create|merge|delete|edit|upload)' : p));
 export const PO_BLOCKED = ['\\b(kill|pkill|killall)\\b', '\\blaunchctl\\s+(unload|load|bootout|bootstrap|remove|kill|stop|disable)', '\\b(shutdown|reboot|halt)\\b', '\\bdefaults\\s+write\\b', '\\bnpm\\s+(i|install|ci|uninstall)\\b', '\\bbrew\\s+(install|uninstall|upgrade|remove)\\b', '\\btailscale\\s+(up|down|serve|funnel|logout)'];
 
+const memberSchema = z.object({ role: z.string().min(1).max(40).describe('역할 키 또는 이름(list_roles)'), count: z.number().int().min(1).max(5).optional(), note: z.string().max(2000).optional().describe('이 일에 맞춘 덧붙임(프롬프트에만 붙고 권한은 바꾸지 못함)') });
 const roleSchema = z.object({ key: z.string(), name: z.string(), model: z.enum(['opus', 'sonnet', 'haiku']), mode: z.enum(['session', 'subagent']), tools: z.enum(['pm', 'write', 'verify', 'read']), prompt: z.string().optional() });
 
 const SCOPE = z.enum(['org', 'all']).optional().describe('기본 org(이 조직). all 은 사용자가 「전체에서」 찾으라고 했을 때만');
@@ -726,7 +764,8 @@ function poMcpServer(impl: PoTools) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- SDK 가 도구 배열을 any 스키마로 받는다
   const tools: SdkMcpToolDefinition<any>[] = [
     T('list_projects', '등록된 프로젝트 목록', {}, async () => text(impl.listProjects())),
-    T('list_templates', '팀 템플릿 목록(역할·모델·실행 방식)', {}, async () => text(impl.listTemplates())),
+    T('list_roles', '팀을 조립할 역할 목록(권한·모델·검증 역할) · 구성별 실측 시간 · text 를 주면 비슷한 과거 일 실측과 위험 영역. 팀을 제안하기 전에 먼저', { text: z.string().max(4000).optional().describe('지시 요약(비슷한 일·위험 영역 찾기)') }, async (a) => text(impl.listRoles(a.text))),
+    T('list_templates', '추천 구성 프리셋(예전 템플릿) 목록', {}, async () => text(impl.listTemplates())),
     T('list_teams', '팀 목록. state 로 거를 수 있다', { state: z.string().optional() }, async (a) => text(impl.listTeams(a.state))),
     T('get_task_status', '팀 하나의 현황. 기본은 요약(상태·질문·남은 할 일·최근 보고 2개·바뀐 파일 개수와 앞부분). detail: true 면 할 일 전체·최근 요약 4개·바뀐 파일 목록(최대 200개). team_id 없으면 진행 중 전체', { team_id: z.string().optional(), detail: z.boolean().optional() }, async (a) => text(impl.getTaskStatus(a.team_id, a.detail))),
     T('find_changes', '파일 변경 기록 조회(기본: 이 조직)', { path_contains: z.string().optional(), since_hours: z.number().optional(), project: z.string().optional(), scope: SCOPE }, async (a) => text(impl.findChanges(a.path_contains, a.since_hours, a.project, a.scope))),
@@ -735,8 +774,10 @@ function poMcpServer(impl: PoTools) {
     T('forward_to_org', '다른 조직의 총괄에게 말을 전한다. 사용자가 이번 대화에서 그 조직(총괄)에게 전하라고 명시했을 때만. 원문만 넘어가고 기록·첨부는 넘기지 않는다', { org: z.string().describe('조직 이름 또는 id'), message: z.string().min(1).max(4000) }, async (a) => text(impl.forwardToOrg(a.org, a.message))),
     T('propose_team', '팀 구성을 제안한다(사용자가 승인해야 생성)', {
       project: z.string().nullable().describe('프로젝트 id 또는 이름'), title: z.string(), instruction: z.string().describe('사용자 원문'), brief: z.string().describe('PM에게 줄 구체적 지시'),
-      template_id: z.string().optional().describe('list_templates 에서. 비우면 size(긴급은 small)로 고른다'),
-      size: z.enum(['small', 'normal', 'large']).optional().describe('small = 고칠 위치가 지시서에 있고 정할 것이 없는 작은 일(1인팀) · normal = 기본 개발팀 · large = 여러 단계·큰 기능(큰 기능 팀)'),
+      members: z.array(memberSchema).max(12).optional().describe('역할 조립(권장): list_roles 의 역할을 골라 [{role, count, note}]. 한 명이면 PM 없이 바로 일한다. 2명 이상이면 PM 포함'),
+      reason: z.string().max(500).optional().describe('이 구성을 고른 이유 한두 문장(카드에 보임)'),
+      size: z.enum(['small', 'normal', 'large']).optional().describe('small = 고칠 위치가 지시서에 있고 정할 것이 없는 작은 일 · normal · large = 여러 단계·큰 기능. members 가 없으면 small → 개발 1명, 그 밖은 템플릿'),
+      template_id: z.string().optional().describe('호환: list_templates 의 추천 구성 프리셋. members 가 있으면 무시'),
       roles: z.array(roleSchema).optional().describe('템플릿 역할을 바꿀 때만'), priority: z.enum(['urgent', 'normal', 'low']).default('normal'),
       budget_usd: z.number().optional().describe('사용자가 상한을 말했을 때만. 없으면 설정 기본값(기본 무제한)'), note: z.string().optional().describe('사용자에게 보일 한두 문장'),
     }, async (a) => text(impl.proposeTeam({ ...a, project: a.project ?? null, roles: a.roles as TemplateRole[] | undefined }))),
@@ -749,7 +790,8 @@ function poMcpServer(impl: PoTools) {
     T('forget', '배운 것을 지운다(사용자가 잊으라고 할 때, 틀린 것으로 확인됐을 때)', { name: z.string() }, async (a) => text(impl.forget(a.name))),
     T('create_standing_team', '직속 팀을 바로 만든다(승인 카드 없음). 사용자가 이번 대화에서 만들라고 했을 때만. 직속 팀은 평소 대기, 지시·점검 이상 때 깨어나며 사용자가 끝내라고 할 때까지 유지된다', {
       name: z.string().min(1).max(60), project: z.string().nullable().describe('프로젝트 id 또는 이름. 없으면 null(모든 프로젝트 읽기)'),
-      template_id: z.string().describe('list_templates 에서. 운영·점검이면 tpl-ops'), brief: z.string().min(1).max(20000).describe('상시 지시서: 맡은 역할·평소 할 일·이상 시 대응·보고 기준'),
+      members: z.array(memberSchema).max(12).optional().describe('역할 조립: list_roles 의 역할 [{role, count, note}]. 운영 점검이면 [{role:"pm"},{role:"ops"}]'),
+      template_id: z.string().optional().describe('호환: list_templates 에서(운영·점검이면 tpl-ops). members 가 있으면 무시'), brief: z.string().min(1).max(20000).describe('상시 지시서: 맡은 역할·평소 할 일·이상 시 대응·보고 기준'),
       roles: z.array(roleSchema).optional().describe('템플릿 역할을 바꿀 때만'),
       check_command: z.string().max(2000).nullable().optional().describe('선택: 주기 점검 쉘 명령(종료 코드≠0 이면 팀을 깨움). 읽기 명령만'), check_interval_sec: z.number().int().min(30).max(86400).optional(),
     }, async (a) => text(impl.createStanding({ ...a, project: a.project ?? null, roles: a.roles as TemplateRole[] | undefined }))),

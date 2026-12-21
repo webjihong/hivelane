@@ -53,4 +53,9 @@ export default {
   '허용되지 않은 출처: {origin}': 'Origin not allowed: {origin}',
   '화면이 빌드되지 않았습니다. `npm run build` 후 다시 열거나, 개발 중이면 http://127.0.0.1:4311 을 여세요.': 'The UI has not been built. Run `npm run build` and reopen, or open http://127.0.0.1:4311 during development.',
   '사용자': 'User',
+  '안전 규칙: {reason}': 'Safety rule: {reason}',
+  '역할 키는 소문자로 시작하는 20자 이하(숫자로 끝나지 않게)': 'Role keys start with a lowercase letter, are at most 20 characters, and do not end with a digit',
+  'PM 역할의 권한은 바꿀 수 없습니다': 'The PM role’s permissions cannot be changed',
+  '지휘(pm) 권한은 PM 역할만 씁니다': 'Only the PM role uses the lead (pm) permission',
+  '기본 역할은 지울 수 없습니다(편집만)': 'Built-in roles cannot be deleted (edit only)',
 } as Record<string, string>;

@@ -2,7 +2,7 @@ import { MODEL_LABEL } from './art.ts';
 import { ACCESS_LABEL, useConnectedServices } from './Connections.tsx';
 import type { McpAccess } from '../../shared/types.ts';
 import { useState } from 'react';
-import { isSolo, SOLO_TOOLS_LABEL, TOOL_PRESET_LABEL, type Model, type RunMode, type StateSnapshot, type TeamTemplate, type TemplateRole, type ToolPreset } from '../../shared/types.ts';
+import { isSolo, SOLO_TOOLS_LABEL, TOOL_PRESET_LABEL, type Model, type RoleDef, type RunMode, type StateSnapshot, type TeamTemplate, type TemplateRole, type ToolPreset } from '../../shared/types.ts';
 import { act, api, refreshState } from './store.ts';
 import { ConfirmButton, Section } from './ui.tsx';
 import { useAccountList } from './Accounts.tsx';
@@ -167,6 +167,79 @@ function TemplateItem({ tpl, readOnly, defaultFor }: { tpl: TeamTemplate; readOn
   );
 }
 
+/** 역할 한 줄 편집(맥에서만) — 권한 수준·모델·실행 방식·검증 역할·기본 프롬프트 */
+function RoleRow({ r, readOnly, isNew, onDone }: { r: RoleDef; readOnly: boolean; isNew?: boolean; onDone?: () => void }) {
+  const [d, setD] = useState<RoleDef>(() => ({ ...r }));
+  const [open, setOpen] = useState(!!isNew);
+  const dirty = isNew || JSON.stringify(d) !== JSON.stringify(r);
+  const keyOk = /^[a-z][a-z0-9_-]{0,19}$/.test(d.key) && !/\d$/.test(d.key);
+  const pm = d.key === 'pm';
+  const save = async () => {
+    const res = await act(() => api(`/api/roles/${encodeURIComponent(d.key)}`, 'PUT', { name: d.name.trim(), description: d.description, tools: d.tools, model: d.model, mode: d.mode, prompt: d.prompt, verify: d.verify }), t('역할을 저장했습니다'));
+    if (res !== undefined) { await refreshState(); onDone?.(); }
+  };
+  const del = async () => { const res = await act(() => api(`/api/roles/${encodeURIComponent(d.key)}`, 'DELETE'), t('역할을 지웠습니다')); if (res !== undefined) await refreshState(); };
+  return (
+    <>
+      <tr>
+        <td>{isNew ? <input className="txt key" value={d.key} maxLength={20} onChange={(e) => setD({ ...d, key: e.target.value.toLowerCase() })} aria-label={t('역할 키')} /> : <span className="mono">{d.key}</span>}</td>
+        <td>{readOnly ? <b>{d.name}</b> : <input className="txt short" value={d.name} maxLength={20} onChange={(e) => setD({ ...d, name: e.target.value })} aria-label={t('역할 이름')} />}</td>
+        <td><select disabled={readOnly || pm} value={d.tools} onChange={(e) => setD({ ...d, tools: e.target.value as ToolPreset })} aria-label={t('{name} 권한', { name: d.name })} title={t(TOOL_PRESET_LABEL[d.tools])}>
+          {PRESETS.filter((p) => (pm ? p === 'pm' : p !== 'pm')).map((p) => <option key={p} value={p}>{t(TOOL_PRESET_LABEL[p])}</option>)}
+        </select></td>
+        <td><select disabled={readOnly} value={d.model} onChange={(e) => setD({ ...d, model: e.target.value as Model })} aria-label={t('{name} 모델', { name: d.name })}>
+          <option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option>
+        </select></td>
+        <td>{pm ? <span className="muted small">{t('독립 세션 (고정)')}</span> : <select disabled={readOnly} value={d.mode} onChange={(e) => setD({ ...d, mode: e.target.value as RunMode })} aria-label={t('{name} 실행 방식', { name: d.name })}>
+          <option value="session">{t('독립 세션')}</option><option value="subagent">{t('서브에이전트')}</option>
+        </select>}</td>
+        <td><label className="small" title={t('위험 영역(운영·결제·DB 마이그레이션·인프라·보안) 일에는 검증 역할이 하나 이상 있어야 합니다')}><input type="checkbox" disabled={readOnly || pm} checked={d.verify} onChange={(e) => setD({ ...d, verify: e.target.checked })} /> {t('검증')}</label></td>
+        <td className="nowrap">
+          <button className="btn" type="button" onClick={() => setOpen(!open)}>{d.prompt ? t('프롬프트 ✎') : t('프롬프트')}</button>
+          {!readOnly && dirty && <button className="btn primary" type="button" disabled={!d.name.trim() || !keyOk} onClick={() => void save()}>{isNew ? t('만들기') : t('저장')}</button>}
+          {!readOnly && isNew && <button className="btn" type="button" onClick={onDone}>{t('취소')}</button>}
+          {!readOnly && !isNew && !r.builtin && <ConfirmButton label={t('삭제')} confirmLabel={t('이 역할을 지울까요?')} onConfirm={() => void del()} />}
+        </td>
+      </tr>
+      {open && (
+        <tr><td colSpan={7}>
+          <input className="txt grow" value={d.description} maxLength={200} readOnly={readOnly} onChange={(e) => setD({ ...d, description: e.target.value })} aria-label={t('설명')} placeholder={t('설명(총괄이 역할을 고를 때 봄)')} />
+          <textarea className="txt area" rows={4} readOnly={readOnly} maxLength={4000} value={d.prompt} placeholder={t('비우면 권한 수준별 기본 프롬프트를 씁니다')} onChange={(e) => setD({ ...d, prompt: e.target.value })} aria-label={t('{name} 프롬프트', { name: d.name })} />
+        </td></tr>
+      )}
+    </>
+  );
+}
+
+function RoleCatalog({ snap, readOnly }: { snap: StateSnapshot; readOnly: boolean }) {
+  const roles = snap.roleCatalog ?? [];
+  const [adding, setAdding] = useState(false);
+  const [max, setMax] = useState(String(snap.settings.maxTeamMembers ?? 5));
+  const saveMax = async () => {
+    const n = Number(max);
+    if (!Number.isInteger(n) || n < 1 || n > 12) { void act(() => Promise.reject(new Error(t('1~12 사이 정수')))); return; }
+    const res = await act(() => api('/api/settings', 'PUT', { maxTeamMembers: n }), t('팀원 수 상한을 저장했습니다'));
+    if (res !== undefined) await refreshState();
+  };
+  if (!roles.length) return null;
+  return (
+    <Section title={t('역할')} right={<span>{t('총괄이 일에 맞게 골라 팀을 조립하는 재료 · 권한은 역할에 정해진 수준까지만')}{!readOnly && !adding && <> · <button className="back" type="button" onClick={() => setAdding(true)}>{t('새 역할')}</button></>}</span>}>
+      <div className="tbl-wrap"><table className="tbl">
+        <thead><tr><th>{t('키')}</th><th>{t('역할')}</th><th>{t('권한')}</th><th>{t('모델')}</th><th>{t('실행 방식')}</th><th>{t('검증')}</th><th /></tr></thead>
+        <tbody>
+          {adding && <RoleRow key="new" r={{ key: '', name: '', description: '', tools: 'read', model: 'sonnet', mode: 'subagent', prompt: '', verify: false, builtin: false }} readOnly={false} isNew onDone={() => setAdding(false)} />}
+          {roles.map((r) => <RoleRow key={`${r.key}:${JSON.stringify(r)}`} r={r} readOnly={readOnly} />)}
+        </tbody>
+      </table></div>
+      <div className="row" style={{ marginTop: 8 }}>
+        <label className="small">{t('팀원 수 상한(PM 포함)')} <input className="num" type="number" min={1} max={12} disabled={readOnly} value={max} onChange={(e) => setMax(e.target.value)} /></label>
+        {!readOnly && String(snap.settings.maxTeamMembers ?? 5) !== max && <button className="btn" type="button" onClick={() => void saveMax()}>{t('저장')}</button>}
+        <span className="muted small">{t('위험 영역(운영·결제·DB 마이그레이션·인프라·보안) 일에는 검증 역할이 꼭 들어가고, 2명 이상이면 PM 이 있어야 합니다.')}</span>
+      </div>
+    </Section>
+  );
+}
+
 export function Templates({ snap }: { snap: StateSnapshot }) {
   const readOnly = snap.access === 'remote';
   const [draft, setDraft] = useState<TeamTemplate | null>(null);
@@ -178,7 +251,8 @@ export function Templates({ snap }: { snap: StateSnapshot }) {
   };
   return (
     <>
-      <Section title={t('팀 템플릿')} right={<span>{t('총괄이 팀을 구성할 때 고르는 틀 · 바꾸면 다음 팀부터 적용')}{!readOnly && !draft && <> · <button className="back" type="button" onClick={startNew}>{t('새 템플릿')}</button></>}</span>}>
+      <RoleCatalog snap={snap} readOnly={readOnly} />
+      <Section title={snap.roleCatalog?.length ? t('추천 구성 프리셋') : t('팀 템플릿')} right={<span>{snap.roleCatalog?.length ? t('예전 템플릿 · 총괄이 역할을 고르지 않을 때 쓰는 기본 구성') : t('총괄이 팀을 구성할 때 고르는 틀 · 바꾸면 다음 팀부터 적용')}{!readOnly && !draft && <> · <button className="back" type="button" onClick={startNew}>{t('새 템플릿')}</button></>}</span>}>
         {readOnly && <div className="ro-note">{t('원격 접속에서는 보기만 할 수 있습니다. 템플릿은 맥에서 바꾸세요.')}</div>}
         <div className="stack">
           {draft && <TemplateEditor key="new" tpl={draft} readOnly={false} isNew existing={snap.templates.map((tp) => tp.id)} onDone={() => setDraft(null)} />}

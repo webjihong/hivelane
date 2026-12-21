@@ -624,4 +624,27 @@ CREATE TABLE cost_recalc (
     name: 'work_runs_spent',
     sql: `ALTER TABLE work_runs ADD COLUMN spent TEXT;`,
   },
+  {
+    // 역할 조립: 역할 목록 · 제안의 크기·구성 이유 · 실측의 구성 이름표
+    id: 18,
+    name: 'role_assembly',
+    sql: `
+CREATE TABLE role_catalog (
+  key TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  tools TEXT NOT NULL,
+  model TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  prompt TEXT NOT NULL DEFAULT '',
+  verify INTEGER NOT NULL DEFAULT 0,
+  builtin INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+ALTER TABLE proposals ADD COLUMN size TEXT;
+ALTER TABLE proposals ADD COLUMN reason TEXT;
+ALTER TABLE work_runs ADD COLUMN roles TEXT;
+`,
+  },
 ];
