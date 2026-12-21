@@ -636,7 +636,8 @@ export interface PoQueueView {
  * tool 도구 실행 중 · model 모델 응답 대기(도구 사이 생각·글 쓰기) · heavy 무거운 명령 자리 대기 ·
  * background 백그라운드 작업 끝나기 대기 · gate 외부 연결 허락 확인 중(카드가 뜨면 화면이 카드 요약을 보여 준다)
  */
-export interface AgentPhase { kind: 'tool' | 'model' | 'heavy' | 'background' | 'gate'; since: string; detail?: string | null; n?: number | null }
+/** finishing = 메인 세션이 최종 답(end_turn)을 냈고 Claude Code 의 턴 끝(result)을 기다리는 중 */
+export interface AgentPhase { kind: 'tool' | 'model' | 'heavy' | 'background' | 'gate' | 'finishing'; since: string; detail?: string | null; n?: number | null }
 export interface PoActivity {
   since: string;
   /** 지금 상태(새 서버 · API 14+) */

@@ -115,6 +115,23 @@ export interface TurnResult {
   interrupted: boolean;
   error: string | null;
   contextTokens: number;
+  /** 메인 세션이 최종 답(end_turn)을 냈다 — 취소·안전장치로 끝나도 그 답은 살린다 */
+  answered?: boolean;
+}
+
+/** 최종 답(end_turn) 뒤 Claude Code 의 턴 끝(result)을 이만큼 기다린다. 넘으면 그 답으로 턴을 마무리한다 */
+export const FINISH_GRACE_MS = 60_000;
+
+/** 기다려야 할 백그라운드 작업 수 — ambient(아티팩트 게시 뒤 자동으로 켜지는 실시간 갱신 감시 monitor_ws 등)는 끝나지 않으므로 세지 않는다 */
+export function pendingBackground(tasks: unknown): number {
+  return (Array.isArray(tasks) ? tasks : []).filter((t) => !(t && typeof t === 'object' && (t as { ambient?: boolean }).ambient)).length;
+}
+
+/** 메인 세션의 최종 답인가(도구 호출 없이 end_turn) */
+export function isFinalAnswer(m: SDKMessage): boolean {
+  if (m.type !== 'assistant' || m.parent_tool_use_id) return false;
+  const msg = m.message as { stop_reason?: string | null; content?: { type: string }[] };
+  return msg.stop_reason === 'end_turn' && !(msg.content ?? []).some((b) => b.type === 'tool_use');
 }
 
 /** 실행 중인 턴 하나. 멈춤·강한 멈춤에 쓴다. */
@@ -131,16 +148,21 @@ export class TurnHandle {
   codex = false;
   /** 열어 둔 입력 닫기(백그라운드 작업을 기다리던 턴도 멈출 때 끝나게) */
   closeInput: (() => void) | null = null;
+  /** 최종 답 뒤 마무리 안전장치 끄기(멈춤·취소 때) */
+  clearFinish: (() => void) | null = null;
 
   async interrupt(): Promise<void> {
     this.pauseRequested = true;
     this.interrupted = true;
     this.closeInput?.();
+    this.clearFinish?.();
     const q = this.q;
     if (!q) { if (this.codex && !this.done) this.abort.abort(); return; }
     // 응답이 없으면(프로세스 정지·멈춤 등) 5초 뒤 강제 종료
     const ok = await Promise.race([q.interrupt().then(() => true, (e) => { log.warn('interrupt 실패', e); return false; }), new Promise<boolean>((r) => setTimeout(() => r(false), 5000))]);
-    if (!ok && !this.done) { log.warn('interrupt 응답 없음 → 턴 강제 종료'); this.abort.abort(); }
+    if (!ok && !this.done) { log.warn('interrupt 응답 없음 → 턴 강제 종료'); this.abort.abort(); return; }
+    // 중단은 받았는데 턴이 안 끝나면(이미 최종 답을 내고 result 없이 멈춘 CLI 등 — SDK 는 첫 result 전엔 입력을 닫지 않는다) 5초 뒤 강제 종료
+    if (!this.done) setTimeout(() => { if (!this.done) { log.warn('interrupt 뒤에도 턴이 안 끝남 → 강제 종료'); this.abort.abort(); } }, 5000).unref?.();
   }
   releaseAll(): void {
     for (const r of this.releases.values()) r();
@@ -154,6 +176,8 @@ export interface RunnerDeps {
   pathToClaude?: string;
   /** 스트림에 플랜 한도 이벤트가 오면(사용량 갱신 신호) */
   onRateLimit?: () => void;
+  /** 시험용: 최종 답 뒤 result 대기 시간 */
+  finishGraceMs?: number;
 }
 
 const PRESET_TOOLS = {
@@ -359,6 +383,7 @@ export class AgentRunner {
     setPhase(spec.agent.id, 'model');
     const result: TurnResult = { ok: false, subtype: 'unknown', text: '', costUsd: 0, sessionId: spec.resume ?? null, interrupted: false, error: null, contextTokens: 0 };
     let lastText = '';
+    let forcedFinish = false;
     try {
       // 맥 앱: SDK 패키지에 실행 파일이 없으니 받아 둔 것을 쓴다(아직이면 받기가 끝날 때까지 이 턴만 기다림 · 화면·기록은 그대로)
       if (!options.pathToClaudeCodeExecutable) {
@@ -373,13 +398,37 @@ export class AgentRunner {
       const q = query({ prompt: input.iter, options });
       handle.q = q;
       handle.closeInput = input.close;
+      // 안전장치: 최종 답(end_turn) 뒤 result 가 오지 않으면(CLI 버전 차이·끝나지 않는 작업 등) 그 답으로 턴을 마무리한다.
+      // 입력을 닫고, 그래도 프로세스가 끝나지 않으면 2초 뒤 강제 종료(턴이 끝났는데 프로세스가 남지 않게).
+      let finishTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearFinish = () => { if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; } };
+      handle.clearFinish = clearFinish;
+      const armFinish = () => {
+        clearFinish();
+        finishTimer = setTimeout(() => {
+          finishTimer = null;
+          if (handle.done || background > 0) return;
+          forcedFinish = true;
+          log.warn(`최종 답 뒤 ${FINISH_GRACE_MS / 1000}초 동안 result 없음 → 답으로 턴 마무리 (${spec.agent.role_key}${teamId ? ' · ' + teamId : ''})`);
+          store.addAgentEvent({ agent_id: spec.agent.id, team_id: teamId, kind: 'wait', body: st('최종 답 뒤 턴 끝 신호가 오지 않아 받은 답으로 마무리함') });
+          input.close();
+          // SDK 는 첫 result 전엔 CLI 입력을 닫지 않아(훅·MCP 가 있으면) 프로세스가 스스로 끝나지 않는다 → 잠깐 뒤 강제 종료
+          setTimeout(() => { if (!handle.done) handle.abort.abort(); }, 2000).unref?.();
+        }, this.deps.finishGraceMs ?? FINISH_GRACE_MS);
+        finishTimer.unref?.();
+      };
       for await (const m of q) {
         if (m.type === 'system' && (m as { subtype?: string }).subtype === 'background_tasks_changed') {
-          background = ((m as { tasks?: unknown[] }).tasks ?? []).length;
+          background = pendingBackground((m as { tasks?: unknown[] }).tasks);
           if (agentPhase(spec.agent.id)?.kind === 'background') setPhase(spec.agent.id, background > 0 ? 'background' : 'model', null, background || null);
         }
+        if (m.type === 'assistant' && !m.parent_tool_use_id) {
+          if (isFinalAnswer(m)) { result.answered = true; setPhase(spec.agent.id, 'finishing'); armFinish(); }
+          else { result.answered = false; clearFinish(); }
+        } else if (m.type === 'user' && !m.parent_tool_use_id) { result.answered = false; clearFinish(); }
         this.onMessage(m, spec, { toolOwner, agentTaskUse, subByType, subLabel, teamId, result, setLastText: (t) => { lastText = t; } });
         if (m.type === 'result') {
+          clearFinish();
           if (background > 0 && !handle.interrupted && !handle.pauseRequested && !handle.abort.signal.aborted) {
             store.updateAgent(spec.agent.id, { state: 'busy', current_step: st('백그라운드 작업 {n}개 끝나기를 기다림', { n: background }) });
             setPhase(spec.agent.id, 'background', null, background);
@@ -387,12 +436,19 @@ export class AgentRunner {
           } else input.close();
         }
       }
+      clearFinish();
       input.close();
     } catch (e) {
-      result.error = e instanceof Error ? e.message : String(e);
-      result.subtype = handle.interrupted ? 'interrupted' : 'exception';
-      log.warn(`턴 예외 (${spec.agent.role_key}${teamId ? ' · ' + teamId : ''})`, result.error);
+      if (!forcedFinish) {
+        result.error = e instanceof Error ? e.message : String(e);
+        result.subtype = handle.interrupted ? 'interrupted' : 'exception';
+        log.warn(`턴 예외 (${spec.agent.role_key}${teamId ? ' · ' + teamId : ''})`, result.error);
+      }
     } finally {
+      handle.clearFinish?.();
+      handle.clearFinish = null;
+      // 안전장치로 마무리: 받은 최종 답을 결과로(result 가 늦게라도 왔으면 그대로)
+      if (forcedFinish && result.subtype !== 'success') { result.ok = true; result.subtype = 'success'; result.error = null; result.text = result.text || lastText; }
       setPhase(spec.agent.id, null);
       handle.done = true;
       handle.releaseAll();

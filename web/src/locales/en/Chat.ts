@@ -91,6 +91,8 @@ export default {
   '{n}번째': '#{n} in line',
   '백그라운드 작업 {n}개 끝나기 기다림': 'Waiting for {n} background task(s) to finish',
   '백그라운드 작업 끝나기 기다림': 'Waiting for background tasks to finish',
+  '답을 받았고 마무리 기다리는 중': 'Answer received · waiting for the turn to close',
+  '곧 받은 답으로 마무리합니다': 'Will close with the received answer shortly',
   '진행 중 {time}': 'running {time}',
   '다음 단계 생각 중 · 마지막 행동 끝난 지 {time}': 'Thinking about the next step · {time} since the last action',
   '다음 단계 생각 중': 'Thinking about the next step',

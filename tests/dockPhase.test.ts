@@ -23,6 +23,12 @@ describe('「생각 중」 상태 한 줄', () => {
     expect(statusOf({ steps: [done, run], now: T0 + 9000 }).kind).toBe('tool');
   });
 
+  it('최종 답을 받고 턴 끝을 기다리면 「답 받음 · 마무리 대기」(1분 넘으면 곧 마무리 표시)', () => {
+    const s = statusOf({ phase: { kind: 'finishing', since: iso(1400) }, steps: [done], now: T0 + 1400 + 30_000 });
+    expect(s).toMatchObject({ kind: 'finishing', icon: '✅', since: T0 + 1400, slow: false });
+    expect(statusOf({ phase: { kind: 'finishing', since: iso(1400) }, steps: [done], now: T0 + 1400 + 61_000 }).slow).toBe(true);
+  });
+
   it('허락 카드가 있으면 가장 먼저 · 무거운 명령 차례 · 백그라운드 작업', () => {
     const ap: McpApprovalView = { id: 'ap1', org_id: 'o', team_id: null, who: 'po', service: 'notion', label: 'Notion', tool: 'mcp__notion__notion-update-page', cls: 'write', preview: '{"page":"x"}', created_at: iso(0) };
     const s = statusOf({ phase: { kind: 'gate', since: iso(0) }, steps: [], approvals: [ap], now: T0 + 1000 });

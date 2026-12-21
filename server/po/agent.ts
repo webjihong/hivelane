@@ -333,7 +333,10 @@ export class PoAgent {
       }
       if (this.cancelled) {
         this.cancelled = false;
-        this.chat({ role: 'event', body: st('사용자가 총괄 응답을 취소함'), tone: 'info' });
+        // 최종 답을 이미 냈는데(마무리만 기다리던 중) 취소했으면 그 답은 대화에 남긴다(유실 방지)
+        const done = res.answered && res.text.trim() && res.text.trim() !== '-';
+        if (done) { store.markPoEventsHandled(events.map((e) => e.id)); this.chat({ role: 'po', body: res.text.trim(), activity: this.turnSummary() }); }
+        else this.chat({ role: 'event', body: st('사용자가 총괄 응답을 취소함'), tone: 'info' });
         return;
       }
       if (res.ok) store.markPoEventsHandled(events.map((e) => e.id));

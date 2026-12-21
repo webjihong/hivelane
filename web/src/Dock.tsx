@@ -44,6 +44,7 @@ export function StatusLine({ s, now }: { s: Status; now: number }) {
       body = <>{t('허락 기다림: {what}', { what: s.title })} — <button type="button" className="ta-link" onClick={() => toCard(s.approvalId!)}>{t('눌러서 카드로')}</button></>;
       break;
     case 'heavy': body = <>{t('차례 기다림(무거운 명령)')}{s.n ? ` · ${t('{n}번째', { n: s.n })}` : ''}{ago ? ` · ${ago}` : ''}</>; break;
+    case 'finishing': body = <>{t('답을 받았고 마무리 기다리는 중')}{ago ? ` · ${ago}` : ''}{s.slow && <span className="dk-slow"> · {t('곧 받은 답으로 마무리합니다')}</span>}</>; break;
     case 'background': body = <>{s.n ? t('백그라운드 작업 {n}개 끝나기 기다림', { n: s.n }) : t('백그라운드 작업 끝나기 기다림')}{ago ? ` · ${ago}` : ''}</>; break;
     case 'tool': body = <>{s.title || t('도구 실행')} · {t('진행 중 {time}', { time: ago ?? '…' })}</>; break;
     default: body = <>{s.after && ago ? t('다음 단계 생각 중 · 마지막 행동 끝난 지 {time}', { time: ago }) : t('다음 단계 생각 중')}{s.slow && <span className="dk-slow"> · {t('응답이 오래 걸립니다')}</span>}</>;
