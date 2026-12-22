@@ -1,3 +1,4 @@
+import { MEMBER_LIMIT_DEFAULT, MEMBER_LIMIT_MAX } from '../../shared/roles.ts';
 import { MODEL_LABEL } from './art.ts';
 import { ACCESS_LABEL, useConnectedServices } from './Connections.tsx';
 import type { McpAccess } from '../../shared/types.ts';
@@ -217,7 +218,7 @@ function RoleCatalog({ snap, readOnly }: { snap: StateSnapshot; readOnly: boolea
   const [max, setMax] = useState(String(snap.settings.maxTeamMembers ?? 5));
   const saveMax = async () => {
     const n = Number(max);
-    if (!Number.isInteger(n) || n < 1 || n > 12) { void act(() => Promise.reject(new Error(t('1~12 사이 정수')))); return; }
+    if (!Number.isInteger(n) || n < 1 || n > MEMBER_LIMIT_MAX) { void act(() => Promise.reject(new Error(t('1~{max} 사이 정수', { max: MEMBER_LIMIT_MAX })))); return; }
     const res = await act(() => api('/api/settings', 'PUT', { maxTeamMembers: n }), t('팀원 수 상한을 저장했습니다'));
     if (res !== undefined) await refreshState();
   };
@@ -232,8 +233,9 @@ function RoleCatalog({ snap, readOnly }: { snap: StateSnapshot; readOnly: boolea
         </tbody>
       </table></div>
       <div className="row" style={{ marginTop: 8 }}>
-        <label className="small">{t('팀원 수 상한(PM 포함)')} <input className="num" type="number" min={1} max={12} disabled={readOnly} value={max} onChange={(e) => setMax(e.target.value)} /></label>
+        <label className="small">{t('팀원 수 상한(PM 포함)')} <input className="num" type="number" min={1} max={MEMBER_LIMIT_MAX} disabled={readOnly} value={max} onChange={(e) => setMax(e.target.value)} /></label>
         {!readOnly && String(snap.settings.maxTeamMembers ?? 5) !== max && <button className="btn" type="button" onClick={() => void saveMax()}>{t('저장')}</button>}
+        <span className="muted small">{t('기본 {d} · 최대 {max}. 늘리면 독립 세션 하나에 메모리 약 0.3~0.4GB 를 더 씁니다(업무 팀·직속 팀 공통).', { d: MEMBER_LIMIT_DEFAULT, max: MEMBER_LIMIT_MAX })}</span>
         <span className="muted small">{t('위험 영역(운영·결제·DB 마이그레이션·인프라·보안) 일에는 검증 역할이 꼭 들어가고, 2명 이상이면 PM 이 있어야 합니다.')}</span>
       </div>
     </Section>

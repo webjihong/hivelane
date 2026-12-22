@@ -6,7 +6,7 @@
  *   역할에 정해진 권한을 넘을 수 없음 · PM 없는 팀은 1명일 때만. 시스템이 강제한다(총괄 프롬프트가 아니라).
  */
 import type { MemberPick, Model, RoleDef, RunMode, TemplateRole, ToolPreset } from '../../shared/types.ts';
-import { assembleFrom, baseKey, checkRoles, riskAreas, type Assembled } from '../../shared/roles.ts';
+import { assembleFrom, baseKey, checkRoles, MEMBER_LIMIT_DEFAULT, MEMBER_LIMIT_MAX, riskAreas, type Assembled } from '../../shared/roles.ts';
 
 export { baseKey, riskAreas };
 import type { Store } from '../store.ts';
@@ -68,7 +68,7 @@ export function seedRoles(store: Store): void {
   }
 }
 
-export const maxMembers = (store: Store) => Math.max(1, Math.min(12, store.getSettings().maxTeamMembers ?? 5));
+export const maxMembers = (store: Store) => Math.max(1, Math.min(MEMBER_LIMIT_MAX, store.getSettings().maxTeamMembers ?? MEMBER_LIMIT_DEFAULT));
 
 /** [{role, count, note}] → 팀 역할(역할 목록 기준) */
 export function assemble(store: Store, picks: MemberPick[]): Assembled {

@@ -18,5 +18,6 @@
  * 13 = 작업 종류·도중 확장(ProposalView.work_type/expand_team_id · TeamView.work_type)
  * 14 = 지금 상태 신호(PoActivity.phase · TeamView.busy_phase · AgentPhase)
  * 15 = 조직 운영 시간(StateSnapshot.hoursByOrg · TeamView.hours)
+ * 16 = 직속 팀 구성 바꾸기(TeamView.members/members_pending · TeamDetail.former)
  */
-export const API_VERSION = 15;
+export const API_VERSION = 16;

@@ -69,7 +69,7 @@ function DiffModal({ teamId, path, onClose }: { teamId: string; path: string; on
 }
 
 /** 팀 에이전트 목록: 누르면 작업 내역(스트림·토큰·프롬프트) */
-function Agents({ tm }: { tm: TeamView }) {
+function Agents({ tm, former = [] }: { tm: TeamView; former?: TeamView['agents'] }) {
   return (
     <div className="panel"><h3>{t('에이전트')} <small className="muted">{t('누르면 작업 내역')}</small></h3>
       <div className="ag-list">
@@ -89,6 +89,7 @@ function Agents({ tm }: { tm: TeamView }) {
           );
         })}
       </div>
+      {former.length > 0 && <details className="small"><summary>{t('구성에서 빠진 팀원 {n}명', { n: former.length })}</summary>{former.map((a) => <button key={a.id} className="link-btn" type="button" onClick={() => openAgent.set(a.id)}>{a.role_name}</button>)}</details>}
     </div>
   );
 }
@@ -298,7 +299,7 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
         </div>
       )}
 
-      <Agents tm={tm} />
+      <Agents tm={tm} former={detail?.former} />
 
       <div className="team-grid">
         <div className="stack">

@@ -71,6 +71,14 @@ You can also ask the Lead for things like these:
 Create one with "**Standing team ＋**" in the channel list. Enter a name, project, template and standing brief, plus an optional check command and check interval.
 If the check command fails (exit code ≠ 0), the team wakes up and looks at the output. Otherwise it uses no tokens.
 
+**Changing the members (roles and headcount)**
+- On the Mac, go to Settings › Standing teams › Edit › **Members** to add or remove roles and change headcount. You see what is added, removed and kept before saving. You can also just tell the Lead, e.g. "add a security reviewer to the ops team".
+- The team, the PM conversation, the work folder, the branch and the remaining members' conversations all carry on. A removed member's conversation ends, but its records stay in Team details. The PM learns about the new line-up with its next instruction.
+- If the team is working, the change is **scheduled** and applied when it goes idle. You can cancel it until then.
+- Two or more members need a PM, and if the standing brief covers a risky area (production, payments, DB migrations, infrastructure, security) at least one verifying role must stay.
+- The member limit is 5 by default (including the PM). Raise it to at most 12 on the Mac under Settings › Team templates › Roles › **Member limit**.
+- Changing the **template** or **project** is different: that starts the members' conversations over.
+
 **Environment**
 - `Isolated` (default): reads only the repository's rules and uses only the tools for its role.
 - `My environment`: uses your own global Claude Code settings, plugins, skills and MCP servers as is. Production commands show an approval card before they run; approving runs just that one command, once.

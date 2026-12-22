@@ -26,7 +26,7 @@ import { archiveForCleanup } from '../projects/cleanwatch.ts';
 import { readPatch } from '../projects/archive.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG, pickTemplate, sizeOf } from '../store.ts';
 import { assemble, checkTeam, compositionStats, listRoles, maxMembers, riskAreas, workTypeStats } from '../teams/roles.ts';
-import { compositionLabel, defaultPicks, typeMismatch, WORK_TYPE_LABEL, type WorkType } from '../../shared/roles.ts';
+import { compositionLabel, defaultPicks, picksExact, typeMismatch, WORK_TYPE_LABEL, type WorkType } from '../../shared/roles.ts';
 import { poPermitsOn } from '../teams/superPerm.ts';
 import { linkProposal, linkTeam, unlinkTeam, type XorgLink } from '../xorg.ts';
 import { clearFallback, leadNotify } from '../notify/route.ts';
@@ -79,7 +79,7 @@ export interface PoTools {
   systemStatus(): Promise<string>;
   learn(k: { kind: 'skill' | 'note'; name: string; when_to_use?: string; body: string; source?: string }): string; recall(name: string): string; forget(name: string): string;
   createStanding(p: { name: string; project: string | null; template_id?: string | null; work_type?: WorkType; members?: MemberPick[]; brief: string; roles?: TemplateRole[]; check_command?: string | null; check_interval_sec?: number | null }): string;
-  updateStanding(teamId: string, p: { name?: string; brief?: string; check_command?: string | null; check_interval_sec?: number | null; project?: string | null; template_id?: string }): Promise<string>;
+  updateStanding(teamId: string, p: { name?: string; brief?: string; check_command?: string | null; check_interval_sec?: number | null; project?: string | null; template_id?: string; members?: MemberPick[]; cancel_members?: boolean }): Promise<string>;
   endStanding(teamId: string, reason: string): Promise<string>;
   scanGitCleanup(project: string): Promise<string>;
   terminalList(): string; terminalRead(id: string, lines?: number): string; terminalCheck(target: string, command: string): Promise<string>; terminalType(id: string, text: string): string; terminalRun(target: string, command: string, reason: string, timeoutSec?: number, detach?: boolean): Promise<string>; watch(spec: WatchSpec): string; watchCancel(id: string): string;
@@ -519,7 +519,8 @@ ${chat}
         if (!this.own(teamId)) return OTHER;
         const d = store.teamDetail(teamId);
         if (!d) return '없는 팀이다.';
-        return taskStatusText(store.getTeam(teamId)!, d, !!detail, teamLine);
+        const req = d.team.members_pending;
+        return `${taskStatusText(store.getTeam(teamId)!, d, !!detail, teamLine)}\n\n구성: ${memberText(orch.rolesOf(teamId))}${req ? `\n예약된 구성 변경(다음 대기 때 적용): ${req.picks.map((p) => `${p.role}×${p.count ?? 1}`).join(' + ')}` : ''}`;
       },
       readTeamPatch: (teamId, path) => {
         if (!this.own(teamId)) return OTHER;
@@ -681,7 +682,14 @@ ${chat}
         if (!this.own(teamId)) return OTHER;
         const t = store.getTeam(teamId);
         if (!t || t.lifetime !== 'standing') return '직속 팀이 아니다.';
-        const { project, ...rest } = p;
+        const { project, members, cancel_members, ...rest } = p;
+        const others = project !== undefined || Object.values(rest).some((v) => v !== undefined);
+        if (members || cancel_members) {
+          if (members && cancel_members) return '거절: members 와 cancel_members 는 함께 쓰지 않는다.';
+          if (project !== undefined || p.template_id) return '거절: 구성(members)과 프로젝트·템플릿은 따로 바꾼다. 구성만 바꾸면 대화·작업 폴더가 이어지고, 프로젝트·템플릿을 바꾸면 대화가 새로 시작된다.';
+          if (!this.userTurn && !poPermitsOn(store, org)) return '거절: 팀 구성은 사용자가 이번 대화에서 바꾸라고 했을 때만 바꾼다(「총괄이 권한 요청 판단」을 켠 조직은 총괄 판단으로도 가능).';
+          if (members) { try { orch.planStanding(teamId, members); } catch (e) { return `거절: ${e instanceof Error ? e.message : String(e)}\n지금 구성: ${memberText(orch.rolesOf(teamId))}`; } }
+        }
         let pid: string | null | undefined;
         if (project !== undefined) {
           pid = projectId(project);
@@ -690,6 +698,17 @@ ${chat}
         if (p.template_id && !store.getTemplate(p.template_id)) return `거절: 템플릿 ${p.template_id} 없음.`;
         try {
           await orch.updateStanding(teamId, { ...rest, ...(pid !== undefined ? { project_id: pid } : {}), ...(p.check_command ? { check_interval_sec: p.check_interval_sec ?? t.check_interval_sec ?? 300 } : {}) }, '총괄');
+          if (cancel_members) return `${others ? '다른 값은 바꿨다. ' : ''}${orch.cancelMembers(teamId, '총괄') ? '예약한 구성 변경을 취소했다' : '예약된 구성 변경이 없다'}. 지금 구성: ${memberText(orch.rolesOf(teamId))}`;
+          if (members) {
+            const { status, plan } = orch.setMembers(teamId, members, '총괄');
+            if (status === 'same') return `이미 그 구성이다: ${memberText(plan.roles)}`;
+            const names = (l: TemplateRole[]) => l.map((r) => `${r.name}(${r.key})`).join(', ') || '없음';
+            const diff = `추가: ${names(plan.added)}\n제거: ${names(plan.removed)}\n유지: ${names(plan.kept)}${plan.changed.length ? `\n덧붙임·역할 바뀜: ${plan.changed.join(', ')}` : ''}\n바꾼 뒤 구성: ${memberText(plan.roles)}`;
+            if (status === 'applied') this.chat({ role: 'event', tone: 'info', team_id: teamId, body: st('「{name}」 팀 구성 변경 · {roles}', { name: t.name, roles: compositionLabel(plan.roles) }) });
+            return status === 'queued'
+              ? `예약했다: 팀이 일하는 중이라 이번 일을 마치고 대기로 돌아가면 바꾼다(취소: update_standing_team 에 cancel_members: true).\n${diff}`
+              : `구성을 바꿨다. 같은 팀·PM 대화·작업 폴더·브랜치 그대로이고, PM 에게는 다음 지시 때 알린다.\n${diff}`;
+          }
         } catch (e) { return `거절: ${e instanceof Error ? e.message : String(e)}`; }
         return '바꿨다.';
       },
@@ -838,6 +857,9 @@ ${chat}
   }
 }
 
+/** 지금 구성을 members 형식에 가깝게 — 총괄이 그대로 고쳐 다시 보낼 수 있게 */
+const memberText = (roles: TemplateRole[]) => `${picksExact(roles).map((p) => `${p.role}${(p.count ?? 1) > 1 ? `×${p.count}` : ''}${p.note ? `(덧붙임: ${truncate(p.note, 120)})` : ''}`).join(' + ')} (${roles.length}명)`;
+
 const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_roles', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'reopen_team', 'expand_team', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'terminal_run', 'watch', 'watch_cancel', 'forward_to_org', 'finish_team', 'set_finish_condition'].map((n) => `mcp__hivelane__${n}`);
 
 /** 총괄의 Bash 는 진단·조회용. 프로세스 종료·시스템 변경은 사람 몫. */
@@ -888,9 +910,11 @@ function poMcpServer(impl: PoTools) {
       roles: z.array(roleSchema).optional().describe('템플릿 역할을 바꿀 때만'),
       check_command: z.string().max(2000).nullable().optional().describe('선택: 주기 점검 쉘 명령(종료 코드≠0 이면 팀을 깨움). 읽기 명령만'), check_interval_sec: z.number().int().min(30).max(86400).optional(),
     }, async (a) => text(impl.createStanding({ ...a, project: a.project ?? null, roles: a.roles as TemplateRole[] | undefined }))),
-    T('update_standing_team', '직속 팀의 이름·상시 지시서·점검 명령/주기·프로젝트·템플릿을 바꾼다. 프로젝트·템플릿을 바꾸면 이전 작업 폴더 변경은 패치로 보관되고 팀원 대화가 새로 시작된다(일하는 중이면 거절)', {
+    T('update_standing_team', '직속 팀의 이름·상시 지시서·점검 명령/주기·구성(members)·프로젝트·템플릿을 바꾼다. members 는 같은 팀·PM 대화·작업 폴더·브랜치를 이어 가며 팀원만 더하고 뺀다(일하는 중이면 예약되어 다음 대기 때 적용). 프로젝트·템플릿을 바꾸면 이전 작업 폴더 변경은 패치로 보관되고 팀원 대화가 새로 시작된다(일하는 중이면 거절)', {
       team_id: z.string(), name: z.string().max(60).optional(), brief: z.string().max(20000).optional(), check_command: z.string().max(2000).nullable().optional(), check_interval_sec: z.number().int().min(30).max(86400).optional(),
       project: z.string().nullable().optional().describe('바꿀 때만: 프로젝트 id 또는 이름. null 이면 프로젝트 없음'), template_id: z.string().optional().describe('바꿀 때만: list_templates 의 템플릿 id'),
+      members: z.array(memberSchema).min(1).max(12).optional().describe('바꾼 뒤의 전체 구성(더할 사람만이 아니라 남길 사람까지 모두) 예: [{role:"pm"},{role:"dev",count:3},{role:"security"},{role:"qa"}]. 빠진 역할은 제거된다. note 를 생략하면 지금 덧붙임 유지. 지금 구성은 get_task_status 로 본다. 사용자가 이번 대화에서 바꾸라고 했을 때'),
+      cancel_members: z.boolean().optional().describe('예약된 구성 변경 취소'),
     }, async (a) => { const { team_id, ...rest } = a; return text(await impl.updateStanding(team_id, rest)); }),
     T('read_team_patch', 'worktree 를 정리한 팀이 남긴 변경 패치(diff)를 읽는다. path 를 주면 그 파일만. 정리된 팀이 「무엇을 어떻게 바꿨는지」 물을 때', { team_id: z.string(), path: z.string().optional().describe('저장소 기준 파일 경로') }, async (a) => text(impl.readTeamPatch(a.team_id, a.path))),
     T('scan_git_cleanup', '프로젝트 저장소의 worktree·로컬 브랜치를 살펴 [정리 가능]/[확인 필요]/[남김] 으로 나눈다(지우지 않음). 정리 전에 반드시 먼저 본다', { project: z.string().describe('프로젝트 이름 또는 id') }, async (a) => text(await impl.scanGitCleanup(a.project))),

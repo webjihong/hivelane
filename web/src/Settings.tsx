@@ -1,3 +1,5 @@
+import { compositionLabel } from '../../shared/roles.ts';
+import { MembersEditor } from './Members.tsx';
 import { lang, locale, setLang, t, tn } from './i18n.ts';
 import { copyWithToast } from './copy.ts';
 import { ConnectionsSection } from './Connections.tsx';
@@ -366,7 +368,7 @@ function StandingItem({ t: tm, snap, ro }: { t: TeamView; snap: StateSnapshot; r
   return (
     <div className="item">
       <div className="item-h">
-        <div style={{ minWidth: 0 }}><a className="link" href={`#team-${tm.id}`}><b>{tm.name}</b></a> <span className="muted small">{tm.project_name ?? t('프로젝트 없음')} · {tm.check_command ? t('{n}초마다 점검', { n: tm.check_interval_sec ?? '?' }) : t('점검 없음')}</span></div>
+        <div style={{ minWidth: 0 }}><a className="link" href={`#team-${tm.id}`}><b>{tm.name}</b></a> <span className="muted small">{tm.project_name ?? t('프로젝트 없음')} · {tm.check_command ? t('{n}초마다 점검', { n: tm.check_interval_sec ?? '?' }) : t('점검 없음')}{tm.members?.length ? ` · ${compositionLabel(tm.members)}` : ''}</span>{tm.members_pending && <> <span className="chip">{t('구성 변경 예약됨')}</span></>}</div>
         {!ro && <div className="row"><button className="btn" type="button" onClick={() => setOpen(!open)}>{open ? t('닫기') : t('수정')}</button><ConfirmButton label={t('종료')} confirmLabel={t('이 직속 팀을 종료할까요?')} onConfirm={() => void archive()} /></div>}
       </div>
       {open && (
@@ -374,6 +376,7 @@ function StandingItem({ t: tm, snap, ro }: { t: TeamView; snap: StateSnapshot; r
           <StandingFields f={f} set={(n) => { if (n.readable !== f.readable) setTouched(true); setF(n); }} snap={snap} isNew={false} selfId={tm.id} />
           {(() => { const mv = standingMoves(f, tm); return (mv.project || mv.template) && <div className="wide small muted">{t('저장하면 팀원 대화가 새로 시작되고, 이전 작업 폴더의 변경은 패치로 보관됩니다')}{tm.state === 'running' ? ` · ${t('지금 일하는 중이라 멈추거나 끝난 뒤에 바꿀 수 있습니다')}` : ''}</div>; })()}
           <div className="row wide"><button className="btn primary" type="button" disabled={!f.name.trim()} onClick={() => void save()}>{t('저장')}</button></div>
+          <MembersEditor key={JSON.stringify(tm.members ?? [])} tm={tm} snap={snap} />
         </div>
       )}
     </div>

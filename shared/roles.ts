@@ -67,6 +67,85 @@ export function assembleFrom(catalog: RoleDef[], picks: MemberPick[]): Assembled
   return { roles: out };
 }
 
+/** 팀원 수 상한으로 정할 수 있는 최대값 — 독립 세션 하나가 메모리 약 0.3~0.4GB, 동시 팀 3개 × 12명이면 약 14GB(32GB 맥의 절반 아래) */
+export const MEMBER_LIMIT_MAX = 12;
+export const MEMBER_LIMIT_DEFAULT = 5;
+
+/** 팀 역할 → 고른 구성(덧붙임이 다르면 따로) — 구성을 바꾸는 화면·총괄에게 지금 구성을 보여 줄 때 */
+export function picksExact(roles: TemplateRole[]): MemberPick[] {
+  const out: MemberPick[] = [];
+  for (const r of roles) {
+    const cur = out.find((x) => x.role === roleOf(r) && (x.note ?? '') === (r.note ?? ''));
+    if (cur) cur.count = (cur.count ?? 1) + 1;
+    else out.push({ role: roleOf(r), count: 1, ...(r.note ? { note: r.note } : {}) });
+  }
+  return out;
+}
+
+export interface MemberPlan { roles: TemplateRole[]; added: TemplateRole[]; removed: TemplateRole[]; kept: TemplateRole[]; /** 남지만 덧붙임·역할이 바뀐 팀원의 키 */ changed: string[] }
+
+/**
+ * 만든 팀의 구성 바꾸기: picks = 바꾼 뒤의 전체 구성. 남는 팀원은 키·모델·계정·프롬프트를 그대로 두어 세션이 이어지게 한다.
+ * - 같은 역할이면 덧붙임이 같은 팀원부터 짝짓고, 남은 자리는 앞에서부터. note 를 생략하면 지금 덧붙임 유지, 빈 글이면 지움
+ * - PM(키 pm)은 늘 같은 팀원이다: 여러 명 ↔ 1인으로 바뀌어도 그 세션이 이어 맡는다
+ */
+export function planMembers(catalog: RoleDef[], cur: TemplateRole[], picks: MemberPick[]): MemberPlan | { error: string } {
+  const slots: { role: string; note: string | undefined; fresh: TemplateRole | null }[] = [];
+  const pool = cur.filter((r) => r.key !== 'pm');
+  for (const p of picks) {
+    const def = find(catalog, p.role);
+    const own = def ? null : cur.find((r) => roleOf(r) === p.role.trim() || r.name === p.role.trim());
+    if (!def && !own) return { error: `역할 「${p.role}」 이 역할 목록에 없다(쓸 수 있는 역할: ${catalog.map((r) => r.key).join(', ')}).` };
+    const n = Math.floor(p.count ?? 1);
+    if (n < 1 || n > 5) return { error: `역할 「${def?.name ?? p.role}」 의 수는 1~5 명이다. 뺄 역할은 목록에서 지운다.` };
+    const role = def?.key ?? roleOf(own!);
+    for (let i = 0; i < n; i++) slots.push({ role, note: p.note === undefined ? undefined : p.note.trim().slice(0, 2000), fresh: def ? { key: role, name: def.name, model: def.model, mode: def.mode, tools: def.tools, role, ...(def.prompt ? { prompt: def.prompt } : {}) } : null });
+  }
+  if (!slots.length) return { error: '구성이 비었다. 역할을 하나 이상 고른다.' };
+  const pms = slots.filter((s) => s.role === 'pm');
+  if (pms.length > 1) return { error: 'PM 은 한 명만 둘 수 있다.' };
+  if (!pms.length && slots.length > 1) return { error: 'PM 없는 팀은 1명일 때만 된다. 2명 이상이면 PM 을 넣어라.' };
+
+  const pm0 = cur.find((r) => r.key === 'pm');
+  const withNote = (r: TemplateRole, note: string | undefined): TemplateRole => { if (note === undefined) return r; const { note: _old, ...rest } = r; return note ? { ...rest, note } : rest; };
+  const changed: string[] = [];
+  const lead = slots.length === 1 ? slots[0]! : pms[0]!;
+  // 1인 구성이면 그 역할이 PM 자리(키 pm)에서 바로 일한다(권한 상한 cap = 그 역할 수준)
+  let pm: TemplateRole;
+  if (pm0 && roleOf(pm0) === lead.role) pm = withNote(pm0, lead.note);
+  else {
+    const src = lead.fresh ?? (() => { const { note: _n, ...r } = cur.find((x) => roleOf(x) === lead.role)!; return r; })();
+    pm = withNote({ ...src, key: 'pm', mode: 'session', tools: 'pm', ...(lead.role === 'pm' ? {} : { cap: src.cap ?? src.tools }), model: pm0?.model ?? src.model, ...(pm0?.account ? { account: pm0.account } : {}) }, lead.note);
+  }
+  if (pm0 && (roleOf(pm0) !== roleOf(pm) || (pm0.note ?? '') !== (pm.note ?? ''))) changed.push('pm');
+
+  const rest = slots.length === 1 ? [] : slots.filter((s) => s.role !== 'pm');
+  const match = new Map<number, TemplateRole>();
+  const take = (ok: (r: TemplateRole, i: number) => boolean) => rest.forEach((s, i) => {
+    if (match.has(i)) return;
+    const k = pool.findIndex((r) => roleOf(r) === s.role && ok(r, i));
+    if (k >= 0) match.set(i, pool.splice(k, 1)[0]!);
+  });
+  take((r, i) => rest[i]!.note !== undefined && (r.note ?? '') === rest[i]!.note);
+  take(() => true);
+  const kept = [...match.values()];
+  const out: TemplateRole[] = [];
+  const added: TemplateRole[] = [];
+  for (const [i, s] of rest.entries()) {
+    const old = match.get(i);
+    if (old) { const r = withNote(old, s.note); if ((r.note ?? '') !== (old.note ?? '')) changed.push(r.key); out.push(r); continue; }
+    if (!s.fresh) return { error: `역할 「${s.role}」 은 역할 목록에 없어 더 늘릴 수 없다.` };
+    const key = nextKey([pm, ...kept, ...out], s.role);
+    const no = Number(/\d+$/.exec(key)?.[0] ?? 1);
+    const r = withNote({ ...s.fresh, key, name: no > 1 ? `${s.fresh.name} ${no}` : s.fresh.name }, s.note);
+    out.push(r); added.push(r);
+  }
+  return { roles: [pm, ...out], added, removed: pool, kept: [pm, ...out.filter((r) => !added.includes(r))], changed };
+}
+
+/** 바뀌는 것이 있나 */
+export const planChanges = (p: MemberPlan) => p.added.length > 0 || p.removed.length > 0 || p.changed.length > 0;
+
 /** 팀 역할 → 고른 구성(역할별 수 · 첫 덧붙임) — 카드에서 더하기·빼기 후 다시 조립할 때 */
 export function picksOf(roles: TemplateRole[]): MemberPick[] {
   const by = new Map<string, MemberPick>();
@@ -86,7 +165,7 @@ export function picksOf(roles: TemplateRole[]): MemberPick[] {
  * - 위험 영역 일(standing 아님)에는 검증 역할 필수
  */
 export function checkRoles(catalog: RoleDef[], roles: TemplateRole[], o: { risk: string[]; max: number; standing?: boolean }): string | null {
-  if (roles.length > o.max) return `팀원 수 상한(${o.max}명, PM 포함)을 넘는다(${roles.length}명). 역할을 줄이거나 설정 › 역할에서 상한을 바꾼다.`;
+  if (roles.length > o.max) return `팀원 수 상한(${o.max}명, PM 포함)을 넘는다(${roles.length}명). 역할을 줄이거나, 사용자가 맥에서 설정 › 팀 템플릿 › 역할 아래 「팀원 수 상한」을 ${roles.length}명 이상으로 바꾼다(지금 ${o.max}명 · 최대 ${MEMBER_LIMIT_MAX}명).`;
   const solo = !roles.some((r) => r.key !== 'pm');
   if (!solo && !roles.some((r) => r.key === 'pm')) return 'PM 없는 팀은 1명일 때만 된다.';
   for (const r of roles) {

@@ -10,7 +10,7 @@ import { costStep } from './costRecalc.ts';
 import {
   DEFAULT_SETTINGS,
   type AgentDetail, type AgentState, type KnowledgeView, type AgentView, type ChatView, type Model, type Priority, type Project,
-  type ProposalView, type RunMode, type Settings, type TeamDetail, type OrgView, type ImageGenRecord, type TeamState, type TeamTemplate, type TeamView, type TemplateRole,
+  type MemberPick, type ProposalView, type RunMode, type Settings, type TeamDetail, type OrgView, type ImageGenRecord, type TeamState, type TeamTemplate, type TeamView, type TemplateRole,
   type CleanupLogView, type FinishedTeamView, type TurnActivity,
 } from '../shared/types.ts';
 
@@ -383,7 +383,7 @@ export class Store {
     return (this.db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as AgentRow | undefined) ?? null;
   }
   teamAgents(teamId: string): AgentRow[] {
-    return this.db.prepare('SELECT * FROM agents WHERE team_id = ? ORDER BY created_at, rowid').all(teamId) as AgentRow[];
+    return this.db.prepare("SELECT * FROM agents WHERE team_id = ? AND role_key NOT LIKE '~%' ORDER BY created_at, rowid").all(teamId) as AgentRow[];
   }
   agentByRole(teamId: string, roleKey: string): AgentRow | null {
     return (this.db.prepare('SELECT * FROM agents WHERE team_id = ? AND role_key = ?').get(teamId, roleKey) as AgentRow | undefined) ?? null;
@@ -397,6 +397,11 @@ export class Store {
     if (!keys.length) return;
     this.db.prepare(`UPDATE agents SET ${keys.map((k) => `${k} = @${k}`).join(', ')}, updated_at = @__ts WHERE id = @__id`).run({ ...patch, __ts: nowIso(), __id: id });
     bus.changed('agent');
+  }
+  /** 구성에서 빠진 팀원: 세션만 끊고 행·활동 기록은 남긴다(역할 키를 비워 같은 역할이 다시 들어올 수 있게) */
+  retireAgent(a: AgentRow): void { this.updateAgent(a.id, { role_key: `~${a.role_key}~${a.id}`, session_id: null, state: 'stop', current_step: '', context_tokens: 0 }); }
+  formerAgents(teamId: string): AgentRow[] {
+    return this.db.prepare("SELECT * FROM agents WHERE team_id = ? AND role_key LIKE '~%' ORDER BY updated_at DESC").all(teamId) as AgentRow[];
   }
   /** 팀원 행만 지운다. agents 를 가리키는 외래키는 없어 기록(agent_events·runs·messages)은 팀 id 로 그대로 남는다. */
   deleteAgent(id: string): void {
@@ -763,6 +768,10 @@ export class Store {
       revived_count: t.revived_count, standing_brief: t.standing_brief, check_command: t.check_command, check_interval_sec: t.check_interval_sec,
       last_check_at: t.last_check_at, last_check_ok: t.last_check_ok == null ? null : !!t.last_check_ok, readable_team_ids: parseJson<string[]>(t.readable_team_ids, []), agents,
       template_id: t.lifetime === 'standing' ? this.getKv<string | null>(`standing_tpl:${t.id}`, null) : task?.template_id ?? null,
+      ...(t.lifetime === 'standing' ? {
+        members: this.getKv<TemplateRole[]>(`roles:${t.id}`, []).map(({ prompt: _p, ...r }) => r),
+        members_pending: this.getKv<{ picks: MemberPick[]; by: string; at: string } | null>(`members_req:${t.id}`, null),
+      } : {}),
       busy_note: busy ? `${busy.role_name}: ${busy.current_step}` : null,
       busy_phase: (() => { const pm = agents.find((a) => a.role_key === 'pm'); return pm ? agentPhase(pm.id) : null; })(),
       wip: this.getWip(t.id),
@@ -786,6 +795,7 @@ export class Store {
       decisions: this.db.prepare('SELECT id, actor, action, reason, created_at FROM po_decisions WHERE team_id = ? ORDER BY id DESC LIMIT 100').all(id) as TeamDetail['decisions'],
       summaries: this.summaries(id, 30),
       spent: jobSpent(this, id),
+      former: this.formerAgents(id).map((a) => ({ ...this.agentView(a), role_key: a.role_key.split('~')[1] ?? a.role_key })),
       images: (this.db.prepare('SELECT * FROM image_gen_log WHERE team_id = ? ORDER BY id DESC LIMIT 30').all(id) as (Omit<ImageGenRecord, 'files' | 'ok'> & { files: string; ok: number })[]).map((r) => ({ ...r, files: parseJson<string[]>(r.files, []), ok: !!r.ok })),
     };
   }

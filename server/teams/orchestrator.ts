@@ -26,8 +26,8 @@ import { resultText, type ImageGen } from '../imagegen.ts';
 import { moveProposalLink, replyToRequester, type SelfRepo } from '../xorg.ts';
 import type { AccountManager } from '../accounts.ts';
 import { isSolo, type MemberPick, type Priority, type Project, type TemplateRole, type ToolPreset } from '../../shared/types.ts';
-import { compositionLabel } from '../../shared/roles.ts';
-import { assemble, checkTeam } from './roles.ts';
+import { compositionLabel, planChanges, planMembers, roleOf, type MemberPlan } from '../../shared/roles.ts';
+import { assemble, checkTeam, listRoles } from './roles.ts';
 
 /**
  * PM 도 고칠 수 있나: 쓰기 팀원이 있는 팀이면 PM 에게도 같은 쓰기 도구를 준다(작은 일은 PM 이 직접 고침 — 넘김·재탐색 비용 줄이기).
@@ -205,6 +205,7 @@ export class Orchestrator {
     if (templateChanged && tpl) {
       const fresh = store.getTeam(teamId)!;
       this.rebuildAgents(fresh, normalizeRoles(tpl.roles));
+      this.clearMemberKv(teamId); // 대화가 새로 시작되므로 구성 변경 예약·알림은 뜻이 없다
       store.setKv(`standing_tpl:${teamId}`, tpl.id);
       store.addDecision(teamId, actor, 'template', st('템플릿 변경: {from} → {to}', { from: store.getTemplate(curTpl)?.name ?? curTpl ?? st('알 수 없음'), to: tpl.name }));
     }
@@ -213,6 +214,105 @@ export class Orchestrator {
     }
     if (patch.brief !== undefined || projectChanged || templateChanged) this.refreshPrompts(store.getTeam(teamId)!);
     bus.changed('team');
+  }
+
+  /* ----- 만든 뒤 구성 바꾸기(직속 팀) — 템플릿 변경과 달리 대화·작업 폴더를 그대로 이어 간다 ----- */
+
+  private clearMemberKv(teamId: string): void { for (const k of ['members_req', 'members_note']) if (this.deps.store.getKv(`${k}:${teamId}`, null)) this.deps.store.setKv(`${k}:${teamId}`, null); }
+
+  /** 바꾼 뒤 구성을 검증만 한다(바꾸지 않음) — 틀리면 ConflictError */
+  planStanding(teamId: string, picks: MemberPick[]): MemberPlan {
+    const { store } = this.deps;
+    const team = store.getTeam(teamId);
+    if (!team || team.lifetime !== 'standing' || team.state === 'archived') throw new ConflictError(st('직속 팀이 아닙니다'));
+    const p = planMembers(listRoles(store), this.rolesOf(teamId), picks);
+    if ('error' in p) throw new ConflictError(p.error);
+    // 직속 팀을 만들 때와 달리 위험 영역도 본다: 상시 지시서가 위험 영역이면 검증 역할을 뺄 수 없다
+    const bad = checkTeam(store, p.roles, `${team.name}\n${team.standing_brief ?? ''}`);
+    if (bad) throw new ConflictError(st('안전 규칙: {reason}', { reason: bad }));
+    return p;
+  }
+
+  /** 구성 바꾸기: 쉬고 있으면 바로, 일하는 중이면 예약(다음 대기 때 적용 · DB 에 남아 재시작에도 유지) */
+  setMembers(teamId: string, picks: MemberPick[], by: '사용자' | '총괄' = '사용자'): { status: 'applied' | 'queued' | 'same'; plan: MemberPlan } {
+    const { store } = this.deps;
+    const plan = this.planStanding(teamId, picks);
+    if (!planChanges(plan)) { if (store.getKv(`members_req:${teamId}`, null)) this.cancelMembers(teamId, by); return { status: 'same', plan }; }
+    if (this.isRunning(teamId) || ['running', 'reviving'].includes(store.getTeam(teamId)!.state)) {
+      store.setKv(`members_req:${teamId}`, { picks, by, at: nowIso() });
+      store.addDecision(teamId, by === '총괄' ? 'agent' : 'user', 'members', st('팀 구성 변경 예약({by}) · 다음 대기 때 {roles}', { by: st(by), roles: compositionLabel(plan.roles) }));
+      bus.changed('team');
+      return { status: 'queued', plan };
+    }
+    this.applyMembers(teamId, plan, by);
+    return { status: 'applied', plan };
+  }
+
+  /** 예약 취소 — 예약이 없으면 false */
+  cancelMembers(teamId: string, by: '사용자' | '총괄' = '사용자'): boolean {
+    const { store } = this.deps;
+    if (!store.getKv(`members_req:${teamId}`, null)) return false;
+    store.setKv(`members_req:${teamId}`, null);
+    store.addDecision(teamId, by === '총괄' ? 'agent' : 'user', 'members', st('팀 구성 변경 예약 취소({by})', { by: st(by) }));
+    bus.changed('team');
+    return true;
+  }
+
+  /** 예약해 둔 구성 변경을 적용한다(턴이 끝났을 때 · 깨우기 직전 · 재시작 뒤). 그사이 규칙에 안 맞게 됐으면 버리고 알린다 */
+  private applyReserved(teamId: string): void {
+    const { store } = this.deps;
+    const r = store.getKv<{ picks: MemberPick[]; by: '사용자' | '총괄' } | null>(`members_req:${teamId}`, null);
+    if (!r || this.isRunning(teamId)) return;
+    store.setKv(`members_req:${teamId}`, null);
+    const team = store.getTeam(teamId);
+    if (!team || team.state === 'archived') return;
+    try {
+      const plan = this.planStanding(teamId, r.picks);
+      if (planChanges(plan)) this.applyMembers(teamId, plan, r.by);
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      log.warn(`예약한 구성 변경 실패 ${teamId}: ${why}`);
+      store.addDecision(teamId, 'engine', 'members', st('예약한 팀 구성 변경을 적용하지 못함: {why}', { why }));
+      store.addChat({ org_id: team.org_id ?? undefined, role: 'event', tone: 'warn', team_id: teamId, body: `${team.name} · ${st('예약한 팀 구성 변경을 적용하지 못함: {why}', { why })}` });
+      bus.changed('team');
+    }
+  }
+
+  private applyMembers(teamId: string, plan: MemberPlan, by: '사용자' | '총괄'): void {
+    const { store } = this.deps;
+    const project = store.getProject(store.getTeam(teamId)!.project_id);
+    const before = this.rolesOf(teamId);
+    store.db.transaction(() => {
+      const pm = store.agentByRole(teamId, 'pm')!;
+      store.updateAgent(pm.id, { role_name: plan.roles.find((r) => r.key === 'pm')!.name });
+      for (const r of plan.removed) { const a = store.agentByRole(teamId, r.key); if (a) store.retireAgent(a); }
+      for (const r of plan.added) store.insertAgent({ team_id: teamId, role_key: r.key, role_name: r.name, model: r.model, run_mode: r.mode, parent_agent_id: r.mode === 'subagent' ? pm.id : null, system_prompt: rolePrompt(r, project), allowed_tools: presetTools(r.tools) });
+      store.setKv(`roles:${teamId}`, plan.roles);
+      store.setKv(`standing_tpl:${teamId}`, null); // 이제 템플릿 그대로가 아니다(같은 템플릿을 다시 골라 되돌릴 수 있게)
+      // PM 에게는 다음 턴에 알린다(깨우지 않음). 그 전에 또 바뀌면 처음 구성과 비교해 한 번에
+      const note = store.getKv<{ from: TemplateRole[] } | null>(`members_note:${teamId}`, null);
+      if (!note) store.setKv(`members_note:${teamId}`, { from: before });
+      store.addDecision(teamId, by === '총괄' ? 'agent' : 'user', 'members', st('팀 구성 변경({by}) · {from} → {to}', { by: st(by), from: compositionLabel(before), to: compositionLabel(plan.roles) }));
+      const names = (l: TemplateRole[]) => l.map((r) => r.name).join(', ');
+      store.addMessage({ team_id: teamId, from_label: 'PO 엔진', kind: 'engine', body: [st('팀 구성 변경({by}) · {from} → {to}', { by: st(by), from: compositionLabel(before), to: compositionLabel(plan.roles) }), plan.added.length && st('추가: {names}', { names: names(plan.added) }), plan.removed.length && st('제거: {names}', { names: names(plan.removed) }), st('유지: {names}', { names: names(plan.kept) })].filter(Boolean).join('\n') });
+    })();
+    this.refreshPrompts(store.getTeam(teamId)!);
+    bus.changed('team');
+  }
+
+  /** 다음 턴 앞에 붙일 구성 변경 알림(한 번만) */
+  private takeMembersNote(teamId: string): string {
+    const { store } = this.deps;
+    const n = store.getKv<{ from: TemplateRole[] } | null>(`members_note:${teamId}`, null);
+    if (!n) return '';
+    store.setKv(`members_note:${teamId}`, null);
+    const now = this.rolesOf(teamId);
+    if (JSON.stringify(now) === JSON.stringify(n.from)) return ''; // 바꿨다가 되돌렸다
+    const gone = n.from.filter((r) => !now.some((x) => x.key === r.key));
+    const fresh = now.filter((r) => !n.from.some((x) => x.key === r.key));
+    const does = (r: TemplateRole) => listRoles(store).find((d) => d.key === roleOf(r))?.description ?? '';
+    const line = (r: TemplateRole) => `- ${r.name}(${r.key})${fresh.includes(r) ? ' · 새로 옴' : ''}: ${does(r) || r.tools}${r.key === 'pm' ? '' : r.mode === 'session' ? ' · 독립 세션 → delegate' : ' · 서브에이전트 → Agent'}${r.note ? ` · 덧붙임: ${truncate(r.note, 300)}` : ''}`;
+    return `[플랫폼] 팀 구성이 바뀌었다. 지금까지의 대화·작업 폴더·브랜치는 그대로다.${gone.length ? ` 빠진 팀원: ${gone.map((r) => `${r.name}(${r.key})`).join(', ')} — 더는 부를 수 없다.` : ''}\n지금 구성:\n${now.map(line).join('\n')}\n${isSolo(now) ? '이제 팀원 없이 네가 직접 끝까지 한다.' : '앞으로 이 구성으로 나눠 맡기고, 검증 역할이 있으면 알맞은 때 검증을 받아라.'}\n\n`;
   }
 
   /** 새 역할 구성으로 팀원을 맞춘다: PM 은 그대로 두고 고치며, 같은 역할 키는 고쳐 쓰고, 없어진 역할은 지우고, 새 역할은 만든다. */
@@ -497,6 +597,7 @@ export class Orchestrator {
         else { const nudge = estimateNudge(this.deps.store, teamId); if (nudge) prompt = `${prompt}\n\n${nudge}`; }
       }
     } catch (e) { log.warn('진행률 시작 실패', e); }
+    prompt = this.takeMembersNote(teamId) + prompt;
     l.loop = this.loop(teamId, prompt).catch((e) => {
       log.error(`루프 예외 ${teamId}`, e);
       const t = this.deps.store.getTeam(teamId);
@@ -504,7 +605,7 @@ export class Orchestrator {
         const msg = e instanceof Error ? e.message : String(e);
         this.deps.store.updateTeam(teamId, { state: t.lifetime === 'standing' ? 'down' : 'waiting_human', error: msg, question: JSON.stringify({ text: st('내부 오류로 멈췄습니다: {msg}', { msg: truncate(msg, 300) }), options: [st('다시 시도'), st('여기서 마무리')], asked_at: nowIso() }) });
       }
-    }).finally(() => { l.loop = null; l.handle = null; bus.changed('team'); });
+    }).finally(() => { l.loop = null; l.handle = null; this.applyReserved(teamId); bus.changed('team'); });
   }
 
   private async loop(teamId: string, firstPrompt: string): Promise<void> {
@@ -1282,6 +1383,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       return;
     }
     if (this.isRunning(teamId) || team.state === 'paused') { l.pending.push(prompt); return; }
+    this.applyReserved(teamId);
     if (team.state === 'down') l.errors = 0;
     store.updateTeam(teamId, { state: 'running', started_at: team.started_at ?? nowIso(), question: null });
     l.starting = true;
@@ -1363,6 +1465,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const t = store.getTeam(teamId);
     if (!t) return;
     this.dropDeferred(teamId);
+    this.clearMemberKv(teamId);
     if (t.lifetime === 'standing') { store.updateTeam(teamId, { state: 'archived', finished_at: nowIso() }); return; }
     store.updateTeam(teamId, { state: 'failed', finished_at: nowIso(), error: st('사용자가 중단'), paused_reason: null, question: null });
     if (t.task_id) store.updateTask(t.task_id, { status: 'failed', finished_at: nowIso() });
@@ -1494,6 +1597,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       else store.updateTeam(t.id, { state: 'queued' });
       store.addDecision(t.id, 'engine', 'recover', st('서버 재시작 후 이어가기'));
     }
+    for (const t of store.listTeams("lifetime = 'standing' AND state != 'archived'")) this.applyReserved(t.id);
     for (const t of store.listTeams("state = 'paused' AND pause_kind = 'engine-hard'")) store.updateTeam(t.id, { pause_kind: 'engine-soft' });
     store.db.prepare("UPDATE agents SET state = 'idle', current_step = ? WHERE state = 'busy'").run(st('대기'));
     store.db.prepare("UPDATE runs SET status = 'error', ended_at = ? WHERE status = 'running'").run(nowIso());

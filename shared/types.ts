@@ -272,6 +272,9 @@ export interface TeamView {
   /** 팀을 만든 템플릿(직속 팀은 kv standing_tpl:팀id · 업무 팀은 업무의 템플릿 · 모르면 null) */
   template_id: string | null;
   agents: AgentView[];
+  /** 직속 팀만: 지금 구성(프롬프트 뺌) · 예약된 구성 변경(일하는 중이라 다음 대기 때 적용) */
+  members?: TemplateRole[];
+  members_pending?: { picks: MemberPick[]; by: string; at: string } | null;
   busy_note: string | null;
   /** PM 의 지금 상태(새 서버 · API 14+) */
   busy_phase?: AgentPhase | null;
@@ -727,6 +730,8 @@ export interface TeamDetail {
   images?: ImageGenRecord[];
   /** 지금(또는 마지막) 일의 시간 분해 */
   spent?: TimeSpent | null;
+  /** 구성에서 빠진 팀원(기록은 남음) */
+  former?: AgentView[];
 }
 
 /** 이미지 생성(Codex) 설정 */

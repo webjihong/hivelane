@@ -1778,3 +1778,9 @@ body.tf-moving, body.tf-moving * { cursor: grabbing !important; user-select: non
 .oh-ex legend { font-size: 12px; color: var(--muted); padding: 0; }
 .oh-when { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 16px 0; font-size: 12px; color: var(--muted); }
 .oh-when .btn { padding: 2px 10px; }
+
+/* 직속 팀 구성 바꾸기 */
+.mb-box { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.mb-row { display: grid; grid-template-columns: minmax(70px, 110px) auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.mb-n { display: inline-flex; gap: 6px; align-items: center; min-width: 88px; }
+@media (max-width: 560px) { .mb-row { grid-template-columns: 1fr auto auto; } .mb-row .txt { grid-column: 1 / -1; grid-row: 2; } }

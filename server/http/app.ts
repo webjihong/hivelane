@@ -52,7 +52,7 @@ import type { Search } from '../search/index.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG, type Store } from '../store.ts';
 import { ConflictError, normalizeRoles, type Orchestrator } from '../teams/orchestrator.ts';
 import { checkTeam, deleteRole, getRole, listRoles, upsertRole } from '../teams/roles.ts';
-import { compositionLabel, picksOf, WORK_TYPES, type WorkType } from '../../shared/roles.ts';
+import { compositionLabel, MEMBER_LIMIT_MAX, picksOf, WORK_TYPES, type WorkType } from '../../shared/roles.ts';
 import type { ClaudeAiState, Priority, StateSnapshot, TemplateRole } from '../../shared/types.ts';
 
 const log = logger('http');
@@ -495,6 +495,10 @@ export function createApp(d: AppDeps): Hono<Env> {
     brief: z.string().max(BRIEF_MAX).optional(), check_command: z.string().max(2000).nullable().optional(), check_interval_sec: z.number().int().min(30).max(86400).nullable().optional(),
     readable_team_ids: z.array(z.string()).optional(),
   });
+  // 구성 바꾸기: 바꾼 뒤의 전체 구성. 대화·작업 폴더 유지(템플릿 변경과 다름) · 일하는 중이면 예약
+  const membersZ = z.object({ members: z.array(z.object({ role: z.string().min(1).max(40), count: z.number().int().min(1).max(5).optional(), note: z.string().max(2000).optional() }).strict()).min(1).max(MEMBER_LIMIT_MAX) }).strict();
+  app.put('/api/standing/:id/members', async (c) => { localOnly(c); const b = await body(c, membersZ); const r = orch.setMembers(team(c.req.param('id')).id, b.members, '사용자'); return c.json({ status: r.status }); });
+  app.delete('/api/standing/:id/members', (c) => { localOnly(c); return c.json({ ok: orch.cancelMembers(team(c.req.param('id')).id, '사용자') }); });
   app.patch('/api/standing/:id', async (c) => { localOnly(c); const b = await body(c, standingPatchZ); await orch.updateStanding(c.req.param('id'), b, '사용자'); return c.json({ ok: true }); });
 
   /* ---------- 프로젝트 ---------- */
@@ -847,7 +851,7 @@ export function createApp(d: AppDeps): Hono<Env> {
       stallMin: z.number().int().min(1).max(600), beatSec: z.number().int().min(10).max(3600),
     }).partial(),
     autoApprove: z.boolean(), showCost: z.boolean(), defaultBudgetUsd: z.number().positive().max(10000).nullable(), poModel: z.enum(['opus', 'sonnet', 'haiku']), contextLimitTokens: z.number().int().min(20000).max(1_000_000),
-    remindUnreadMin: z.number().int().min(0).max(1440), leadWorkTeamNotify: z.boolean(), leadNotifyFallbackMin: z.number().int().min(1).max(1440), autoCleanDays: z.number().int().min(0).max(365), maxTeamMembers: z.number().int().min(1).max(12).optional(), ownerLogin: z.string().max(200).nullable(), slackWebhook: z.string().url().nullable().or(z.literal('').transform(() => null)),
+    remindUnreadMin: z.number().int().min(0).max(1440), leadWorkTeamNotify: z.boolean(), leadNotifyFallbackMin: z.number().int().min(1).max(1440), autoCleanDays: z.number().int().min(0).max(365), maxTeamMembers: z.number().int().min(1).max(MEMBER_LIMIT_MAX).optional(), ownerLogin: z.string().max(200).nullable(), slackWebhook: z.string().url().nullable().or(z.literal('').transform(() => null)),
     embedding: z.object({ provider: z.enum(['off', 'ollama', 'voyage']), model: z.string().max(100), url: z.string().max(200) }).partial(),
     defaultAccount: z.string().max(40), poAccount: z.string().max(40).nullable(), lang: z.enum(['ko', 'en']),
     accountSwitch: z.object({ mode: z.enum(['off', 'ask', 'auto']), thresholdPct: z.number().int().min(10).max(100), order: z.array(z.string().max(40)).max(20) }).partial(),
