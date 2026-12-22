@@ -8,7 +8,7 @@
  * (예전엔 활성 계정이 다른 사람이면 push 가 403 으로 멈췄다). 바꾸려면 HIVELANE_RELEASE_ACCOUNT=<계정>.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bumpCask } from './cask.ts';
@@ -68,6 +68,7 @@ if (!dry && !existsSync(dmg)) fail(`DMG 가 없습니다: ${dmg}`);
 const notesFile = join(tmpdir(), `hivelane-${tag}.md`);
 writeFileSync(notesFile, `${notes}\n\n---\nInstall: open the DMG, drag Hivelane to Applications, and on first launch click "Open Anyway" once (System Settings › Privacy & Security). Or run brew upgrade --cask hivelane. Details: [Mac app guide](https://github.com/webjihong/hivelane/blob/${tag}/docs/MAC_APP.md) · [한국어](https://github.com/webjihong/hivelane/blob/${tag}/docs/ko/MAC_APP.md)\n`);
 sh('gh', ['release', 'create', tag, dmg, '--title', `Hivelane ${tag}`, '--notes-file', notesFile, '--latest']);
+rmSync(notesFile, { force: true });
 
 // 4) Homebrew cask(Casks/hivelane.rb) 를 새 버전·sha256 으로 → brew upgrade --cask hivelane 로 받을 수 있게
 if (!dry) {

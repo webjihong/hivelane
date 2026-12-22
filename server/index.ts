@@ -22,6 +22,7 @@ import { GitCleanWatcher } from './projects/cleanwatch.ts';
 import { OllamaManager } from './search/ollama.ts';
 import { bus } from './bus.ts';
 import { OpHours } from './opHours.ts';
+import { SERVER_TEMP, sweepTemp } from './tmpSweep.ts';
 import { Engine, realSampler } from './po/engine.ts';
 import { PoHub } from './po/hub.ts';
 import { HeavySlots } from './po/slots.ts';
@@ -159,6 +160,7 @@ setInterval(() => {
 }, 15_000).unref();
 
 orch.recover();
+{ const n = sweepTemp(SERVER_TEMP).length; if (n) log.info(`강제 종료로 남은 임시 폴더 ${n}개 정리`); }
 engine.start();
 
 const prs = new PrWatcher({ store, notifier });

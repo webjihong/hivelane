@@ -241,7 +241,7 @@ export class ImageGen {
     const genRoot = join(this.d.codexHome ?? join(homedir(), '.codex'), 'generated_images');
     const before = Date.now() - 1000;
     // 빈 임시 폴더에서 읽기 전용으로 돌린다(팀 파일을 건드릴 수 없게)
-    const work = mkdtempSync(join(tmpdir(), 'hl-img-'));
+    const work = mkdtempSync(join(tmpdir(), 'hivelane-img-'));
     const args = ['exec', '--skip-git-repo-check', '--json', '-s', 'read-only', '-C', work, '--enable', 'image_generation', '--color', 'never', ...refs.flatMap((r) => ['-i', r]), '--', buildPrompt(req, n, refs.length)];
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${dirname(codex)}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin` };
     for (const k of Object.keys(env)) if (k === 'ELECTRON_RUN_AS_NODE' || k.startsWith('HIVELANE_') || k === 'OPENAI_API_KEY') delete env[k];

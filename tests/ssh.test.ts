@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { afterAll, describe, expect, it } from 'vitest';
 import { isReadOnlyCommand, parseFindList, parseForward, parseSshConfig, parseTarget, shQuote, sshArgs } from '../server/ssh.ts';
+
+// 소켓 경로 상한(104바이트) 때문에 짧은 자리가 필요하다 — 긴 자리면 제품이 실제로 쓰는 /tmp/hl-ssh-<uid> 로 간다
+const short = mkdtempSync('/tmp/hl-ssh-t-');
+afterAll(() => rmSync(short, { recursive: true, force: true }));
 
 describe('SSH 도우미', () => {
   it('접속 대상: user@host:port · 별칭 · 잘못된 값 거절', () => {
@@ -16,10 +21,10 @@ describe('SSH 도우미', () => {
   });
 
   it('ssh 인자: 포트·키·명령·터널', () => {
-    const a = sshArgs({ target: 'u@h:2200', identity: '~/.ssh/id', command: 'htop', home: '/tmp/hl-ssh-test' });
+    const a = sshArgs({ target: 'u@h:2200', identity: '~/.ssh/id', command: 'htop', home: short });
     expect(a).toContain('-p'); expect(a).toContain('2200');
     expect(a.slice(-3)).toEqual(['-t', 'u@h', 'htop; exec $SHELL -l']);
-    const t = sshArgs({ target: 'bastion', forward: 'L 5432:db:5432', home: '/tmp/hl-ssh-test' });
+    const t = sshArgs({ target: 'bastion', forward: 'L 5432:db:5432', home: short });
     expect(t.slice(-6)).toEqual(['-N', '-L', '5432:db:5432', '-o', 'ExitOnForwardFailure=yes', 'bastion']);
   });
 

@@ -8,7 +8,7 @@ import { HeavySlots } from '../server/po/slots.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG } from '../server/store.ts';
 import type { TeamTools } from '../server/teams/tools.ts';
 import { Orchestrator, type TurnRunner } from '../server/teams/orchestrator.ts';
-import { makeRepo, testEnv } from './helpers.ts';
+import { makeRepo, testEnv, tmp } from './helpers.ts';
 
 const TOKEN_A = 'ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const TOKEN_B = 'ghp_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
@@ -238,7 +238,7 @@ describe('브라우저(1-c)', () => {
   it('조직 브라우저 차례: 다른 팀이 쓰는 중이면 기다리고, 오래 쓰지 않으면 넘겨받는다', async () => {
     const { BrowserHub } = await import('../server/mcp/browser.ts');
     const e = env();
-    const hub = new BrowserHub(e.store, '/tmp/hl-browser-test');
+    const hub = new BrowserHub(e.store, tmp());
     expect(await hub.acquire(e.a, 't1')).toEqual({ ok: true });
     expect(await hub.acquire(e.a, 't1')).toEqual({ ok: true });
     const ac = new AbortController();

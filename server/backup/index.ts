@@ -150,10 +150,12 @@ export class BackupManager {
       const name = `hivelane-backup-${stamp(new Date())}-test.tar.gz`;
       const f = join(tmpdir(), name);
       writeFileSync(f, 'hivelane backup test');
-      await io.put(name, f);
-      const seen = (await io.list()).some((x) => x.name === name);
-      await io.del(name);
-      rmSync(f, { force: true });
+      let seen = false;
+      try {
+        await io.put(name, f);
+        seen = (await io.list()).some((x) => x.name === name);
+        await io.del(name);
+      } finally { rmSync(f, { force: true }); }
       return seen ? { ok: true } : { ok: false, error: st('올렸지만 목록에서 보이지 않습니다') };
     } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
   }

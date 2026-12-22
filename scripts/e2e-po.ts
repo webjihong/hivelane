@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { useRunTemp } from '../server/tmpSweep.ts';
 import { ensureDirs, loadConfig } from '../server/config.ts';
 import { openDb } from '../server/db/index.ts';
 import { initLog } from '../server/log.ts';
@@ -18,6 +19,7 @@ import { DEFAULT_BLOCKED, DEFAULT_HEAVY, seedTemplates, Store } from '../server/
 import { Orchestrator } from '../server/teams/orchestrator.ts';
 import { sleep } from '../server/util.ts';
 
+useRunTemp(); // 끝나면(실패·중단 포함) 지운다 · 살펴보려면 HL_KEEP_TMP=1
 const home = mkdtempSync(join(tmpdir(), 'hl-e2e-po-'));
 const cfg = loadConfig({ HIVELANE_HOME: home } as NodeJS.ProcessEnv);
 ensureDirs(cfg);
