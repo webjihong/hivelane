@@ -1,3 +1,4 @@
+import type { OpHours } from '../opHours.ts';
 import { VERSION } from '../version.ts';
 import type { PoActivity, TurnActivity } from '../../shared/types.ts';
 import { turnSteps } from '../agents/turnSteps.ts';
@@ -62,7 +63,7 @@ function progLine(store: Store, t: TeamRow): string {
 const HUMAN_ONLY_NOTE = '(이건 사용자가 이미 알림 받았다. 다시 전하지 말고 "-" 로 답한다. 다른 팀과 겹치는 등 위험이 있을 때만 한두 문장.)';
 
 const EVENT_LABEL: Record<string, string> = {
-  team_reply: '팀 답변(총괄이 맡긴 일)', watch: '감시 끝', context_big: '맥락 큼(새 세션으로 줄임)', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애', forward: '다른 조직에서 전달', xorg_reply: '다른 조직 회신', permit_request: '권한 요청', expand_request: '팀 확장 요청',
+  team_reply: '팀 답변(총괄이 맡긴 일)', watch: '감시 끝', context_big: '맥락 큼(새 세션으로 줄임)', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애', forward: '다른 조직에서 전달', xorg_reply: '다른 조직 회신', permit_request: '권한 요청', expand_request: '팀 확장 요청', hours_start: '운영 시간 시작', hours_soon: '운영 시간 곧 끝', hours_end: '운영 시간 끝',
 };
 
 export interface PoTools {
@@ -159,6 +160,7 @@ export class PoAgent {
   workDir(): string { return this.orgId === DEFAULT_ORG ? this.deps.cfg.poDir : join(this.deps.cfg.poDir, this.orgId); }
 
   private org() { return this.deps.store.getOrg(this.orgId); }
+  private hours(): OpHours | null { return this.deps.orch.hours as OpHours | null; }
 
   /** 총괄 대화에 남기기(이 조직으로) */
   private chat(c: Parameters<Store['addChat']>[0]) { return this.deps.store.addChat({ org_id: this.orgId, ...c }); }
@@ -280,11 +282,22 @@ export class PoAgent {
           const ms = (p.members as { role: string; count?: number }[] | undefined) ?? [];
           return `[사건] 팀 확장 요청(1인 팀이 일이 커졌다고 판단) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})\n이유: ${String(p.reason ?? '')}\n제안 구성: ${ms.length ? ms.map((m) => `${m.role}${m.count && m.count > 1 ? `×${m.count}` : ''}`).join(', ') : '(없음 → PM+개발+QA)'}\n→ 이유가 맞으면(새 기능 규모·여러 영역·설계 결정·검증이 따로 필요) expand_team(근거 필수). 조직이 「총괄이 권한 요청 판단」을 켰으면 바로 넓혀지고, 아니면 사용자에게 확장 카드가 간다. 1인으로 충분하면 send_to_team(as: instruction)으로 이유와 함께 「지금 구성으로 계속」을 전한다.`;
         }
+        if (e.type === 'hours_start') {
+          const xs = (v: unknown) => ((v as string[] | undefined) ?? []);
+          return `[사건] 운영 시간 시작${p.manual ? '(사용자가 수동으로 켬)' : ''}${Number(p.late) > 2 ? `(${String(p.late)}분 늦게 확인 — 맥 잠자기·서버 재시작)` : ''} · ${String(p.end)} 까지\n다시 켠 팀(대기열 → 자리 나는 대로 이어서 일함): ${xs(p.resumed).join(', ') || '없음'}\n직접 멈춘 팀(켜지 않음): ${xs(p.held).join(', ') || '없음'}\n시간 밖에 받아 둔 지시·점검: ${String(p.replayed ?? 0)}건 처리함\n→ 지난 마감 때 남은 일과 지금 팀 상태를 보고, 이어서 할 일이 있는 팀에 맡긴다. 직접 멈춘 팀은 사용자가 시키지 않으면 켜지 않는다. 할 일이 없으면 한 줄로 끝낸다.`;
+        }
+        if (e.type === 'hours_soon') return `[사건] 약 ${String(p.minutes)}분 뒤(${String(p.end)}) 운영 시간이 끝난다. 끝난 뒤 ${String(p.grace)}분 유예 뒤 팀이 멈춘다.\n일하는 팀(마감 알림을 이미 받음): ${((p.running as string[] | undefined) ?? []).join(', ') || '없음'}\n→ 새 일을 맡기지 말고 새 팀을 제안하지 않는다. 오늘 안에 꼭 끝낼 것이 있을 때만 사용자에게 연장(화면의 「몇 시까지」)을 한 줄로 묻는다.`;
+        if (e.type === 'hours_end') {
+          const pr = (p.procs as string[] | undefined) ?? [];
+          return `[사건] 운영 시간 끝(${String(p.ended)}) · 다음 시작 ${String(p.next)}\n팀 상태:\n${((p.teams as string[] | undefined) ?? []).map((x) => `- ${x}`).join('\n') || '- 없음'}\n남은 백그라운드 프로세스: ${pr.length ? `\n${pr.slice(0, 30).map((x) => `- ${x}`).join('\n')}${p.mode === 'clean' ? '' : '\n(설정이 「알리기만」이라 끄지 않았다)'}` : '없음'}\n→ 사용자에게 오늘 한 일·남은 일${pr.length ? '·남은 프로세스' : ''}를 짧게 정리해 알린다. 프로세스를 직접 끄지 않는다. 팀을 다시 켜지 않는다.`;
+        }
         if (e.type === 'super_soon') return `[사건] 슈퍼 권한이 약 ${String(p.minutes ?? '')}분 뒤(${String(p.until ?? '').slice(0, 16)} UTC) 꺼진다. 일하는 팀이 있으면 사용자에게 한 줄로 알리고 기한을 늘릴지 묻는다(설정 › 조직 · 맥에서만).`;
         if (e.type === 'forward') return `[다른 조직에서 전달] ${String(p.from_name ?? '')} 총괄(사용자 지시로 전달):\n${String(p.message ?? '')}`;
         return `[사건] ${EVENT_LABEL[e.type] ?? e.type} · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${truncate(JSON.stringify(p), 400)}`;
       }).join('\n'));
     }
+    const hoursLine = this.hours()?.poLine(this.orgId);
+    if (hoursLine) parts.push(hoursLine);
     if (userTexts.length) parts.push(`사용자: ${userTexts.map((t) => forAgent(cfg, t)).join('\n사용자: ')}`);
     const prompt = parts.join('\n\n');
     const org = this.org();
@@ -780,6 +793,7 @@ ${chat}
         if (this.fwd?.from) linkTeam(store, teamId, this.fwd); // 다른 조직 요청 → 결과 자동 회신
         const r = orch.message(teamId, msg, 'po', as === 'reopen' ? undefined : as);
         const asking = before.state === 'waiting_human' && !!before.question && (!parseJson<{ kind?: string } | null>(before.question, null)?.kind || parseJson<{ kind?: string } | null>(before.question, null)?.kind === 'ask');
+        if (r === 'queued' && this.hours()?.closed(teamId)) return '받아 두었다: 지금은 조직 운영 시간 밖이라 시작 때 팀에 전한다. 사용자가 지금 하라고 했으면 resume_team 으로 이 팀만 켠다.';
         if (r === 'delivered') return asking ? (as === 'instruction' ? '새 지시로 전달했고 팀이 다시 일한다(팀의 질문은 답하지 않은 채 그대로 남겼다).' : '팀이 올린 질문의 답으로 전달했고 팀이 다시 일한다(새 지시였다면 as: \'instruction\' 으로 보내야 질문이 그대로 남는다).') : before.state === 'waiting_human' ? '전달했고 팀이 다시 일한다.' : '전달했다.';
         if (before.state === 'waiting_human') return '전달만 해 두었다. 이 팀은 사람만 답할 수 있는 질문(예산·명령 승인·임시 권한)을 기다리고 있어, 사용자가 팀 채널 질문 카드에서 답해야 진행된다. 사용자에게 그렇게 알려라.';
         return '팀이 멈춰 있어 재개될 때 전달된다.';
@@ -795,6 +809,14 @@ ${chat}
         if (!this.own(teamId)) return OTHER;
         const t0 = store.getTeam(teamId);
         if (!t0) return '없는 팀이다.';
+        if (this.hours()?.closed(teamId) && !this.userTurn) return '거절: 지금은 조직 운영 시간 밖이다. 사용자가 이번 대화에서 켜라고 했을 때만 켠다(시작 때 자동으로 이어서 한다).';
+        // 시간 밖 + 질문·종료 대기: 먼저 보내 둔 지시가 있으면 이 팀만 켜고 그것을 전한다
+        if (t0.state === 'waiting_human' && this.hours()?.closed(teamId)) {
+          if (!orch.deferred(teamId)) return '켜지 않았다: 이 팀은 지금 할 일이 없다(답·지시를 기다리는 중). 먼저 send_to_team 으로 지시를 보내 두고 resume_team 을 부르면 이 팀만 지금 켜서 전한다.';
+          await orch.resume(teamId, 'user', st('총괄 재개'));
+          const s = store.getTeam(teamId)!.state;
+          return s === 'waiting_human' ? '재개하지 못했다: 이 팀은 사람만 답할 수 있는 질문(예산·명령 승인·임시 권한)을 기다리는 중이다. 사용자가 팀 채널 질문 카드에서 답해야 한다.' : `이 팀만 지금 켜서 받아 둔 지시를 전했다(지금 상태 ${s}).`;
+        }
         // 질문 대기는 「멈춤」이 아니라 답이 필요한 상태다 → 재개로는 풀리지 않는다(거짓 「재개했다」를 돌려주지 않음)
         if (t0.state === 'waiting_human') {
           return Orchestrator.poCanAnswer(t0.question)

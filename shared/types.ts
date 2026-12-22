@@ -1,5 +1,6 @@
 /** 서버와 화면이 함께 쓰는 타입. */
 
+import type { OpHoursView } from './opHours.ts';
 export type Priority = 'urgent' | 'normal' | 'low';
 /** 언어: 화면은 기기마다(web/src/i18n.ts), AI 답변·알림·서버 글은 settings.lang */
 export type Lang = 'ko' | 'en';
@@ -280,6 +281,8 @@ export interface TeamView {
   work_type?: import('./roles.ts').WorkType | null;
   /** 작업 중 변경: worktree 의 커밋 안 한 변경 수(git status · 1분마다) — 「바뀐 파일」이 0이어도 일하는 중임을 보인다 */
   wip?: { n: number; at: string } | null;
+  /** 조직 운영 시간을 켰을 때만: 지금 시간 밖이라 깨우지 않음 · 예외 팀 · 지금만 켬 · 받아 둔 지시 수 */
+  hours?: { closed: boolean; exempt: boolean; now: boolean; deferred: number } | null;
 }
 
 /** 「시간을 어디에 썼나」(분) — 팀원별 합이라 여러 명이 함께 일하면 total 보다 클 수 있다 */
@@ -693,6 +696,8 @@ export interface StateSnapshot {
   /** 기다리는 외부 연결 허락 카드(묶어서 답하기용) */
   mcpApprovals?: McpApprovalView[];
   /** 조직별 슈퍼 권한(켜져 있을 때만) */
+  /** 조직 운영 시간(설정·지금 상태·다음 시작) */
+  hoursByOrg?: Record<string, OpHoursView>;
   superByOrg?: Record<string, { on: boolean; until: string | null; safeSecrets: boolean; safeDestructive: boolean; by: string; at: string; autoProdTerminal?: boolean; warnSoon?: boolean } | null>;
   vapidPublicKey: string | null;
   /** AI 실행 파일(맥 앱은 내려받아 씀 · 없으면 옛 서버) */

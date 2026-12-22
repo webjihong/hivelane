@@ -81,11 +81,27 @@ interface Live {
   cancelled: boolean;
 }
 
+/** 조직 운영 시간(server/opHours.ts)이 넣는 문지기 — 시간 밖에는 팀을 깨우지 않는다 */
+export interface HoursGate {
+  /** 이 팀이 지금 운영 시간 밖이라 깨우면 안 되나(팀 예외·「지금만 켜기」면 false) */
+  closed(teamId: string): boolean;
+  /** 사용자가 이 팀만 지금 켬(하던 일이 끝나면 다시 시간 밖으로) */
+  grant(teamId: string): void;
+}
+/** 시간 밖에 받아 둔 것 — DB 에 남겨 재시작 뒤에도 시작 때 처리한다 */
+type Deferred = { k: 'message'; text: string; actor: 'user' | 'po'; as?: 'answer' | 'instruction' } | { k: 'answer'; text: string; by: '사용자' | '총괄'; ok?: boolean; task?: boolean; at?: string } | { k: 'wake' | 'pending' | 'run'; text: string };
+/** 질문을 물은 시각 — 받아 둔 답이 어느 질문의 것인지 가리는 열쇠 */
+const askedAt = (question: string | null): string | undefined => parseJson<{ asked_at?: string } | null>(question, null)?.asked_at;
+const HOURS_NOTE = '[플랫폼 · 운영 시간]';
+const HOURS_RESUME = '조직 운영 시간이 시작되어 이어서 진행한다. 할 일 목록과 지금까지의 진행을 확인하고 남은 일을 계속해라.';
+
 const MAX_NUDGES = 3;
 const MAX_ERROR_RETRY = 2;
 
 export class Orchestrator {
   private live = new Map<string, Live>();
+  hours: HoursGate | null = null;
+  private isClosed(teamId: string): boolean { return !!this.hours?.closed(teamId); }
   constructor(private deps: { cfg: AppConfig; store: Store; runner: TurnRunner; slots: HeavySlots; notifier: Notifier; accounts?: AccountManager; imageGen?: ImageGen; selfRepo?: SelfRepo | null; mcp?: { reg: McpRegistry; approvals: McpApprovals }; permitVisibility?: VisibilityFn }) {}
 
   /** 이 팀에 이미지 생성 도구를 줄까(설정에서 켜졌고 허용 범위이고 작업 폴더가 있으면) */
@@ -411,6 +427,8 @@ export class Orchestrator {
     const { store } = this.deps;
     const team = store.getTeam(teamId);
     if (!team || this.isRunning(teamId)) return;
+    if (this.isClosed(teamId)) { this.holdForHours(teamId); return; }
+    const byHours = this.hoursQueued.delete(teamId);
     store.updateTeam(teamId, { state: 'running', started_at: team.started_at ?? nowIso(), error: null, paused_reason: null, pause_kind: null });
     const pm = store.agentByRole(teamId, 'pm')!;
     const l = this.L(teamId);
@@ -432,9 +450,10 @@ export class Orchestrator {
     if (fresh.state !== 'running' || fresh.pause_kind) { bus.changed('team'); return; }
     const task = store.getTask(fresh.task_id);
     const prompt = pm.session_id
-      ? '서버가 다시 시작되어 이어서 진행한다. 할 일 목록과 지금까지의 진행을 확인하고 남은 일을 계속해라.'
+      ? byHours ? HOURS_RESUME : '서버가 다시 시작되어 이어서 진행한다. 할 일 목록과 지금까지의 진행을 확인하고 남은 일을 계속해라.'
       : `## 업무\n${task?.title ?? fresh.name}\n\n## 지시(brief)\n${task?.brief || task?.instruction || fresh.standing_brief}\n\n작업 디렉토리: ${fresh.worktree_path}\n먼저 set_plan 으로 할 일을 정해라.`;
     this.kick(teamId, prompt);
+    this.replayDeferred(teamId);
   }
 
   private async ensureWorkspace(teamId: string): Promise<void> {
@@ -466,6 +485,7 @@ export class Orchestrator {
     const l = this.L(teamId);
     if (l.loop) { l.pending.push(prompt); return; }
     l.reported = null; l.asked = null; l.pausePending = false;
+    l.pending = l.pending.filter((x) => !x.startsWith(HOURS_NOTE)); // 지난 마감 알림은 버린다
     // 새 일이면 진행률을 새로 시작하고, 비슷한 과거 일의 AI 실측을 예상 근거로 붙인다
     try {
       const team = this.deps.store.getTeam(teamId);
@@ -522,10 +542,22 @@ export class Orchestrator {
         return;
       }
 
-      if (handle.pauseRequested || l.pausePending) {
+      const hoursStop = after.pause_kind === 'hours';
+      // 운영 시간 끝에 멈추는 순간 이미 보고·질문을 했으면 그것을 살린다(보고를 잃지 않게)
+      if ((handle.pauseRequested || l.pausePending) && hoursStop && (l.reported || l.asked)) {
+        l.pausePending = false;
+        store.updateTeam(teamId, { paused_reason: null, pause_kind: null });
+      } else if (handle.pauseRequested || l.pausePending) {
         l.pausePending = false;
         store.updateTeam(teamId, { state: 'paused' });
         store.addMessage({ team_id: teamId, from_label: 'PO 엔진', kind: 'engine', body: st('일시정지됨 · {reason}', { reason: after.paused_reason ?? '' }) });
+        if (hoursStop) {
+          // 멈출 때 못 전한 지시·하던 일을 DB 에 남긴다(시작 때 이어서 · 재시작에도 유지)
+          for (const text of l.pending.splice(0)) if (!text.startsWith(HOURS_NOTE)) this.defer(teamId, { k: 'pending', text });
+          // 질문을 남긴 채 총괄 지시로 일하던 팀: 시작 때 질문 대기로 돌아가 멈추지 않게 「일하던 중」을 적어 둔다
+          if (after.lifetime === 'task' && after.question) this.defer(teamId, { k: 'run', text: HOURS_RESUME });
+          if (after.lifetime === 'standing') this.defer(teamId, { k: 'wake', text: '조직 운영 시간이 시작됐다. 멈추기 전에 하던 일이 있으면 이어서 진행하고, 없으면 짧게 대기 상태라고 답해라.' });
+        }
         return;
       }
       if (l.reported) {
@@ -584,6 +616,7 @@ export class Orchestrator {
         return;
       }
       l.errors = 0;
+      l.pending = l.pending.filter((x) => !x.startsWith(HOURS_NOTE)); // 마감 알림은 일하는 도중에만 뜻이 있다(답을 마친 팀을 다시 돌려 진짜 답을 덮지 않게)
       if (l.pending.length) { prompt = l.pending.splice(0).join('\n\n'); continue; }
       if (after.lifetime === 'standing') {
         store.updateTeam(teamId, { state: 'idle' });
@@ -917,15 +950,16 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
 
   /* ================= 사람·엔진 조작 ================= */
 
-  async pause(teamId: string, kind: 'engine-soft' | 'user', reason: string): Promise<void> {
+  async pause(teamId: string, kind: 'engine-soft' | 'user' | 'hours', reason: string): Promise<void> {
     const { store } = this.deps;
     const team = store.getTeam(teamId);
     if (!team) return;
     if (['done', 'failed', 'archived'].includes(team.state)) throw new ConflictError(st('끝난 팀은 멈출 수 없습니다'));
     store.addDecision(teamId, kind === 'user' ? 'user' : 'engine', 'pause', reason);
-    store.updateTeam(teamId, { paused_reason: reason, pause_kind: kind });
     const l = this.live.get(teamId);
+    // 강한 멈춤 해제가 pause_kind 를 engine-soft 로 바꾸므로 먼저 풀고 이유를 적는다
     if (l?.hardPaused) await this.continueTree(teamId, st('멈춤 요청 처리를 위해 강한 멈춤 해제'));
+    store.updateTeam(teamId, { paused_reason: reason, pause_kind: kind });
     if (l?.loop) {
       l.pausePending = true;
       this.deps.slots.cancelTeam(teamId);
@@ -934,7 +968,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       store.updateTeam(teamId, { state: 'paused' });
     }
     // 엔진 멈춤은 총괄을 깨우지 않는다(빨강 구간에 총괄 턴까지 돌면 부하만 늘어난다)
-    if (kind !== 'user') this.lead(team.org_id, { title: st('팀 일시정지'), body: `${team.name}: ${reason}`, level: 'warn', url: `/#team-${teamId}`, tag: `pause-${teamId}` });
+    if (kind === 'engine-soft') this.lead(team.org_id, { title: st('팀 일시정지'), body: `${team.name}: ${reason}`, level: 'warn', url: `/#team-${teamId}`, tag: `pause-${teamId}` });
   }
 
   /** 강한 멈춤: 프로세스 트리 SIGSTOP. 엔진이 pids 를 넘긴다. */
@@ -959,15 +993,24 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
   graceUntil(teamId: string): string | null { const g = this.grace.get(teamId); return g && Date.now() < g ? new Date(g).toISOString() : null; }
 
   async resume(teamId: string, by: 'engine' | 'user', reason = ''): Promise<void> {
+    this.resumeNow(teamId, by, reason);
+    this.replayDeferred(teamId);
+  }
+
+  private resumeNow(teamId: string, by: 'engine' | 'user', reason: string): void {
     const { store } = this.deps;
     const team = store.getTeam(teamId);
     if (!team) return;
-    if (by === 'user') this.grace.set(teamId, Date.now() + Orchestrator.RESUME_GRACE_MS);
+    if (by === 'user') {
+      this.grace.set(teamId, Date.now() + Orchestrator.RESUME_GRACE_MS);
+      if (this.isClosed(teamId)) this.hours!.grant(teamId); // 시간 밖에 사용자가 재개 = 이 팀만 지금 켜기
+    }
     const l = this.L(teamId);
     store.addDecision(teamId, by, 'resume', reason || st('재개'));
     store.updateTeam(teamId, { paused_reason: null, pause_kind: null });
     if (l.loop) { l.pausePending = false; if (l.handle) l.handle.pauseRequested = false; return; }
     if (team.state !== 'paused') return;
+    l.pending = l.pending.filter((x) => !x.startsWith(HOURS_NOTE));
     if (team.question) { store.updateTeam(teamId, { state: team.lifetime === 'standing' ? 'idle' : 'waiting_human' }); return; }
     if (team.lifetime === 'standing') {
       store.updateTeam(teamId, { state: 'idle' });
@@ -976,8 +1019,81 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     }
     const pm = store.agentByRole(teamId, 'pm');
     if (!team.started_at || !pm?.session_id) { store.updateTeam(teamId, { state: 'queued' }); return; }
+    // 운영 시간 시작은 여러 팀이 한꺼번에 풀리므로 대기열로 보내 자원 엔진이 자리에 맞춰 시작한다
+    if (by === 'engine' && team.pause_kind === 'hours') { this.hoursQueued.add(teamId); store.updateTeam(teamId, { state: 'queued' }); return; }
     store.updateTeam(teamId, { state: 'running' });
     this.kick(teamId, '일시정지가 풀렸다. 할 일 목록을 확인하고 이어서 진행해라.');
+  }
+
+  /* ----- 운영 시간(시간 밖) ----- */
+
+  /** 운영 시간 시작으로 대기열에 들어간 팀(시작 문구용) */
+  private hoursQueued = new Set<string>();
+
+  /** 돌고 있지 않은 팀을 「운영 시간 밖」으로 멈춰 둔다(시작 때 자동 재개) */
+  holdForHours(teamId: string): void {
+    const t = this.deps.store.getTeam(teamId);
+    if (t?.question && t.lifetime === 'task' && t.state !== 'paused') this.defer(teamId, { k: 'run', text: HOURS_RESUME });
+    this.deps.store.updateTeam(teamId, { state: 'paused', pause_kind: 'hours', paused_reason: st('운영 시간 밖 · 시작 때 자동으로 이어서 합니다') });
+  }
+
+  deferred(teamId: string): number { return this.deps.store.getKv<Deferred[]>(`hoursq:${teamId}`, []).length; }
+
+  /** 끝난·정리한 팀: 받아 둔 지시를 버린다(나중에 복귀했을 때 옛 지시가 저절로 시작되지 않게) */
+  private dropDeferred(teamId: string): void { if (this.deferred(teamId)) this.deps.store.setKv(`hoursq:${teamId}`, []); }
+
+  /** 이 질문에 받아 둔 답(질문은 물은 시각으로 가린다) */
+  private heldAnswer(teamId: string, at: string | undefined): Extract<Deferred, { k: 'answer' }> | undefined {
+    return this.deps.store.getKv<Deferred[]>(`hoursq:${teamId}`, []).find((x): x is Extract<Deferred, { k: 'answer' }> => x.k === 'answer' && x.at === at);
+  }
+
+  private defer(teamId: string, d: Deferred): void {
+    const { store } = this.deps;
+    let q = store.getKv<Deferred[]>(`hoursq:${teamId}`, []);
+    // 한 질문에는 마지막 답만 남긴다(승인했다가 거절로 바꾸면 거절)
+    if (d.k === 'answer') q = q.filter((x) => !(x.k === 'answer' && x.at === d.at));
+    if (d.k === 'run' && q.some((x) => x.k === 'run')) return;
+    // 총괄이 같은 지시를 다시 보내면 한 번만
+    if (d.k === 'message' && d.actor === 'po' && q.some((x) => x.k === 'message' && x.actor === 'po' && x.text === d.text)) return;
+    // 점검 이상·연결 끊김처럼 같은 깨우기가 되풀이되면 한 번만
+    if (d.k === 'wake' && q.some((x) => x.k === 'wake' && x.text.slice(0, 80) === d.text.slice(0, 80))) return;
+    store.setKv(`hoursq:${teamId}`, [...q, d]);
+    bus.changed('team');
+  }
+
+  /** 시간 밖에 받아 둔 지시·답·깨우기를 처리한다. 아직 시간 밖·멈춤·대기열이면 그대로 둔다(다음 기회에). */
+  replayDeferred(teamId: string): number {
+    const { store } = this.deps;
+    const q = store.getKv<Deferred[]>(`hoursq:${teamId}`, []);
+    const team = store.getTeam(teamId);
+    if (!q.length || !team || this.isClosed(teamId) || ['paused', 'queued'].includes(team.state)) return 0;
+    store.setKv(`hoursq:${teamId}`, []);
+    if (['done', 'failed', 'archived'].includes(team.state)) return 0;
+    // 답을 먼저 — 지시가 팀을 먼저 깨우면 승인·거절이 답으로 처리되지 못한다. 그다음 「일하던 중」, 나머지는 받은 순서대로
+    const rank = (d: Deferred) => (d.k === 'answer' ? 0 : d.k === 'run' ? 1 : 2);
+    for (const d of [...q].sort((a, b) => rank(a) - rank(b))) {
+      try {
+        const cur = store.getTeam(teamId)!;
+        if (d.k === 'message') this.message(teamId, d.text, d.actor, d.as, { silent: true });
+        else if (d.k === 'answer') {
+          if (cur.question && !this.isRunning(teamId) && askedAt(cur.question) === d.at) this.answer(teamId, d.text, d.by, { ok: d.ok, task: d.task, silent: true });
+          else this.L(teamId).pending.push(`${d.by} 답변(앞선 질문에 대한 것): ${forAgent(this.deps.cfg, d.text)}`); // 그 질문이 이미 없어졌다 → 다른 질문의 답으로 쓰지 않는다
+        } else if (d.k === 'run') {
+          if (cur.state !== 'waiting_human' || !cur.question || this.isRunning(teamId)) continue;
+          store.updateTeam(teamId, { state: 'running', nudges: 0 });
+          this.kick(teamId, `${d.text} 네가 올린 질문은 답 없이 그대로 남아 있다. 답을 짐작하지 마라.`);
+        }
+        else if (cur.lifetime === 'standing') this.wake(teamId, d.text);
+        else this.L(teamId).pending.push(d.text);
+      } catch (e) { log.warn(`받아 둔 지시 처리 실패 ${teamId}`, e); }
+    }
+    return q.length;
+  }
+
+  /** 일하는 팀에 플랫폼 알림(마감 등) — 지시가 아니므로 지시한 쪽·할 일 목록은 바뀌지 않는다 */
+  notice(teamId: string, text: string, shown: string): void {
+    this.deps.store.addMessage({ team_id: teamId, from_label: 'PO 엔진', kind: 'engine', body: shown });
+    if (this.isRunning(teamId)) this.L(teamId).pending.push(`${HOURS_NOTE} ${text}`);
   }
 
   /** 총괄이 대신 답해도 되는 질문인가: PM 질문(ask_human)·완료 뒤 종료 대기. 예산·명령 승인·임시 권한은 사람만 답한다 */
@@ -987,7 +1103,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     return !k || k === 'ask' || k === 'close';
   }
 
-  answer(teamId: string, text: string, by: '사용자' | '총괄' = '사용자', o: { ok?: boolean } = {}): void {
+  answer(teamId: string, text: string, by: '사용자' | '총괄' = '사용자', o: { ok?: boolean; task?: boolean; when?: 'now' | 'start'; silent?: boolean } = {}): 'delivered' | 'queued' {
     const { store } = this.deps;
     const team = store.getTeam(teamId);
     if (!team) throw new Error(st('팀이 없습니다'));
@@ -1001,14 +1117,28 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       store.addMessage({ team_id: teamId, from_label: by === '총괄' ? 'PO' : '사용자', to_label: 'PM', kind: 'approval', body: text });
       store.addDecision(teamId, by === '총괄' ? 'agent' : 'user', 'answer', truncate(text, 200));
       if (!this.deps.mcp.approvals.answer(q.approval_id, choice, by)) store.updateTeam(teamId, { question: null, state: this.isRunning(teamId) ? 'running' : 'idle' });
-      return;
+      return 'delivered';
     }
     if (!team.question || !['waiting_human', 'paused', 'idle', 'down'].includes(team.state) || this.isRunning(teamId)) throw new ConflictError(st('지금은 답할 질문이 없습니다'));
+    // 운영 시간 밖: 팀을 다시 일하게 하는 답은 받아 두거나(시작 때) 이 팀만 지금 켠다. 끝내는 답은 바로 처리
+    const ends = isOpt(text, '여기서 마무리') || (q?.kind === 'close' && isOpt(text, '업무팀 작업종료')) || (q?.kind === 'budget' && text.includes('마무리'));
+    if (!ends && this.isClosed(teamId)) {
+      if (o.when === 'now' && by === '사용자') {
+        this.hours!.grant(teamId);
+        if (team.state === 'paused') this.resumeNow(teamId, 'user', st('사용자가 이 팀만 지금 켬'));
+      } else {
+        store.addMessage({ team_id: teamId, from_label: by === '총괄' ? 'PO' : '사용자', to_label: 'PM', kind: 'reply', body: text });
+        this.defer(teamId, { k: 'answer', text, by, ok: o.ok, task: o.task, at: askedAt(team.question) });
+        return 'queued';
+      }
+    }
+    // 지금 답했으니 이 질문에 받아 둔 옛 답은 버린다
+    if (this.heldAnswer(teamId, askedAt(team.question))) store.setKv(`hoursq:${teamId}`, store.getKv<Deferred[]>(`hoursq:${teamId}`, []).filter((x) => !(x.k === 'answer' && x.at === askedAt(team.question))));
     this.L(teamId).errors = 0;
-    store.addMessage({ team_id: teamId, from_label: by === '총괄' ? 'PO' : '사용자', to_label: 'PM', kind: 'reply', body: text });
+    if (!o.silent) store.addMessage({ team_id: teamId, from_label: by === '총괄' ? 'PO' : '사용자', to_label: 'PM', kind: 'reply', body: text });
     store.addDecision(teamId, by === '총괄' ? 'agent' : 'user', 'answer', truncate(text, 200));
     if (q?.kind === 'budget') {
-      if (text.includes('마무리') || isOpt(text, '여기서 마무리')) { store.updateTeam(teamId, { question: null }); this.finish(teamId, { status: 'failed', summary: st('예산 상한에서 사용자가 마무리를 선택했다. 지금까지 사용 {cost}', { cost: `$${team.cost_usd.toFixed(2)}` }) }); return; }
+      if (text.includes('마무리') || isOpt(text, '여기서 마무리')) { store.updateTeam(teamId, { question: null }); this.finish(teamId, { status: 'failed', summary: st('예산 상한에서 사용자가 마무리를 선택했다. 지금까지 사용 {cost}', { cost: `$${team.cost_usd.toFixed(2)}` }) }); return 'delivered'; }
       store.updateTeam(teamId, { budget_usd: Math.round((team.budget_usd ?? Math.max(1, team.cost_usd)) * 1.5 * 100) / 100 });
     }
     const said0 = /승인|허용|approve|allow|yes|ok|진행/i.test(text) && !/거절|안\s*돼|reject|deny|no\b|취소|cancel/i.test(text);
@@ -1017,7 +1147,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (by === '사용자' && q?.po_review && (q.kind === 'approval' || q.kind === 'tools')) logPermit(store, { team_id: teamId, kind: q.kind, subject: q.kind === 'tools' ? (q.tools ?? []).join(', ') : q.command ?? '', decision: (o.ok ?? said0) ? 'approve' : 'deny', by: '사용자', reason: truncate(text, 300), scope: null });
     if (q?.kind === 'approval' && q.command) {
       const ok = o.ok ?? said0;
-      if (ok) this.L(teamId).approved.add(q.command);
+      if (ok) { this.L(teamId).approved.add(q.command); if (o.task) this.L(teamId).approvedTask.add(q.command); }
       store.addDecision(teamId, actor, ok ? 'approve' : 'reject', (ok ? st('명령 승인: {command}', { command: truncate(q.command, 200) }) : st('명령 거절: {command}', { command: truncate(q.command, 200) })));
       text = ok ? `승인됨. 이 명령을 그대로(한 글자도 바꾸지 말고) 한 번 실행해라: ${q.command}` : `거절됨: ${text}. 그 명령은 실행하지 말고 다른 방법을 찾거나 report 해라.`;
     }
@@ -1028,12 +1158,14 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       store.addDecision(teamId, actor, ok ? 'grant' : 'reject', (ok ? st('임시 권한 승인: {tools}', { tools: q.tools.join(', ') }) : st('임시 권한 거절: {tools}', { tools: q.tools.join(', ') })));
       text = ok ? `승인됨. 임시 권한(${q.tools.join(', ')})을 받았다. 이제 그 도구로 하던 일을 이어서 해라.` : `거절됨: ${text}. 그 도구 없이 할 수 있는 방법을 찾거나 report 해라.`;
     }
-    if (q?.kind === 'close' && isOpt(text, '업무팀 작업종료')) { this.finalizeTask(teamId, st('사용자')); return; }
-    if (isOpt(text, '여기서 마무리')) { store.updateTeam(teamId, { question: null }); this.finish(teamId, { status: 'done', summary: `${st('사용자가 여기서 마무리를 선택했다.')}\n${store.summaries(teamId, 1)[0]?.body ?? ''}` }, { confirmed: true }); return; }
+    if (q?.kind === 'close' && isOpt(text, '업무팀 작업종료')) { this.finalizeTask(teamId, st('사용자')); return 'delivered'; }
+    if (isOpt(text, '여기서 마무리')) { store.updateTeam(teamId, { question: null }); this.finish(teamId, { status: 'done', summary: `${st('사용자가 여기서 마무리를 선택했다.')}\n${store.summaries(teamId, 1)[0]?.body ?? ''}` }, { confirmed: true }); return 'delivered'; }
     store.updateTeam(teamId, { question: null, state: 'running', nudges: 0, paused_reason: null, pause_kind: null });
     const said = forAgent(this.deps.cfg, text);
-    if (team.lifetime === 'standing') { store.updateTeam(teamId, { state: 'idle' }); this.wake(teamId, `${by} 답변: ${said}`); return; }
+    if (team.lifetime === 'standing') { store.updateTeam(teamId, { state: 'idle' }); this.wake(teamId, `${by} 답변: ${said}`); return 'delivered'; }
     this.kick(teamId, `${by} 답변: ${said}`);
+    this.replayDeferred(teamId);
+    return 'delivered';
   }
 
   /**
@@ -1062,10 +1194,11 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       }
     }
     if (!reason.trim()) return '근거를 적어야 한다.';
+    if (this.isClosed(teamId) && this.heldAnswer(teamId, askedAt(team.question))?.by === '사용자') return '처리할 필요 없다 — 사용자가 이미 답했고, 조직 운영 시간이 시작되면 팀에 전한다(사용자 답이 우선).';
     const subject = q.kind === 'tools' ? (q.tools ?? []).join(', ') : q.command ?? '';
     logPermit(store, { team_id: teamId, kind: q.kind, subject, decision: approve ? 'approve' : 'deny', by: '총괄', reason, scope });
-    if (approve && scope === 'task' && q.kind === 'approval' && q.command) this.L(teamId).approvedTask.add(q.command);
-    this.answer(teamId, approve ? st('총괄 승인({scope}) — 근거: {reason}', { scope: scope === 'task' ? st('이 작업 동안') : st('이번만'), reason }) : st('총괄 거절 — 근거: {reason}', { reason }), '총괄', { ok: approve });
+    const sent = this.answer(teamId, approve ? st('총괄 승인({scope}) — 근거: {reason}', { scope: scope === 'task' ? st('이 작업 동안') : st('이번만'), reason }) : st('총괄 거절 — 근거: {reason}', { reason }), '총괄', { ok: approve, task: approve && scope === 'task' });
+    if (sent === 'queued') return `${approve ? '승인' : '거절'}을 받아 두었다: ${subject}. 지금은 조직 운영 시간 밖이라 시작 때 팀에 전한다.`;
     return approve ? `승인했다(${scope === 'task' ? '이 작업 동안' : '이번만'}): ${subject}. 팀이 이어서 일한다.` : `거절했다: ${subject}. 팀에 이유를 전했다.`;
   }
 
@@ -1076,6 +1209,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     for (const t of store.listTeams("question IS NOT NULL AND state IN ('waiting_human','idle','paused','down')")) {
       const q = parseJson<Record<string, unknown> | null>(t.question, null);
       if (!q?.po_review || !q.po_until || Date.parse(String(q.po_until)) > now) continue;
+      if (this.heldAnswer(t.id, askedAt(t.question))) continue; // 운영 시간 밖에 이미 답을 받아 두었다
       store.updateTeam(t.id, { question: JSON.stringify({ ...q, po_review: false, po_block: { code: 'timeout', detail: '시간 초과(총괄이 5분 안에 판단하지 못함)' } }) });
       logPermit(store, { team_id: t.id, kind: String(q.kind), subject: q.kind === 'tools' ? ((q.tools as string[]) ?? []).join(', ') : String(q.command ?? ''), decision: 'handoff', by: '엔진', reason: st('총괄이 5분 안에 판단하지 못함'), scope: null });
       store.addDecision(t.id, 'engine', 'permit', st('총괄이 시간 안에 판단하지 못해 사람에게 넘김'));
@@ -1086,17 +1220,23 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
   }
 
   /** 사람이 팀 PM 에게 직접 지시. 돌고 있으면 다음 도구 호출 때 끼워 넣는다. */
-  message(teamId: string, text: string, actor: 'user' | 'po' = 'user', as?: 'answer' | 'instruction'): 'delivered' | 'queued' {
+  message(teamId: string, text: string, actor: 'user' | 'po' = 'user', as?: 'answer' | 'instruction', o: { when?: 'now' | 'start'; silent?: boolean } = {}): 'delivered' | 'queued' {
     const { store } = this.deps;
-    const team = store.getTeam(teamId);
+    let team = store.getTeam(teamId);
     if (!team) throw new Error(st('팀이 없습니다'));
     if (['done', 'failed', 'archived'].includes(team.state)) throw new ConflictError(st('끝난 팀에는 지시할 수 없습니다. 다시 시작하거나 새 업무로 맡기세요.'));
     const who = actor === 'user' ? '사용자' : '총괄';
     const fromLabel = actor === 'user' ? '사용자' : 'PO'; // 기록값은 예전 그대로('PO') — 화면이 「총괄」로 보여 준다
     const l = this.L(teamId);
     // 사람에게 온 질문(예산 포함)이 걸려 있으면 사람의 말은 그 질문의 답이다(답으로 한 번만 남긴다)
-    if (!l.loop && team.question && actor === 'user' && ['waiting_human', 'idle', 'down', 'paused'].includes(team.state)) { this.answer(teamId, text); return 'delivered'; }
-    store.addMessage({ team_id: teamId, from_label: fromLabel, to_label: 'PM', kind: 'instruction', body: text });
+    if (!l.loop && team.question && actor === 'user' && ['waiting_human', 'idle', 'down', 'paused'].includes(team.state)) return this.answer(teamId, text, '사용자', o);
+    if (!o.silent) store.addMessage({ team_id: teamId, from_label: fromLabel, to_label: 'PM', kind: 'instruction', body: text });
+    // 운영 시간 밖: 받아 두었다가 시작 때 처리하거나, 사용자가 골랐으면 이 팀만 지금 켠다
+    if (!this.isRunning(teamId) && this.isClosed(teamId)) {
+      if (o.when !== 'now' || actor !== 'user') { this.defer(teamId, { k: 'message', text, actor, as }); return 'queued'; }
+      this.hours!.grant(teamId);
+      if (team.state === 'paused') { this.resumeNow(teamId, 'user', st('사용자가 이 팀만 지금 켬')); team = store.getTeam(teamId)!; }
+    }
     text = forAgent(this.deps.cfg, text);
     if (l.loop) { l.pending.push(`${who} 직접 지시: ${text}`); return 'delivered'; }
     if (team.lifetime === 'standing') { this.wake(teamId, `${who} 지시: ${text}`); return team.state === 'paused' ? 'queued' : 'delivered'; }
@@ -1136,6 +1276,11 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const team = store.getTeam(teamId);
     if (!team || team.lifetime !== 'standing' || team.state === 'archived') return;
     const l = this.L(teamId);
+    if (!this.isRunning(teamId) && this.isClosed(teamId)) {
+      this.defer(teamId, { k: 'wake', text: prompt });
+      if (team.state === 'running' || team.state === 'reviving') store.updateTeam(teamId, { state: 'idle' });
+      return;
+    }
     if (this.isRunning(teamId) || team.state === 'paused') { l.pending.push(prompt); return; }
     if (team.state === 'down') l.errors = 0;
     store.updateTeam(teamId, { state: 'running', started_at: team.started_at ?? nowIso(), question: null });
@@ -1143,7 +1288,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     void this.ensureWorkspace(teamId).then(() => {
       l.starting = false;
       const t = store.getTeam(teamId);
-      if (!t || t.state !== 'running') { if (t?.state === 'paused') l.pending.push(prompt); return; }
+      if (!t || t.state !== 'running') { if (t?.state === 'paused') { if (t.pause_kind === 'hours') this.defer(teamId, { k: 'wake', text: prompt }); else l.pending.push(prompt); } return; }
       this.kick(teamId, prompt);
     }).catch((e) => {
       l.starting = false;
@@ -1217,6 +1362,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (l?.loop) { l.pausePending = true; await Promise.all([l.handle?.interrupt(), ...[...l.subHandles].map((h) => h.interrupt())]); await l.loop; }
     const t = store.getTeam(teamId);
     if (!t) return;
+    this.dropDeferred(teamId);
     if (t.lifetime === 'standing') { store.updateTeam(teamId, { state: 'archived', finished_at: nowIso() }); return; }
     store.updateTeam(teamId, { state: 'failed', finished_at: nowIso(), error: st('사용자가 중단'), paused_reason: null, question: null });
     if (t.task_id) store.updateTask(t.task_id, { status: 'failed', finished_at: nowIso() });
@@ -1233,6 +1379,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (this.isRunning(teamId)) throw new ConflictError(st('일하는 중인 팀은 종료할 수 없습니다. 끝난 뒤 다시 누르세요.'));
     if (parseJson<{ kind?: string } | null>(t.question, null)?.kind !== 'close') throw new ConflictError(st('완료를 보고한 업무 팀만 작업종료할 수 있습니다. 다른 팀은 「팀 정리」를 쓰세요.'));
     this.revokeGrants(teamId);
+    this.dropDeferred(teamId);
     store.updateTeam(teamId, { state: 'done', stage: 4, finished_at: nowIso(), question: null, paused_reason: null, pause_kind: null });
     if (t.task_id) store.updateTask(t.task_id, { status: 'done', finished_at: nowIso() });
     store.db.prepare("UPDATE agents SET state = 'idle', current_step = '' WHERE team_id = ?").run(teamId);
@@ -1268,6 +1415,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       }
     }
     store.db.prepare("UPDATE agents SET state = 'idle', current_step = '' WHERE team_id = ?").run(teamId);
+    this.dropDeferred(teamId);
     const q = { text: st('끝난 팀에서 업무팀으로 복귀했습니다. 이어서 할 일을 적어 주세요.'), options: [], asked_at: nowIso() };
     store.updateTeam(teamId, { state: 'waiting_human', finished_at: null, error: null, nudges: 0, question: JSON.stringify(q), paused_reason: null, pause_kind: null });
     if (t.task_id) store.updateTask(t.task_id, { status: 'open', finished_at: null });
@@ -1296,6 +1444,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (l?.hardPaused) await this.continueTree(teamId, st('정리를 위해 강한 멈춤 해제'));
     if (l?.loop) { l.pausePending = true; l.pending = []; await Promise.all([l.handle?.interrupt(), ...[...l.subHandles].map((h) => h.interrupt())]); await l.loop; }
     this.revokeGrants(teamId);
+    this.dropDeferred(teamId);
     const why = reason.trim() || st('끝난 팀으로 보냄');
     store.updateTeam(teamId, { finished_at: t.finished_at ?? nowIso(), question: null, paused_reason: null, pause_kind: null });
     if (t.task_id) store.updateTask(t.task_id, { status: t.state === 'failed' ? 'failed' : 'done', finished_at: store.getTask(t.task_id)?.finished_at ?? nowIso() });

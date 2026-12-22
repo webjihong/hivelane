@@ -47,16 +47,18 @@ export function load1(): number {
   return loadavg()[0] ?? 0;
 }
 
-export interface Proc { pid: number; ppid: number; cpu: number; rssMb: number }
+/** start = 시작 시각 글자(ps lstart) — pid 가 다시 쓰였는지 가리는 데만 쓴다 */
+export interface Proc { pid: number; ppid: number; cpu: number; rssMb: number; start?: string }
+const C_ENV = () => ({ ...process.env, LC_ALL: 'C' });
 
 export async function listProcs(): Promise<Proc[]> {
-  const r = await run('ps', ['-axo', 'pid=,ppid=,%cpu=,rss='], { timeoutMs: 5000 });
+  const r = await run('ps', ['-axo', 'pid=,ppid=,%cpu=,rss=,lstart='], { timeoutMs: 5000, env: C_ENV() });
   if (r.code !== 0) return [];
   const out: Proc[] = [];
   for (const line of r.stdout.split('\n')) {
     const m = line.trim().split(/\s+/);
     if (m.length < 4) continue;
-    out.push({ pid: Number(m[0]), ppid: Number(m[1]), cpu: Number(m[2]), rssMb: Number(m[3]) / 1024 });
+    out.push({ pid: Number(m[0]), ppid: Number(m[1]), cpu: Number(m[2]), rssMb: Number(m[3]) / 1024, start: m.slice(4).join(' ') });
   }
   return out;
 }
@@ -186,6 +188,24 @@ export async function cwdsOf(pids: number[]): Promise<Map<number, string>> {
   for (const line of r.stdout.split('\n')) {
     if (line.startsWith('p')) cur = Number(line.slice(1));
     else if (line.startsWith('n') && cur) out.set(cur, line.slice(1));
+  }
+  return out;
+}
+
+/** 운영 시간 마감 때 「남은 백그라운드」를 가리기 위한 목록(소유자·터미널·시작 시각·작업 폴더 포함) */
+export interface OwnedProc extends Proc { uid: number; tty: boolean; command: string; cwd?: string }
+export async function listOwned(uid = process.getuid?.() ?? -1): Promise<OwnedProc[]> {
+  const [r, c] = await Promise.all([
+    run('ps', ['-axww', '-o', 'pid=,ppid=,uid=,tty=,lstart=,command='], { timeoutMs: 5000, env: C_ENV() }),
+    run('lsof', ['-a', '-u', String(uid), '-d', 'cwd', '-Fpn'], { timeoutMs: 15_000 }),
+  ]);
+  const cwd = new Map<number, string>();
+  let cur = 0;
+  for (const line of c.stdout.split('\n')) { if (line.startsWith('p')) cur = Number(line.slice(1)); else if (line.startsWith('n') && cur) cwd.set(cur, line.slice(1)); }
+  const out: OwnedProc[] = [];
+  for (const line of r.stdout.split('\n')) {
+    const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/);
+    if (m) out.push({ pid: Number(m[1]), ppid: Number(m[2]), uid: Number(m[3]), tty: m[4] !== '??', start: m[5]!.replace(/\s+/g, ' '), command: m[6]!, cpu: 0, rssMb: 0, cwd: cwd.get(Number(m[1])) });
   }
   return out;
 }

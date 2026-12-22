@@ -30,7 +30,7 @@ export function sideNote(tm: TeamView, _now: number): { text: string; cls: strin
   if (tm.state === 'failed') return { text: t('실패'), cls: 'b-ask' };
   if (tm.state === 'down' || tm.state === 'reviving') return { text: tm.state === 'down' ? t('장애') : t('복구 중'), cls: 'b-ask' };
   if (tm.state === 'running') return { text: tm.lifetime === 'standing' ? t('일하는 중') : `${STAGE[Math.min(tm.stage, 3)]} ${Math.min(tm.stage, 3) + 1}/4`, cls: 't-run' };
-  if (tm.state === 'paused') return { text: tm.pause_kind?.startsWith('engine') ? t('멈춤 · 자동 재개 대기') : t('멈춤'), cls: 't-pause' };
+  if (tm.state === 'paused') return { text: tm.pause_kind === 'hours' ? t('운영 시간 밖') : tm.pause_kind?.startsWith('engine') ? t('멈춤 · 자동 재개 대기') : t('멈춤'), cls: 't-pause' };
   if (tm.state === 'queued') return { text: t('대기열'), cls: 't-muted' };
   return null;
 }

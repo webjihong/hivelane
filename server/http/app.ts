@@ -1,3 +1,5 @@
+import { HHMM } from '../../shared/opHours.ts';
+import type { OpHours } from '../opHours.ts';
 import { API_VERSION } from '../../shared/apiVersion.ts';
 import { localClaudeBin } from '../mcp/claudeai.ts';
 import { bins } from '../binaries.ts';
@@ -55,7 +57,7 @@ import type { ClaudeAiState, Priority, StateSnapshot, TemplateRole } from '../..
 
 const log = logger('http');
 
-export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; auth?: AuthLogin; gitClean?: GitCleanWatcher; ollama?: OllamaManager; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; termRun?: import('../termRun.ts').TermRun; imageGen?: ImageGen; mcp?: { reg: McpRegistry; approvals: McpApprovals; browser?: BrowserHub } }
+export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; auth?: AuthLogin; gitClean?: GitCleanWatcher; ollama?: OllamaManager; hours?: OpHours; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; termRun?: import('../termRun.ts').TermRun; imageGen?: ImageGen; mcp?: { reg: McpRegistry; approvals: McpApprovals; browser?: BrowserHub } }
 type Env = { Bindings: HttpBindings; Variables: { access: 'local' | 'remote'; login: string | null } };
 
 /** 지시·답·총괄 대화 한 번에 보낼 수 있는 글자 수(긴 로그·명세 붙여넣기도 되게) · 상시 지시서 */
@@ -162,7 +164,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.get('/api/state', (c) => {
     const snap: StateSnapshot = {
       api: API_VERSION, version: VERSION, update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings: store.getSettings(), resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(), roleCatalog: listRoles(store),
-      teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id) })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id), activity: po.activityOf(o.id), queue: po.queueOf(o.id), watches: po.watchesOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, mcpApprovals: [...(d.mcp?.approvals.list() ?? []), ...(d.termRun?.list() ?? [])], superByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, superView(store, o.id)])), acctUsage: d.accounts?.usageSnap(store.listOrgs(), snapshotTeams(store.listTeams()).map((t) => ({ id: t.id, account: orch.rolesOf(t.id).find((r) => r.key === 'pm')?.account }))), vapidPublicKey: notifier.vapidPublicKey(), binaries: bins()?.status(),
+      teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id), hours: d.hours?.teamView(t.id) ?? null })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id), activity: po.activityOf(o.id), queue: po.queueOf(o.id), watches: po.watchesOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, mcpApprovals: [...(d.mcp?.approvals.list() ?? []), ...(d.termRun?.list() ?? [])], hoursByOrg: d.hours ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.hours!.view(o.id)])) : undefined, superByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, superView(store, o.id)])), acctUsage: d.accounts?.usageSnap(store.listOrgs(), snapshotTeams(store.listTeams()).map((t) => ({ id: t.id, account: orch.rolesOf(t.id).find((r) => r.key === 'pm')?.account }))), vapidPublicKey: notifier.vapidPublicKey(), binaries: bins()?.status(),
     };
     return c.json(snap);
   });
@@ -449,12 +451,14 @@ export function createApp(d: AppDeps): Hono<Env> {
   });
 
   /* ---------- 팀 조작 ---------- */
+  /** when: 운영 시간 밖일 때 — now 이 팀만 지금 켜기 / start(기본) 받아 두었다가 시작 때 */
+  const sayZ = z.object({ text: z.string().min(1).max(MSG_MAX), when: z.enum(['now', 'start']).optional() });
   app.post('/api/teams/:id/pause', async (c) => { team(c.req.param('id')); await orch.pause(c.req.param('id'), 'user', st('사용자가 멈춤')); return c.json({ ok: true }); });
   app.post('/api/teams/:id/resume', async (c) => { team(c.req.param('id')); await orch.resume(c.req.param('id'), 'user', st('사용자가 재개')); return c.json({ ok: true }); });
   app.post('/api/teams/:id/pin', async (c) => { const b = await body(c, z.object({ on: z.boolean() })); team(c.req.param('id')); orch.pin(c.req.param('id'), b.on); return c.json({ ok: true }); });
   app.post('/api/teams/:id/priority', async (c) => { const b = await body(c, z.object({ priority: priorityZ })); team(c.req.param('id')); orch.setPriority(c.req.param('id'), b.priority as Priority); return c.json({ ok: true }); });
-  app.post('/api/teams/:id/answer', async (c) => { const b = await body(c, z.object({ text: z.string().min(1).max(MSG_MAX) })); team(c.req.param('id')); orch.answer(c.req.param('id'), b.text); return c.json({ ok: true }); });
-  app.post('/api/teams/:id/message', async (c) => { const b = await body(c, z.object({ text: z.string().min(1).max(MSG_MAX) })); team(c.req.param('id')); return c.json({ result: orch.message(c.req.param('id'), b.text) }); });
+  app.post('/api/teams/:id/answer', async (c) => { const b = await body(c, sayZ); team(c.req.param('id')); return c.json({ ok: true, result: orch.answer(c.req.param('id'), b.text, '사용자', { when: b.when }) }); });
+  app.post('/api/teams/:id/message', async (c) => { const b = await body(c, sayZ); team(c.req.param('id')); return c.json({ result: orch.message(c.req.param('id'), b.text, 'user', undefined, { when: b.when }) }); });
   app.patch('/api/teams/:id/env', async (c) => {
     localOnly(c);
     const t = team(c.req.param('id'));
@@ -725,6 +729,32 @@ export function createApp(d: AppDeps): Hono<Env> {
     if (!store.getOrg(id)) throw new HttpError(404, st('조직이 없습니다'));
     const b = await body(c, z.object({ on: z.boolean(), duration: z.enum(['1h', 'today', '7d', 'forever']).optional(), safeSecrets: z.boolean().optional(), safeDestructive: z.boolean().optional(), autoProdTerminal: z.boolean().optional(), warnSoon: z.boolean().optional() }));
     return c.json(setSuper(store, id, { ...b, by: '사용자' }));
+  });
+  // 운영 시간: 설정·팀 예외는 맥에서만, 「지금 켜기」(이번만·몇 시까지)는 휴대폰에서도
+  const hoursOf = (id: string) => { if (!store.getOrg(id) || !d.hours) throw new HttpError(404, st('조직이 없습니다')); return d.hours; };
+  app.put('/api/orgs/:id/hours', async (c) => {
+    localOnly(c);
+    const id = c.req.param('id');
+    const h = hoursOf(id);
+    const b = await body(c, z.object({ on: z.boolean(), start: z.string().regex(HHMM), end: z.string().regex(HHMM), days: z.array(z.number().int().min(0).max(6)).min(1).max(7), warnMin: z.number().int().min(0).max(240), graceMin: z.number().int().min(0).max(240), procs: z.enum(['notify', 'clean']) }).partial());
+    const next = { ...h.cfg(id), ...b };
+    if (next.start === next.end) throw new HttpError(400, st('시작과 끝 시각이 같습니다'));
+    h.setCfg(id, { ...b, ...(b.days ? { days: [...new Set(b.days)].sort() } : {}) });
+    return c.json(h.view(id));
+  });
+  app.post('/api/orgs/:id/hours/override', async (c) => {
+    const id = c.req.param('id');
+    const h = hoursOf(id);
+    const b = await body(c, z.discriminatedUnion('mode', [z.object({ mode: z.literal('once') }), z.object({ mode: z.literal('until'), until: z.string().datetime() }), z.object({ mode: z.literal('off') })]));
+    try { h.setOverride(id, b.mode === 'off' ? null : b); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); }
+    return c.json(h.view(id));
+  });
+  app.put('/api/teams/:id/hours', async (c) => {
+    localOnly(c);
+    const b = await body(c, z.object({ exempt: z.boolean() }));
+    const tm = team(c.req.param('id'));
+    hoursOf(tm.org_id ?? DEFAULT_ORG).setExempt(tm.id, b.exempt);
+    return c.json({ ok: true });
   });
   app.post('/api/orgs', async (c) => { localOnly(c); const b = await body(c, orgZ.required({ name: true })); const o = store.insertOrg({ name: b.name, color: b.color, icon: b.icon ?? null }); return c.json(store.updateOrg(o.id, { ...b, name: undefined, color: undefined, icon: undefined })); });
   app.patch('/api/orgs/:id', async (c) => { localOnly(c); const b = await body(c, orgZ); const o = store.updateOrg(c.req.param('id'), b); if (!o) throw new HttpError(404, st('조직이 없습니다')); return c.json(o); });

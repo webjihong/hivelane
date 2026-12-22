@@ -12,6 +12,7 @@ import type { Notifier } from '../notify/index.ts';
 import { flushFallbacks, leadNotify } from '../notify/route.ts';
 import { expireSupers } from '../teams/superPerm.ts';
 import { wipCount } from '../projects/git.ts';
+import type { OpHours } from '../opHours.ts';
 import type { Zone } from '../../shared/types.ts';
 
 const log = logger('engine');
@@ -39,7 +40,7 @@ export class Engine {
   teamUsage: Record<string, { cpu: number; rss: number }> = {};
   last: ResourceSnapshot = { cpu: 0, mem: 0, zone: 'green', heavyRunning: 0, heavyWaiting: 0, takenAt: nowIso() };
 
-  constructor(private deps: { store: Store; orch: Orchestrator; slots: HeavySlots; sampler: Sampler; intervalMs?: number; notifier?: Notifier }) {
+  constructor(private deps: { store: Store; orch: Orchestrator; slots: HeavySlots; sampler: Sampler; intervalMs?: number; notifier?: Notifier; hours?: OpHours }) {
     deps.slots.onChange = () => { const s = deps.slots.stats; this.last = { ...this.last, heavyRunning: s.running, heavyWaiting: s.waiting }; bus.emitEvent({ type: 'resource', sample: this.last }); };
   }
 
@@ -65,6 +66,8 @@ export class Engine {
     const z = this.zones.update(cpu, mem, s, now);
     slots.setCapacity(slotsFor(z.zone, s));
 
+    // 조직 운영 시간을 먼저 맞춘다(시간 밖 조직의 팀을 아래에서 시작·재개하지 않게)
+    await this.deps.hours?.tick(now, procs);
     const teams = store.listTeams("state IN ('queued','running','paused','waiting_human','idle','down','reviving')");
     const perTeam: Record<string, { cpu: number; rss: number }> = {};
     const orgs = new Map(store.listOrgs(true).map((o) => [o.id, o]));
@@ -183,9 +186,10 @@ export class Engine {
   static readonly DOWN_BACKOFF_MS = [120_000, 300_000, 900_000, 1_800_000];
 
   private retryDown(teams: ReturnType<Store['listTeams']>, now: number): void {
+    const { orch } = this.deps;
     const down = new Set<string>();
     for (const t of teams) {
-      if (t.lifetime !== 'standing' || t.state !== 'down') continue;
+      if (t.lifetime !== 'standing' || t.state !== 'down' || orch.hours?.closed(t.id)) continue;
       down.add(t.id);
       const r = this.downRetry.get(t.id) ?? { attempts: 0, next: now + Engine.DOWN_BACKOFF_MS[0]! };
       if (!this.downRetry.has(t.id)) { this.downRetry.set(t.id, r); continue; }
@@ -233,6 +237,7 @@ export class Engine {
   private runChecks(teams: ReturnType<Store['listTeams']>, now: number): void {
     for (const t of teams) {
       if (t.lifetime !== 'standing' || !t.check_command || !t.check_interval_sec || this.checking.has(t.id)) continue;
+      if (this.deps.orch.hours?.closed(t.id)) continue; // 운영 시간 밖 점검은 시작 때 바로 한 번
       const last = t.last_check_at ? Date.parse(t.last_check_at) : 0;
       if (now - last < t.check_interval_sec * 1000) continue;
       this.checking.add(t.id);

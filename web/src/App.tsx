@@ -17,6 +17,7 @@ import { BinariesBanner, RestartBanner } from './RestartBanner.tsx';
 import { ShortcutHost, ShortcutSettings } from './Shortcuts.tsx';
 import { RunPanel } from './RunPanel.tsx';
 import { TermFloats } from './TermFloat.tsx';
+import { HoursBar } from './OpHours.tsx';
 import { SuperBanner, OrgRail, OrgSettings, OrgsOverview, OtherOrgsNote } from './Orgs.tsx';
 import { t } from './i18n.ts';
 import { costShownIn, setCostShown } from './ui.tsx';
@@ -170,7 +171,7 @@ export function App() {
         <RunPanel snap={snap} />
         {!mobile && <TermFloats snap={full} />}
         {(!mobile || showList) && (term ? <TermSidebar snap={snap} cur={r.id} /> : <Sidebar snap={snap} />)}
-        {!showList && <main className="app-main"><RestartBanner snap={full} /><BinariesBanner snap={full} /><SuperBanner full={full} org={org} />{mobile && r.name !== 'po' && r.name !== 'team' && !term && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
+        {!showList && <main className="app-main"><RestartBanner snap={full} /><BinariesBanner snap={full} /><SuperBanner full={full} org={org} /><HoursBar full={full} org={org} />{mobile && r.name !== 'po' && r.name !== 'team' && !term && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
       </div>
       {mobile && <BottomNav snap={snap} r={r} />}
       {agent && <AgentDrawer key={agent} id={agent} snap={snap} />}

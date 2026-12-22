@@ -25,7 +25,7 @@ function preview(s: string): string {
 
 function Need({ tm, snap }: { tm: TeamView; snap: StateSnapshot }) {
   const now = useBox(clock);
-  const answer = (text: string) => act(async () => { await api(`/api/teams/${encodeURIComponent(tm.id)}/answer`, 'POST', { text }); await refreshState(); }, t('답을 보냈습니다'));
+  const answer = (text: string) => act(async () => { await api(`/api/teams/${encodeURIComponent(tm.id)}/answer`, 'POST', { text }); await refreshState(); }, tm.hours?.closed ? t('답을 받아 두었습니다 · 운영 시간이 시작되면 처리') : t('답을 보냈습니다'));
   const approval = isApproval(tm.question?.options);
   if (tm.state === 'failed') return (
     <article className="nw-card crit">

@@ -1759,3 +1759,22 @@ body.tf-moving, body.tf-moving * { cursor: grabbing !important; user-select: non
 .pr-compose { margin: 4px 0 6px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .pr-compose > div { flex-basis: 100%; }
 .team-compose { gap: 4px; }
+
+/* 조직 운영 시간 */
+.oh-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 5px 16px; border-bottom: 1px solid var(--line); background: var(--surface-2); font-size: 12px; }
+.oh-bar.warn, .oh-bar.closing { box-shadow: inset 3px 0 0 var(--warn); }
+.oh-acts { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: auto; align-items: center; }
+.oh-acts .btn { padding: 2px 10px; }
+.oh-until { display: inline-flex; gap: 4px; align-items: center; }
+.oh-left { flex-basis: 100%; }
+.oh-left ul { margin: 4px 0; padding-left: 18px; max-height: 160px; overflow: auto; }
+.oh-left code { overflow-wrap: anywhere; }
+.oh-card:not(.on) .oh-sub { opacity: .65; }
+.oh-sub { padding-left: 14px; border-left: 2px solid var(--line); margin: 4px 0 8px; }
+.oh-days { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.oh-days .btn { padding: 2px 8px; }
+.oh-days .btn.on, .oh-when .btn.on { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.oh-ex { border: 0; padding: 8px 0 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.oh-ex legend { font-size: 12px; color: var(--muted); padding: 0; }
+.oh-when { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 16px 0; font-size: 12px; color: var(--muted); }
+.oh-when .btn { padding: 2px 10px; }

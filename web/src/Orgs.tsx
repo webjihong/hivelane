@@ -2,6 +2,7 @@
  * 조직(워크스페이스): 왼쪽 위 전환기 · 전체 보기 · 설정(조직별 우선순위·총괄 지시서) · 이관(백업하고 나누기)·합치기.
  * 조직마다 총괄·직속 팀·업무 팀·기억이 따로이고, 자원 엔진·AI 계정·알림 채널·터미널은 공통이다.
  */
+import { HoursCard, whenText } from './OpHours.tsx';
 import { useEffect, useState } from 'react';
 import { leadQuiet } from './chan.ts';
 import { Bar, slowest } from './Progress.tsx';
@@ -91,6 +92,7 @@ export function OrgsOverview({ full }: { full: StateSnapshot }) {
                 <span>CPU {Math.round(use?.cpu ?? 0)}% · {t('메모리 {m}MB', { m: Math.round(use?.rss ?? 0) })}</span>
                 {costShown() && <span title={`${t('진행 중·최근 끝난 팀의 누적 비용')} · ${COST_TIP}`}>{t('API 환산 누적 ${c}', { c: cost.toFixed(2) })}</span>}
               </span>
+              {['closed', 'closing'].includes(full.hoursByOrg?.[o.id]?.phase ?? '') && <span className="muted small">🌙 {t('운영 시간 밖 · 다음 시작 {t}', { t: whenText(full.hoursByOrg![o.id]!.nextStart) })}</span>}
               {slow && <span className="org-slow" title={slow.tm.title || slow.tm.name}><span className="small muted">{t('가장 늦은 팀')}</span> <span className="org-slow-n">{slow.tm.title || slow.tm.name}</span> <Bar pct={slow.l.pct} phase={slow.l.phase} size="s" /> <b className="small">{slow.l.pct}%</b></span>}
               {full.poByOrg?.[o.id]?.busy && <span className="muted small">{t('총괄이 일하는 중')}</span>}
             </button>
@@ -168,6 +170,7 @@ function OrgEditor({ o, ro, snap }: { o: OrgView; ro: boolean; snap: StateSnapsh
         </span></div>
       <SuperCard o={o} s={snap.superByOrg?.[o.id]} ro={ro} />
       <PermitLog orgId={o.id} />
+      <HoursCard o={o} v={snap.hoursByOrg?.[o.id]} teams={snap.teams.filter((tm) => (tm.org_id ?? 'o-default') === o.id)} ro={ro} />
       <label className="org-brief">{t('총괄 지시서(이 조직)')}<small className="muted">{t('이 조직 총괄이 늘 지킬 것 · 기획 문서 경로 등')}</small>
         <textarea rows={4} disabled={ro} value={f.po_brief} onChange={(e) => setF({ ...f, po_brief: e.target.value })} onBlur={blur('po_brief')} /></label>
       <div className="muted small">{t('프로젝트 {p} · 진행 중 팀 {n}', { p: snap.projects.filter((p) => (p.org_id ?? 'o-default') === o.id).length, n: snap.teams.filter((tm) => (tm.org_id ?? 'o-default') === o.id && tm.state !== 'archived').length })}</div>

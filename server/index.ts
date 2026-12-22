@@ -21,6 +21,7 @@ import { AccountManager } from './accounts.ts';
 import { GitCleanWatcher } from './projects/cleanwatch.ts';
 import { OllamaManager } from './search/ollama.ts';
 import { bus } from './bus.ts';
+import { OpHours } from './opHours.ts';
 import { Engine, realSampler } from './po/engine.ts';
 import { PoHub } from './po/hub.ts';
 import { HeavySlots } from './po/slots.ts';
@@ -136,7 +137,9 @@ mcpReg.cai = new ClaudeAiDirectory({ store, envOf: (id) => { const a = accounts.
 const mcp = { reg: mcpReg, approvals: new McpApprovals(mcpReg), browser: browserHub };
 const orch = new Orchestrator({ cfg, store, runner, slots, notifier, accounts, imageGen, selfRepo: runningSha ? { root: selfRoot, runningSha } : null, mcp });
 const search = new Search(store);
-const engine = new Engine({ store, orch, slots, sampler: realSampler(), notifier });
+// 조직 운영 시간: 시간 밖 팀을 깨우지 않는 문지기(orch.hours) + 엔진 틱마다 시각에 맞추기
+const hours = new OpHours({ store, orch, notifier });
+const engine = new Engine({ store, orch, slots, sampler: realSampler(), notifier, hours });
 const gitClean = new GitCleanWatcher({ cfg, store, orch, onChange: () => bus.emitEvent({ type: 'state', reason: 'git-clean' }) });
 // 재시작을 기다리던 조직 간 회신에 「반영됨」 보내기
 try { flushPendingDeploys(store, runningSha); } catch (e) { log.warn('반영됨 회신 실패', e); }
@@ -203,7 +206,7 @@ const termRun = new TermRun({ store, host: () => terminals.termHost(), watch: (o
 po.termRun = termRun;
 po.terminals = terminals; // 총괄이 터미널을 보고 점검할 수 있게(읽기·읽기 전용 점검·입력만)
 try { terminals.restore(); } catch (e) { log.warn('tmux 터미널 되찾기 실패', e); }
-const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, accounts, backups, updates, terminals, termRun, imageGen, mcp });
+const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, hours, accounts, backups, updates, terminals, termRun, imageGen, mcp });
 const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (info) => {
   log.info(`Hivelane 관제실 http://${cfg.host}:${info.port} · 데이터 ${cfg.home}`);
 });

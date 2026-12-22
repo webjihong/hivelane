@@ -17,5 +17,6 @@
  * 12 = 역할 조립(StateSnapshot.roleCatalog · ProposalView.size/reason/risk · TeamView.compose_reason · TemplateRole.role/cap/note · Settings.maxTeamMembers)
  * 13 = 작업 종류·도중 확장(ProposalView.work_type/expand_team_id · TeamView.work_type)
  * 14 = 지금 상태 신호(PoActivity.phase · TeamView.busy_phase · AgentPhase)
+ * 15 = 조직 운영 시간(StateSnapshot.hoursByOrg · TeamView.hours)
  */
-export const API_VERSION = 14;
+export const API_VERSION = 15;

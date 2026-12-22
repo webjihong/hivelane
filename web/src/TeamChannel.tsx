@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { whenText } from './OpHours.tsx';
 import { PurgeBar, PurgeButton, PurgeScope } from './Purge.tsx';
 import { MsgActions, QuoteButton, QuoteKey, QuoteSelect, QuotedText, makeQuote, qAttrs } from './Quote.tsx';
 import { TeamProgress } from './Progress.tsx';
@@ -77,7 +78,7 @@ function Head({ tm, snap, detail }: { tm: TeamView; snap: StateSnapshot; detail:
       <div className="tc-acts">
         {prs.map((p) => <a key={p.url} className="tc-pr" href={`#prs/${p.project_id}:${p.number}`} title={p.title}>PR #{p.number}</a>)}
         {tm.state === 'running' && tm.lifetime === 'task' && <button className="btn" type="button" onClick={() => void call('pause', t('멈춤 요청을 보냈습니다'))}>{t('멈춤')}</button>}
-        {tm.state === 'paused' && <button className="btn primary" type="button" onClick={() => void call('resume', t('재개했습니다 · 15분 동안 자동 멈춤 안 함'))}>{t('재개')}</button>}
+        {tm.state === 'paused' && <button className="btn primary" type="button" onClick={() => void call('resume', t('재개했습니다 · 15분 동안 자동 멈춤 안 함'))}>{tm.hours?.closed ? t('이 팀만 지금 켜기') : t('재개')}</button>}
         {tm.state === 'failed' && <button className="btn primary" type="button" onClick={() => void call('retry', t('대기열에 다시 넣었습니다'))}>{t('다시 시작')}</button>}
         {tm.lifetime === 'task' && tm.state === 'waiting_human' && tm.question?.options.includes(t('업무팀 작업종료')) && <FinishTeamButton teamId={tm.id} label={t('업무팀 작업종료')} />}
         {tm.lifetime === 'task' && ['done', 'failed', 'archived'].includes(tm.state) && snap.access === 'local' && <ReopenButton teamId={tm.id} compact />}
@@ -93,6 +94,9 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
   const tm = snap.teams.find((x) => x.id === id) ?? d?.team ?? null;
   const bodyRef = useRef<HTMLDivElement>(null);
   const sb = useStickToBottom(bodyRef, !!tm);
+  // 운영 시간 밖에 보내는 지시: 시작 때 처리(기본) / 이 팀만 지금 켜기
+  const [when, setWhen] = useState<'start' | 'now'>('start');
+  useEffect(() => setWhen('start'), [id]);
   const msgs = d?.messages ?? [];
   const lastId = msgs.length ? msgs[msgs.length - 1]!.id : 0;
 
@@ -112,11 +116,18 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
   // 직속 팀은 질문을 걸어 두고도 상태가 「대기」라 상태 대신 질문 유무로 본다
   const asking = !!tm.question && ['waiting_human', 'idle', 'down', 'paused'].includes(tm.state);
   const approval = !!asking && isApproval(tm.question!.options);
+  const shut = !!tm.hours?.closed && tm.state !== 'running';
+  const start = whenText(snap.hoursByOrg?.[tm.org_id ?? 'o-default']?.nextStart);
+  const sent = (r: { result?: string } | undefined) => {
+    if (r?.result === 'queued') toast(shut ? t('받아 두었습니다 · {t} 운영 시작 때 처리', { t: start }) : t('받아 두었습니다 · 팀이 다시 돌면 반영'), 'info');
+    setWhen('start');
+  };
   const send = async (text: string) => {
-    if (asking) { const r = await act(() => api(`/api/teams/${encodeURIComponent(tm.id)}/answer`, 'POST', { text })); if (r === undefined) return false; await refreshState(); reload(); return true; }
-    const r = await act(() => api<{ result: 'delivered' | 'queued' }>(`/api/teams/${encodeURIComponent(tm.id)}/message`, 'POST', { text }));
+    const b = shut ? { text, when } : { text };
+    if (asking) { const r = await act(() => api<{ result?: string }>(`/api/teams/${encodeURIComponent(tm.id)}/answer`, 'POST', b)); if (r === undefined) return false; sent(r); await refreshState(); reload(); return true; }
+    const r = await act(() => api<{ result: 'delivered' | 'queued' }>(`/api/teams/${encodeURIComponent(tm.id)}/message`, 'POST', b));
     if (!r) return false;
-    if (r.result === 'queued') toast(t('받아 두었습니다 · 팀이 다시 돌면 반영'), 'info');
+    sent(r);
     sb.stickNow();
     reload();
     return true;
@@ -154,6 +165,13 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
             {tm.question!.options.length > 0 && (
               <div className="tc-ask-o">{tm.question!.options.map((o, i) => <button key={o} type="button" className={`btn${i === 0 ? ' primary' : ''}`} onClick={() => void send(o)}>{o}</button>)}</div>
             )}
+          </div>
+        )}
+        {shut && !finished && (
+          <div className="oh-when" role="group" aria-label={t('운영 시간 밖에 보내는 방식')}>
+            <span>🌙 {t('운영 시간 밖 · 다음 시작 {t}', { t: start })}{tm.hours!.deferred ? ` · ${t('받아 둔 것 {n}건', { n: tm.hours!.deferred })}` : ''}</span>
+            <button type="button" className={`btn${when === 'start' ? ' on' : ''}`} aria-pressed={when === 'start'} onClick={() => setWhen('start')}>{t('시작 때 처리')}</button>
+            <button type="button" className={`btn${when === 'now' ? ' on' : ''}`} aria-pressed={when === 'now'} title={t('이 팀만 켜서 이 일을 하고, 끝나면 다시 쉽니다')} onClick={() => setWhen('now')}>{t('이 팀만 지금 켜기')}</button>
           </div>
         )}
         {!finished ? (
