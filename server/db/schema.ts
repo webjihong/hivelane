@@ -684,4 +684,10 @@ CREATE INDEX idx_team_waits_dep ON team_waits(dep_team_id, status);
 ALTER TABLE proposals ADD COLUMN after_teams TEXT;
 `,
   },
+  {
+    // 나누기 정책: 제안의 나눔 판단
+    id: 21,
+    name: 'proposal_split',
+    sql: `ALTER TABLE proposals ADD COLUMN split TEXT;`,
+  },
 ];

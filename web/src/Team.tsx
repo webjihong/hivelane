@@ -8,6 +8,7 @@ import { PrRow } from './Prs.tsx';
 import { WaitLines } from './Progress.tsx';
 import { onWait } from './chan.ts';
 import { MembersEditor } from './Members.tsx';
+import { SplitLine } from './Split.tsx';
 import { act, api, clock, debounce, go, onLive, openAgent, refreshState, toast, useBox } from './store.ts';
 import { t } from './i18n.ts';
 import { WORK_TYPE_LABEL } from '../../shared/roles.ts';
@@ -225,6 +226,7 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
           {tm.work_type && <span className="muted small">· {t('작업 종류')}: {t(WORK_TYPE_LABEL[tm.work_type])}</span>}
           {tm.compose_reason && <span className="muted small">· {t('이유')}: {tm.compose_reason}</span>}
         </div>
+        <SplitLine s={tm.split} />
         <div className="row meta-row">
           {tm.branch && <span className="mono muted">{tm.branch}</span>}
           <span className="muted"><Cost usd={tm.cost_usd} />{tm.budget_usd != null && costShown() ? t(' / 상한 {amount}', { amount: money(tm.budget_usd) }) : ''}</span>

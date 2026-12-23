@@ -146,6 +146,7 @@ const hours = new OpHours({ store, orch, notifier });
 let prList: () => PrView[] = () => [];
 const waits = new TeamWaits({ store, orch, prs: () => prList(), lookup: ghLookup(store) });
 const engine = new Engine({ store, orch, slots, sampler: realSampler(), notifier, hours, waits });
+orch.room = () => ({ zone: engine.last.zone, cpu: engine.last.cpu, mem: engine.last.mem });
 const gitClean = new GitCleanWatcher({ cfg, store, orch, onChange: () => bus.emitEvent({ type: 'state', reason: 'git-clean' }) });
 // 재시작을 기다리던 조직 간 회신에 「반영됨」 보내기
 try { flushPendingDeploys(store, runningSha); } catch (e) { log.warn('반영됨 회신 실패', e); }

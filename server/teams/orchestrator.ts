@@ -28,6 +28,8 @@ import type { AccountManager } from '../accounts.ts';
 import { isSolo, type MemberPick, type Priority, type Project, type TemplateRole, type ToolPreset } from '../../shared/types.ts';
 import { compositionLabel, picksExact, planChanges, planMembers, roleOf, type MemberPlan } from '../../shared/roles.ts';
 import { assemble, checkTeam, listRoles } from './roles.ts';
+import { laneGuard, setLanes, settleSplit, splitCfg, splitPmNote, splitWork, type Room } from '../split.ts';
+import type { SplitView } from '../../shared/split.ts';
 
 /**
  * PM 도 고칠 수 있나: 쓰기 팀원이 있는 팀이면 PM 에게도 같은 쓰기 도구를 준다(작은 일은 PM 이 직접 고침 — 넘김·재탐색 비용 줄이기).
@@ -117,6 +119,8 @@ export class Orchestrator {
   private live = new Map<string, Live>();
   hours: HoursGate | null = null;
   waits: WaitGate | null = null;
+  /** 지금 맥 자원(엔진이 채운다) — 나누기 정책이 여유 없을 때 늘리지 않게 */
+  room: (() => Room) | null = null;
   private isClosed(teamId: string): boolean { return !!this.hours?.closed(teamId); }
   constructor(private deps: { cfg: AppConfig; store: Store; runner: TurnRunner; slots: HeavySlots; notifier: Notifier; accounts?: AccountManager; imageGen?: ImageGen; selfRepo?: SelfRepo | null; mcp?: { reg: McpRegistry; approvals: McpApprovals }; permitVisibility?: VisibilityFn }) {}
 
@@ -163,7 +167,8 @@ export class Orchestrator {
     this.createAgents(team, roles, store.getProject(projectId), false, '');
     store.updateProposal(proposalId, { status: 'approved', task_id: task.id, roles, priority, project_id: projectId, budget_usd: budget });
     moveProposalLink(store, proposalId, team.id); // 다른 조직 요청으로 만든 제안이면 그 팀에 「요청 원 조직」을 잇는다
-    if (p.reason || p.size || p.work_type) store.setKv(`compose:${team.id}`, { reason: p.reason ?? null, size: p.size ?? null, work_type: p.work_type ?? null });
+    const split = settleSplit(store, p.split, roles);
+    if (p.reason || p.size || p.work_type || split) store.setKv(`compose:${team.id}`, { reason: p.reason ?? null, size: p.size ?? null, work_type: p.work_type ?? null, ...(split ? { split } : {}) });
     store.addMessage({ team_id: team.id, from_label: 'PO', to_label: 'PM', kind: 'instruction', body: p.brief });
     store.addDecision(team.id, 'user', 'approve', st('팀 구성 승인 · {roles}', { roles: roles.map((r) => `${r.name}(${r.model}${r.mode === 'session' && r.key !== 'pm' ? st('·독립') : ''})`).join(', ') }));
     // 제안에 적힌 선행 조건: 그것이 풀릴 때까지 시작하지 않는다
@@ -782,6 +787,7 @@ export class Orchestrator {
           this.teamDone(after, asker.from, false, { title: st('{name} 답변', { name: after.name }), body: truncate(res.text.trim(), 300), level: 'good', url: `/#team-${teamId}`, tag: `ans-${teamId}`, scope: `team:${teamId}` });
         }
         store.addSummary({ team_id: teamId, agent_id: pm.id, stage: '보고', body: truncate(res.text.trim() || st('(내용 없음)'), 4000) });
+        setLanes(store, teamId, null);
         endJob(store, after, 'done');
         return;
       }
@@ -822,6 +828,11 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
 `;
   }
 
+  /** 나누기 정책: 갈래를 정한 팀에서 팀원이 남의 파일을 고치지 못하게 한다(fixed = 독립 세션 팀원의 역할) */
+  private laneGuardFor(team: TeamRow, wt: string, fixed?: string): NonNullable<TurnSpec['laneGuard']> {
+    return (role, path, command) => laneGuard(this.deps.store, team.id, fixed ?? role ?? 'pm', path, wt, command);
+  }
+
   private pmSpec(team: TeamRow, pmIn: AgentRow, prompt: string, resume: string | null): TurnSpec {
     const { store, cfg } = this.deps;
     this.refreshPrompts(team);
@@ -844,9 +855,11 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const readAll = team.lifetime === 'standing' && !project ? store.listProjects() : [];
     const readNote = readAll.length ? `\n\n## 읽을 수 있는 프로젝트(읽기 전용)\n${readAll.map((p) => `- ${p.name}: ${p.path}`).join('\n')}` : '';
     const env = this.envFor(team, project);
+    const split = splitCfg(store, team.org_id).on;
     return {
-      agent: pm, team, prompt, cwd: wt, systemAppend: pm.system_prompt + readNote + env.note + (image ? IMAGE_NOTE : ''),
-      allowedTools: [...new Set([...(isSolo(roles) ? soloTools(roles[0]?.cap) : pmWrites(roles, env.envMine) ? [...presetTools('write'), 'Agent'] : presetTools('pm')), ...granted]), ...teamToolNames(sessionRoles.length > 0, readable, !!env.approval, image)],
+      agent: pm, team, prompt, cwd: wt, systemAppend: pm.system_prompt + readNote + env.note + (image ? IMAGE_NOTE : '') + (split ? splitPmNote(splitCfg(store, team.org_id), roles, store.getKv<{ split?: SplitView | null } | null>(`compose:${team.id}`, null)?.split) : ''),
+      ...(split ? { laneGuard: this.laneGuardFor(team, wt) } : {}),
+      allowedTools: [...new Set([...(isSolo(roles) ? soloTools(roles[0]?.cap) : pmWrites(roles, env.envMine) ? [...presetTools('write'), 'Agent'] : presetTools('pm')), ...granted]), ...teamToolNames(sessionRoles.length > 0, readable, !!env.approval, image, split && !isSolo(roles))],
       additionalDirectories: [...(project?.memory_paths ?? []), ...readAll.map((p) => p.path), cfg.uploadsDir],
       writableRoots: [wt, ...env.extraWritable],
       heavyPatterns: project?.heavy_patterns ?? [],
@@ -855,7 +868,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       userMcp: env.userMcp,
       approval: env.approval,
       superRelaxed: env.superRelaxed,
-      mcpServers: { hivelane: teamMcpServer(impl, { sessionRoles: sessionRoles.map((r) => ({ key: r.key, name: r.name })), readableTeams: readable, approval: !!env.approval, image }) },
+      mcpServers: { hivelane: teamMcpServer(impl, { sessionRoles: sessionRoles.map((r) => ({ key: r.key, name: r.name })), readableTeams: readable, approval: !!env.approval, image, split: split && !isSolo(roles) }) },
       toolsImpl: impl,
       subagents,
       resume,
@@ -916,6 +929,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       report: (status, summary) => { l.reported = { status, summary }; return '보고를 받았다. 턴을 끝내라.'; },
       delegate: (roleKey, instruction) => this.delegate(teamId, roleKey, instruction),
       readTeamRecords: (otherId, q) => this.readTeamRecords(teamId, otherId, q),
+      splitWork: (a) => splitWork(store, teamId, this.rolesOf(teamId), a, this.room?.()),
       waitForTeam: (a) => {
         if (!this.waits) return '이 기능을 쓸 수 없다.';
         if (a.cancel) { const n = this.waits.cancel(teamId, null, 'PM'); return n ? `기다림 ${n}개를 취소했다. 이어서 진행해라.` : '기다리는 것이 없다.'; }
@@ -974,6 +988,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
         resume, env: bound?.env, priority: team.priority, standing: team.lifetime === 'standing', label: role.name,
         maxBudgetUsd: team.budget_usd ? Math.max(0.5, team.budget_usd - (store.getTeam(teamId)?.cost_usd ?? 0)) + store.sessionCostOf(agent.id, resume) : null,
         provider, toolPreset: role.tools,
+        ...(splitCfg(store, team.org_id).on ? { laneGuard: this.laneGuardFor(team, wt, roleKey) } : {}),
       });
       const turn = (resume: string | null, h: TurnHandle) => this.deps.runner.runTurn(specOf(resume), h);
       const ext = provider === 'claude' ? await this.external(team, roleKey, bound?.account.id) : null;
@@ -1029,6 +1044,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const { store } = this.deps;
     const team = store.getTeam(teamId)!;
     this.revokeGrants(teamId);
+    setLanes(store, teamId, null);
     endJob(store, team, r.status);
     store.addSummary({ team_id: teamId, stage: '최종', body: r.summary });
     // 보고 받는 쪽: 이번 일을 시킨 쪽(사용자가 직접 지시했으면 사용자, 아니면 총괄)

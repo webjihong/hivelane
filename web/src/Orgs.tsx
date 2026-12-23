@@ -3,6 +3,7 @@
  * 조직마다 총괄·직속 팀·업무 팀·기억이 따로이고, 자원 엔진·AI 계정·알림 채널·터미널은 공통이다.
  */
 import { HoursCard, whenText } from './OpHours.tsx';
+import { SplitCard } from './Split.tsx';
 import { useEffect, useState } from 'react';
 import { leadQuiet } from './chan.ts';
 import { Bar, slowest } from './Progress.tsx';
@@ -170,6 +171,7 @@ function OrgEditor({ o, ro, snap }: { o: OrgView; ro: boolean; snap: StateSnapsh
         </span></div>
       <SuperCard o={o} s={snap.superByOrg?.[o.id]} ro={ro} />
       <PermitLog orgId={o.id} />
+      <SplitCard o={o} v={snap.splitByOrg?.[o.id]} ro={ro} />
       <HoursCard o={o} v={snap.hoursByOrg?.[o.id]} teams={snap.teams.filter((tm) => (tm.org_id ?? 'o-default') === o.id)} ro={ro} />
       <label className="org-brief">{t('총괄 지시서(이 조직)')}<small className="muted">{t('이 조직 총괄이 늘 지킬 것 · 기획 문서 경로 등')}</small>
         <textarea rows={4} disabled={ro} value={f.po_brief} onChange={(e) => setF({ ...f, po_brief: e.target.value })} onBlur={blur('po_brief')} /></label>

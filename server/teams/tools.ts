@@ -22,6 +22,8 @@ export interface TeamTools {
   requestExpand?(reason: string, members: { role: string; count?: number }[]): string;
   /** 다른 팀의 완료·PR 병합을 기다린다(사람을 부르지 않음 · 풀리면 플랫폼이 이어서 깨움) */
   waitForTeam?(a: { team?: string; until?: 'done' | 'pr_merged'; pr?: number; reason?: string; cancel?: boolean }): string;
+  /** 나누기 정책: 갈래마다 고칠 파일을 정하거나 나누지 않는 이유를 남긴다(정책을 켠 조직의 PM 만) */
+  splitWork?(a: { reason: string; lanes?: { role_key: string; name: string; files: string[] }[]; shared?: string[] }): Promise<string>;
   /** 이미지 생성(Codex) — 켜진 팀만 */
   imageGenerate?(req: ImageRequest, by: string): Promise<string>;
 }
@@ -64,7 +66,7 @@ export function imageMcpServer(gen: (req: ImageRequest) => Promise<string>) {
 export const EXPAND_TOOL_DESC = '일이 생각보다 커졌을 때(새 기능 규모·여러 영역·설계 결정 필요·검증이 따로 필요) 총괄에게 팀 확장을 요청한다. 승인되면 같은 팀·같은 작업 폴더에 PM·QA 등이 붙고, 지금까지의 작업과 맥락은 PM(지금 이 세션)이 이어받는다. 호출한 뒤 지금 단계를 정리하고 턴을 끝내라.';
 
 /** PM 세션에 붙이는 인프로세스 MCP 서버(이름 hivelane). */
-export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: string; name: string }[]; readableTeams: boolean; approval?: boolean; image?: boolean }) {
+export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: string; name: string }[]; readableTeams: boolean; approval?: boolean; image?: boolean; split?: boolean }) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- SDK 가 도구 배열을 any 스키마로 받는다
   const tools: SdkMcpToolDefinition<any>[] = [
     T('set_plan', '할 일 목록(완료 기준 포함)과 단계별 AI 예상 분을 정한다. 기존 목록을 바꾼다. 모든 단계에 AI 예상 분이 있어야 한다(est_min 또는 할 일 글의 「~N분」, 없으면 거절). 예상은 사람 작업일이 아니라 AI 가 실제로 일하는 분이다.', {
@@ -89,6 +91,13 @@ export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: stri
       status: z.enum(['done', 'failed']), summary: z.string().min(5).describe('바뀐 파일, 검증 결과, 사람이 확인할 점'),
     }, async (a) => text(impl.report(a.status, a.summary))),
   ];
+  if (opts.split && impl.splitWork) {
+    tools.push(T('split_work', '나누기 정책: 구현을 맡기기 전에 갈래를 정한다. lanes 를 주면(둘 이상) 팀원마다 자기 갈래 파일만 고칠 수 있게 되고, 진행 중인 다른 팀과 겹치는지도 확인한다. lanes 없이 부르면 나누지 않는 이유를 남기거나 정해 둔 갈래를 푼다', {
+      reason: z.string().min(3).max(500).describe('나누는(나누지 않는) 이유 한두 문장'),
+      lanes: z.array(z.object({ role_key: z.string().describe('맡을 팀원 키(dev, dev2 …)'), name: z.string().min(1).max(60), files: z.array(z.string().min(1).max(300)).min(1).max(60).describe('이 갈래가 고칠 파일·폴더(작업 폴더 기준 상대 경로)') })).max(5).optional(),
+      shared: z.array(z.string().min(1).max(300)).max(40).optional().describe('여러 갈래가 함께 쓰는 파일(공용 타입·마이그레이션·번역·패키지) — PM 만 고친다'),
+    }, async (a) => text(await impl.splitWork!(a))));
+  }
   if (impl.waitForTeam) {
     tools.push(T('wait_for_team', '다른 팀이 끝나거나 PR 이 병합되어야 이어서 할 수 있을 때 기다림을 등록한다. 사람에게 묻거나(ask_human) sleep·폴링하지 말고 이것을 쓴다. 등록한 뒤 지금 할 수 있는 일을 마저 하고 report 없이 턴을 끝내면, 조건이 풀릴 때 알려 주고 이어서 진행한다.', {
       team: z.string().max(200).optional().describe('기다릴 팀 id(tm-…) 또는 이름. PR 번호만 알면 비워도 된다'),
@@ -117,11 +126,12 @@ export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: stri
 
 export const IMAGE_TOOL_NAME = 'mcp__hivelane__image_generate';
 
-export function teamToolNames(sessionRoles: boolean, readable: boolean, approval = false, image = false): string[] {
+export function teamToolNames(sessionRoles: boolean, readable: boolean, approval = false, image = false, split = false): string[] {
   const n = ['set_plan', 'report_progress', 'check_item', 'set_stage', 'ask_human', 'request_tools', 'report', 'wait_for_team', 'request_expand'];
   if (sessionRoles) n.push('delegate');
   if (readable) n.push('read_team_records');
   if (approval) n.push('request_approval');
   if (image) n.push('image_generate');
+  if (split) n.push('split_work');
   return n.map((x) => `mcp__hivelane__${x}`);
 }

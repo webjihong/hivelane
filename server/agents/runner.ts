@@ -7,7 +7,7 @@ import {
 import { logger } from '../log.ts';
 import type { AgentRow, Store, TeamRow } from '../store.ts';
 import { matchesAny, truncate } from '../util.ts';
-import { checkBash, checkWritePath, describeTool, isHeavy, WRITE_TOOLS } from './guard.ts';
+import { checkBash, checkWritePath, describeTool, isHeavy, writeTarget, WRITE_TOOLS } from './guard.ts';
 import type { HeavySlots } from '../po/slots.ts';
 import type { Priority, Provider, ToolPreset } from '../../shared/types.ts';
 import { agentPhase, setPhase } from './phase.ts';
@@ -90,6 +90,8 @@ export interface TurnSpec {
   claudeArtifacts?: boolean;
   /** 사람 승인 뒤에만 실행하는 명령 패턴과 승인된 명령 확인(한 번 쓰면 소진) */
   approval?: { patterns: string[]; take(command: string): boolean };
+  /** 나누기 정책: 팀원(role · 메인은 null)이 그 파일을 쓰거나 git 을 써도 되는지 — 안 되면 이유 */
+  laneGuard?: (role: string | null, path: string | null, command?: string) => string | null;
   resume?: string | null;
   /** 이 턴에 claude 에 더 붙일 환경 변수(계정별 로그인 폴더 CLAUDE_CONFIG_DIR 등) */
   env?: Record<string, string>;
@@ -261,12 +263,16 @@ export class AgentRunner {
       if (tool in WRITE_TOOLS) {
         const r = checkWritePath(tool, input.tool_input, input.cwd || spec.cwd, writable);
         if (r) return deny(r);
+        const lane = spec.laneGuard?.((input as { agent_type?: string }).agent_type ?? null, writeTarget(tool, input.tool_input, input.cwd || spec.cwd));
+        if (lane) return deny(lane);
       }
       let extra: string | null = null;
       if (tool === 'Bash') {
         const cmd = String((input.tool_input as { command?: unknown })?.command ?? '');
         const r = checkBash(cmd, input.cwd || spec.cwd, writable, spec.blockedPatterns ?? []);
         if (r) return deny(r);
+        const lane = spec.laneGuard?.((input as { agent_type?: string }).agent_type ?? null, null, cmd);
+        if (lane) return deny(lane);
         if (spec.superRelaxed && matchesAny(cmd, spec.superRelaxed.patterns)) spec.superRelaxed.log(cmd);
         const needs = spec.approval?.patterns.find((p) => { try { return new RegExp(p).test(cmd); } catch { return false; } });
         if (needs) {

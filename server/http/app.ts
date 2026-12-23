@@ -1,5 +1,7 @@
 import { HHMM } from '../../shared/opHours.ts';
 import type { OpHours } from '../opHours.ts';
+import { setSplitCfg, splitCfg } from '../split.ts';
+import { SPLIT_WAYS_MAX, SPLIT_WAYS_MIN } from '../../shared/split.ts';
 import { API_VERSION } from '../../shared/apiVersion.ts';
 import { localClaudeBin } from '../mcp/claudeai.ts';
 import { bins } from '../binaries.ts';
@@ -164,7 +166,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.get('/api/state', (c) => {
     const snap: StateSnapshot = {
       api: API_VERSION, version: VERSION, update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings: store.getSettings(), resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(), roleCatalog: listRoles(store),
-      teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id), hours: d.hours?.teamView(t.id) ?? null })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id), activity: po.activityOf(o.id), queue: po.queueOf(o.id), watches: po.watchesOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, mcpApprovals: [...(d.mcp?.approvals.list() ?? []), ...(d.termRun?.list() ?? [])], hoursByOrg: d.hours ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.hours!.view(o.id)])) : undefined, superByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, superView(store, o.id)])), acctUsage: d.accounts?.usageSnap(store.listOrgs(), snapshotTeams(store.listTeams()).map((t) => ({ id: t.id, account: orch.rolesOf(t.id).find((r) => r.key === 'pm')?.account }))), vapidPublicKey: notifier.vapidPublicKey(), binaries: bins()?.status(),
+      teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id), hours: d.hours?.teamView(t.id) ?? null })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id), activity: po.activityOf(o.id), queue: po.queueOf(o.id), watches: po.watchesOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, mcpApprovals: [...(d.mcp?.approvals.list() ?? []), ...(d.termRun?.list() ?? [])], hoursByOrg: d.hours ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.hours!.view(o.id)])) : undefined, splitByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, splitCfg(store, o.id)])), superByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, superView(store, o.id)])), acctUsage: d.accounts?.usageSnap(store.listOrgs(), snapshotTeams(store.listTeams()).map((t) => ({ id: t.id, account: orch.rolesOf(t.id).find((r) => r.key === 'pm')?.account }))), vapidPublicKey: notifier.vapidPublicKey(), binaries: bins()?.status(),
     };
     return c.json(snap);
   });
@@ -749,6 +751,13 @@ export function createApp(d: AppDeps): Hono<Env> {
     if (next.start === next.end) throw new HttpError(400, st('시작과 끝 시각이 같습니다'));
     h.setCfg(id, { ...b, ...(b.days ? { days: [...new Set(b.days)].sort() } : {}) });
     return c.json(h.view(id));
+  });
+  // 나누기 정책(기본 끔): 맥에서만
+  app.put('/api/orgs/:id/split', async (c) => {
+    localOnly(c);
+    const id = c.req.param('id');
+    if (!store.getOrg(id)) throw new HttpError(404, st('조직이 없습니다'));
+    return c.json(setSplitCfg(store, id, await body(c, z.object({ on: z.boolean(), maxWays: z.number().int().min(SPLIT_WAYS_MIN).max(SPLIT_WAYS_MAX) }).partial())));
   });
   app.post('/api/orgs/:id/hours/override', async (c) => {
     const id = c.req.param('id');

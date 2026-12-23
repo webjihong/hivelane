@@ -33,6 +33,12 @@ function expand(p: string, cwd: string): string {
   return isAbsolute(home) ? normalize(home) : resolve(cwd, home);
 }
 
+/** 쓰기 도구가 고칠 파일의 실제 경로(심볼릭 링크를 푼 것) */
+export function writeTarget(tool: string, input: unknown, cwd: string): string | null {
+  const raw = (input as Record<string, unknown> | null)?.[WRITE_TOOLS[tool] ?? ''];
+  return typeof raw === 'string' && raw ? real(expand(raw, cwd)) : null;
+}
+
 /** 쓰기 도구의 대상이 허용 루트 밖이면 거부 사유를 돌려준다. */
 export function checkWritePath(tool: string, input: unknown, cwd: string, writableRoots: string[]): string | null {
   const key = WRITE_TOOLS[tool];

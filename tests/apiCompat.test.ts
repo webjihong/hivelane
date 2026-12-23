@@ -44,6 +44,11 @@ describe('새 화면 × 옛 서버 데이터', () => {
     expect(W.sideNote(base as never, 0)).toMatchObject({ cls: 't-pause' });
     expect(W.dotOf(base as never)).toBe('pause');
   });
+  it('나누기 정책: 옛 서버(split 없음)·엉뚱한 값이면 그리지 않는다', async () => {
+    const { SplitLine, SplitCard } = await import('../web/src/Split.tsx');
+    for (const v of [undefined, null, 'x', {}]) expect(renderToString(createElement(SplitLine, { s: v as never }))).toBe('');
+    expect(renderToString(createElement(SplitCard, { o: { id: 'o' } as never, v: undefined, ro: false }))).toBe('');
+  });
   it('정규화: 옛 모양 → 빈 steps, 서버 버전이 없으면 재시작 필요', () => {
     expect(C.normActivity(OLD_PO_ACTIVITY)).toMatchObject({ steps: [], total: 0, step: 'hivelane: archive_team' });
     expect(C.normSteps([{ tool: 'Bash', at: 'x' }, { tool: 1 }])).toHaveLength(1);

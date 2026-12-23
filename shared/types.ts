@@ -1,6 +1,7 @@
 /** 서버와 화면이 함께 쓰는 타입. */
 
 import type { OpHoursView } from './opHours.ts';
+import type { SplitCfg, SplitView } from './split.ts';
 export type Priority = 'urgent' | 'normal' | 'low';
 /** 언어: 화면은 기기마다(web/src/i18n.ts), AI 답변·알림·서버 글은 settings.lang */
 export type Lang = 'ko' | 'en';
@@ -289,6 +290,8 @@ export interface TeamView {
   busy_phase?: AgentPhase | null;
   /** 팀 구성 이유(총괄이 역할을 조립할 때 쓴 것) */
   compose_reason?: string | null;
+  /** 나눔 판단(조직 나누기 정책을 켰을 때만) */
+  split?: SplitView | null;
   /** 작업 종류 */
   work_type?: import('./roles.ts').WorkType | null;
   /** 작업 중 변경: worktree 의 커밋 안 한 변경 수(git status · 1분마다) — 「바뀐 파일」이 0이어도 일하는 중임을 보인다 */
@@ -339,6 +342,8 @@ export interface ProposalView {
   risk?: string[];
   /** 선행 조건(다른 팀이 끝난 뒤 시작) */
   after?: ProposalWait[] | null;
+  /** 나눔 판단(조직 나누기 정책을 켰을 때만) */
+  split?: SplitView | null;
   /** 작업 종류(ui·simple·modify → 1인 / major·new → 다인) */
   work_type?: import('./roles.ts').WorkType | null;
   /** 도중 확장 카드: 이 팀에 역할을 더한다(새 팀을 만들지 않음) */
@@ -712,6 +717,8 @@ export interface StateSnapshot {
   /** 조직별 슈퍼 권한(켜져 있을 때만) */
   /** 조직 운영 시간(설정·지금 상태·다음 시작) */
   hoursByOrg?: Record<string, OpHoursView>;
+  /** 조직별 나누기 정책 */
+  splitByOrg?: Record<string, SplitCfg>;
   superByOrg?: Record<string, { on: boolean; until: string | null; safeSecrets: boolean; safeDestructive: boolean; by: string; at: string; autoProdTerminal?: boolean; warnSoon?: boolean } | null>;
   vapidPublicKey: string | null;
   /** AI 실행 파일(맥 앱은 내려받아 씀 · 없으면 옛 서버) */

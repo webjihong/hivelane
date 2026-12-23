@@ -20,5 +20,6 @@
  * 15 = 조직 운영 시간(StateSnapshot.hoursByOrg · TeamView.hours)
  * 16 = 직속 팀 구성 바꾸기(TeamView.members/members_pending · TeamDetail.former)
  * 17 = 다른 팀 기다림(TeamView.waiting_on · ProposalView.after · pause_kind deps)
+ * 18 = 나누기 정책(StateSnapshot.splitByOrg · ProposalView.split · TeamView.split)
  */
-export const API_VERSION = 17;
+export const API_VERSION = 18;

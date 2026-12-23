@@ -27,6 +27,8 @@ import { readPatch } from '../projects/archive.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG, pickTemplate, sizeOf } from '../store.ts';
 import { assemble, checkTeam, compositionStats, listRoles, maxMembers, riskAreas, workTypeStats } from '../teams/roles.ts';
 import { compositionLabel, defaultPicks, isVerify, picksExact, typeMismatch, WORK_TYPE_LABEL, type WorkType } from '../../shared/roles.ts';
+import { clashes, clashText, freeTeams, prepareSplit, roomBlock, splitCfg, splitPoNote, workItems, type SplitInput } from '../split.ts';
+import type { SplitView } from '../../shared/split.ts';
 import { poPermitsOn } from '../teams/superPerm.ts';
 import { linkProposal, linkTeam, unlinkTeam, type XorgLink } from '../xorg.ts';
 import { clearFallback, leadNotify } from '../notify/route.ts';
@@ -75,7 +77,11 @@ export interface PoTools {
   listRoles(text?: string): string;
   /** 도중 확장: 1인 팀에 PM·QA 등을 더한다(총괄 권한 판단이 켜져 있으면 바로, 아니면 사용자 확장 카드) */
   expandTeam(teamId: string, members: MemberPick[], reason: string): string;
-  proposeTeam(p: { project: string | null; title: string; instruction: string; brief: string; template_id?: string | null; size?: TeamSize; work_type?: WorkType; ui_heavy?: boolean; members?: MemberPick[]; reason?: string; after?: { team_id?: string; proposal_id?: string; until?: WaitCond; pr?: number; note?: string }[]; roles?: TemplateRole[]; priority: Priority; budget_usd?: number | null; note?: string }): string;
+  proposeTeam(p: { project: string | null; title: string; instruction: string; brief: string; template_id?: string | null; size?: TeamSize; work_type?: WorkType; ui_heavy?: boolean; members?: MemberPick[]; reason?: string; after?: { team_id?: string; proposal_id?: string; until?: WaitCond; pr?: number; note?: string }[]; roles?: TemplateRole[]; priority: Priority; budget_usd?: number | null; note?: string; split?: SplitView }): string;
+  /** 나누기 정책이 켜진 조직의 제안: 판단을 확인한 뒤 제안한다(꺼져 있으면 proposeTeam 그대로) */
+  proposeSplit(p: Omit<Parameters<PoTools['proposeTeam']>[0], 'split'> & { split?: SplitInput }): Promise<string>;
+  /** 고칠 파일이 진행 중인 팀·승인 전 제안과 겹치는지 */
+  checkOverlap(project: string | null, files: string[]): Promise<string>;
   systemStatus(): Promise<string>;
   learn(k: { kind: 'skill' | 'note'; name: string; when_to_use?: string; body: string; source?: string }): string; recall(name: string): string; forget(name: string): string;
   createStanding(p: { name: string; project: string | null; template_id?: string | null; work_type?: WorkType; members?: MemberPick[]; brief: string; roles?: TemplateRole[]; check_command?: string | null; check_interval_sec?: number | null }): string;
@@ -307,8 +313,9 @@ export class PoAgent {
     const prompt = parts.join('\n\n');
     const org = this.org();
     const orgs = store.listOrgs();
+    const splitNote = splitPoNote(splitCfg(store, this.orgId));
     const orgNote = orgs.length > 1 ? `\n\n## 조직\n너는 조직 「${org?.name ?? ''}」의 총괄이다. 이 조직의 프로젝트·팀·기록·기억만 다룬다. 다른 조직(${orgs.filter((o) => o.id !== this.orgId).map((o) => o.name).join(', ')})의 일은 모르고 다루지 않는다. 사용자가 다른 조직 총괄에게 전하라고 명시했을 때만 forward_to_org 를 쓴다. 기록 검색은 기본으로 이 조직 범위이고, 사용자가 「전체에서」 찾으라고 하면 scope: all 을 쓴다.` : '';
-    const prompted = poPrompt(projects, store.listKnowledge(this.orgId)) + orgNote + (org?.po_brief?.trim() ? `\n\n## 총괄 지시서(이 조직)\n${org.po_brief.trim()}` : '');
+    const prompted = poPrompt(projects, store.listKnowledge(this.orgId)) + orgNote + splitNote + (org?.po_brief?.trim() ? `\n\n## 총괄 지시서(이 조직)\n${org.po_brief.trim()}` : '');
     if (agent.system_prompt !== prompted) store.updateAgent(agent.id, { system_prompt: prompted });
     const impl = this.tools();
     this.userTurn = userTexts.length > 0;
@@ -332,9 +339,9 @@ export class PoAgent {
         agent: store.poAgent(this.orgId)!, team: null, prompt: resume ? prompt : this.bootstrap() + prompt, cwd: this.workDir(), systemAppend: prompted + extNote,
         ...(ext?.artifacts ? { claudeArtifacts: true } : {}),
         ...(ext && hasExt ? { mcpGate: (tool: string, input: unknown, signal: AbortSignal) => this.gateExternal(ext, tool, input, signal), ...(ext.after ? { mcpAfter: ext.after } : {}) } : {}),
-        allowedTools: ['Read', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', ...PO_TOOL_NAMES, ...(ext?.allowed ?? [])], additionalDirectories: [...projects.map((p) => p.path), cfg.uploadsDir], writableRoots: [this.workDir()],
+        allowedTools: ['Read', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', ...PO_TOOL_NAMES, ...(splitCfg(store, this.orgId).on ? ['mcp__hivelane__check_overlap'] : []), ...(ext?.allowed ?? [])], additionalDirectories: [...projects.map((p) => p.path), cfg.uploadsDir], writableRoots: [this.workDir()],
         blockedPatterns: [...PO_GIT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY,
-        mcpServers: { hivelane: poMcpServer(impl), ...(ext?.servers ?? {}) }, toolsImpl: impl, settingSources: [], resume, env: bound?.env, label: 'PO', priority: 'urgent', standing: true,
+        mcpServers: { hivelane: poMcpServer(impl, { split: splitCfg(store, this.orgId).on }), ...(ext?.servers ?? {}) }, toolsImpl: impl, settingSources: [], resume, env: bound?.env, label: 'PO', priority: 'urgent', standing: true,
         // 「지금 작업에 반영」: 다음 도구 경계에 사용자 직접 지시로 끼워 전달
         injectContext: () => {
           const xs = this.queue.takeInject();
@@ -568,6 +575,29 @@ ${chat}
         const hits = await search.search(q, { projectId: projectId(project), limit: 15, orgId: wide(scope) ? null : org });
         return hits.map((h) => `- [${h.source_type}/${h.via}] 팀 ${h.team_id ?? '-'} · ${h.created_at}: ${truncate(h.text, 300)}`).join('\n') || '검색 결과가 없다.';
       },
+      checkOverlap: async (project, files) => {
+        const mine = store.listProjects(org);
+        const pid = projectId(project) ?? (mine.length === 1 ? mine[0]!.id : null);
+        if (!pid) return '프로젝트를 찾을 수 없다.';
+        const items = await workItems(store, pid);
+        const cs = clashes(files, items);
+        const f = freeTeams(store);
+        const part = (k: string, head: string) => { const xs = cs.filter((c) => c.item.kind === k); return xs.length ? [`${head}\n${clashText(xs)}`] : []; };
+        return [cs.length ? null : `겹치는 것이 없다(확인한 진행 중 일 ${items.length}개).`,
+          ...part('live', '## 진행 중인 팀과 겹침 — 순서를 두거나(after) 나누지 않는다'), ...part('planned', '## 승인 전 제안과 겹침 — 순서를 두거나(after 의 proposal_id) 합친다'), ...part('resting', '## 일은 끝났거나 쉬지만 병합 안 된 변경이 남은 팀 — 병합 순서에 주의'),
+          `자원: ${roomBlock(orch.room?.()) ?? '여유 있음'} · 새 팀 자리 ${f.free}개(상한 ${f.cap})`].filter(Boolean).join('\n\n');
+      },
+      proposeSplit: async (p) => {
+        const { split, ...rest } = p;
+        if (!splitCfg(store, org).on) return this.tools().proposeTeam(rest);
+        const mine = store.listProjects(org);
+        const r = await prepareSplit(store, { org, projectId: projectId(p.project) ?? (mine.length === 1 ? mine[0]!.id : null), workType: p.work_type, size: p.size, members: p.members, after: (p.after ?? []).map((w) => ({ team_id: w.team_id, proposal_id: w.proposal_id, cond: w.until ?? 'done', name: '' })), split, room: orch.room?.(), risk: riskAreas(`${p.title}\n${p.instruction}\n${p.brief}`) });
+        if ('error' in r) return `제안하지 않았다(나누기 정책): ${r.error}`;
+        const out = this.tools().proposeTeam({ ...rest, ...(r.members ? { members: r.members } : {}), reason: p.reason?.trim() || r.split.reason, split: r.split });
+        if (out.startsWith('제안하지 않았다')) return out;
+        const g = r.split.mode === 'teams' ? store.db.prepare('SELECT count(*) n FROM proposals WHERE split LIKE ? AND status != \'rejected\'').get(`%"group":"${r.split.group}"%`) as { n: number } : null;
+        return `${out}${g && g.n < r.split.ways ? ` 나눔 묶음 ${r.split.group} · ${g.n}/${r.split.ways}갈래 — 남은 갈래를 split.group="${r.split.group}" 로 이어서 제안한다.` : ''}${r.split.warn ? ` 참고(병합 안 된 변경과 겹침): ${r.split.warn}` : ''}`;
+      },
       proposeTeam: (p) => {
         const s = store.getSettings();
         const o = this.org();
@@ -619,7 +649,7 @@ ${chat}
           } else if (w.pr && pid) after.push({ cond, pr: w.pr, note: w.note, name: store.getProject(pid)?.name ?? '' });
           else return no('team_id·proposal_id·pr 가운데 하나가 필요하다.');
         }
-        const prop = (() => { const pr = store.insertProposal({ org_id: org, project_id: pid, title: p.title, instruction: p.instruction, brief: p.brief, template_id: tplId, roles, priority: p.priority, budget_usd: p.budget_usd ?? o?.default_budget_usd ?? s.defaultBudgetUsd, note: p.note ?? '', size: p.size ?? null, reason: p.reason?.trim() || null, work_type: p.work_type ?? null, after }); if (this.fwd?.from) linkProposal(store, pr.id, this.fwd); return pr; })();
+        const prop = (() => { const pr = store.insertProposal({ org_id: org, project_id: pid, title: p.title, instruction: p.instruction, brief: p.brief, template_id: tplId, roles, priority: p.priority, budget_usd: p.budget_usd ?? o?.default_budget_usd ?? s.defaultBudgetUsd, note: p.note ?? '', size: p.size ?? null, reason: p.reason?.trim() || null, work_type: p.work_type ?? null, after, split: p.split ?? null }); if (this.fwd?.from) linkProposal(store, pr.id, this.fwd); return pr; })();
         this.chat({ role: 'po', body: p.note?.trim() || st('「{title}」 팀 구성을 제안합니다.', { title: p.title }), proposal_id: prop.id });
         if (o?.auto_approve ?? s.autoApprove) {
           const team = orch.createFromProposal(prop.id);
@@ -798,6 +828,10 @@ ${chat}
         try { roles = orch.planExpand(teamId, members); } catch (e) { return `넓히지 않았다: ${e instanceof Error ? e.message : String(e)}`; }
         const t = store.getTeam(teamId)!;
         const label = compositionLabel(roles);
+        // 나누기 정책: 자원 여유가 없으면 구현 인원을 늘리지 않는다(사용자가 이번 대화에서 시킨 것은 그대로)
+        const writers = (l: TemplateRole[]) => l.filter((r) => r.key !== 'pm' && r.tools === 'write').length;
+        const full = !this.userTurn && splitCfg(store, org).on && writers(roles) > Math.max(1, writers(orch.rolesOf(teamId))) ? roomBlock(orch.room?.()) : null;
+        if (full) return `넓히지 않았다: ${full}. 지금은 구현 인원을 늘리지 않는다 — 지금 구성으로 계속하게 하고, 여유가 생기면 다시 판단한다.`;
         // 총괄 권한 판단(슈퍼 권한이면 함께 켜짐)이 켜진 조직: 바로 넓힌다(기록)
         if (poPermitsOn(store, org)) {
           const multi = orch.rolesOf(teamId).some((r) => r.key !== 'pm');
@@ -932,7 +966,16 @@ const roleSchema = z.object({ key: z.string(), name: z.string(), model: z.enum([
 
 const SCOPE = z.enum(['org', 'all']).optional().describe('기본 org(이 조직). all 은 사용자가 「전체에서」 찾으라고 했을 때만');
 
-function poMcpServer(impl: PoTools) {
+const splitSchema = z.object({
+  mode: z.enum(['none', 'members', 'teams']).describe('none = 나누지 않음 · members = 한 팀 안에서 개발 여러 명 · teams = 팀 여러 개(갈래마다 propose_team 한 번)'),
+  reason: z.string().min(3).max(500).describe('나누는(나누지 않는) 이유 한두 문장(카드에 보임)'),
+  files: z.array(z.string().min(1).max(300)).max(60).optional().describe('이 팀이 고칠 파일·폴더(저장소 기준 상대 경로). teams 는 필수, none 도 알면 적는다'),
+  lanes: z.array(z.object({ name: z.string().min(1).max(60), files: z.array(z.string().min(1).max(300)).min(1).max(60) })).max(5).optional().describe('members 만: 갈래마다 이름과 고칠 파일·폴더(서로 겹치지 않게)'),
+  shared: z.array(z.string().min(1).max(300)).max(40).optional().describe('members 만: 여러 갈래가 함께 쓰는 파일 — PM 만 고친다'),
+  ways: z.number().int().min(2).max(5).optional().describe('teams 만: 모두 몇 갈래'), group: z.string().max(40).optional().describe('teams 의 둘째 갈래부터: 첫 제안 결과로 받은 묶음 id'),
+});
+
+function poMcpServer(impl: PoTools, opts: { split?: boolean } = {}) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- SDK 가 도구 배열을 any 스키마로 받는다
   const tools: SdkMcpToolDefinition<any>[] = [
     T('list_projects', '등록된 프로젝트 목록', {}, async () => text(impl.listProjects())),
@@ -955,7 +998,11 @@ function poMcpServer(impl: PoTools) {
       template_id: z.string().optional().describe('호환: list_templates 의 추천 구성 프리셋. members 가 있으면 무시'),
       roles: z.array(roleSchema).optional().describe('템플릿 역할을 바꿀 때만'), priority: z.enum(['urgent', 'normal', 'low']).default('normal'),
       budget_usd: z.number().optional().describe('사용자가 상한을 말했을 때만. 없으면 설정 기본값(기본 무제한)'), note: z.string().optional().describe('사용자에게 보일 한두 문장'),
-    }, async (a) => text(impl.proposeTeam({ ...a, project: a.project ?? null, roles: a.roles as TemplateRole[] | undefined }))),
+      ...(opts.split ? { split: splitSchema.optional().describe('나누기 정책(필수): 독립된 갈래가 둘 이상인지 판단한 결과') } : {}),
+    }, async (a) => text(await impl.proposeSplit({ ...a, project: a.project ?? null, roles: a.roles as TemplateRole[] | undefined }))),
+    ...(opts.split ? [T('check_overlap', '고칠 파일·폴더가 진행 중인 팀(브랜치 커밋·커밋 안 한 변경·새 파일)이나 승인 전 제안과 겹치는지, 새 팀을 더 돌릴 자원이 있는지 본다. 나누기 전에 먼저', {
+      project: z.string().nullable(), files: z.array(z.string().min(1).max(300)).min(1).max(80),
+    }, async (a) => text(await impl.checkOverlap(a.project, a.files)))] : []),
     T('system_status', '맥 전체 CPU·메모리와 누가 쓰고 있는지(출처별 합계: Claude Code 세션·앱·Hivelane 팀, CPU·메모리 상위 프로세스, 작업 디렉토리). 리소스 질문엔 먼저 이것', {}, async () => text(await impl.systemStatus())),
     T('learn', '배운 것을 저장한다(같은 이름이면 고쳐 씀). skill = 해 보고 확인한 절차(언제 쓰는지 + 단계·명령·판단 기준), note = 늘 기억할 사실·선호. 비밀값은 저장 금지', {
       kind: z.enum(['skill', 'note']), name: z.string().min(1).max(80).describe('짧은 이름(예: cpu-원인-찾기)'),

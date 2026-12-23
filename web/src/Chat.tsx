@@ -1,4 +1,5 @@
 import { waitOne } from './chan.ts';
+import { SplitLine } from './Split.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { PurgeBar, PurgeButton, PurgeScope } from './Purge.tsx';
 import { MsgActions, QuoteButton, QuoteKey, QuoteSelect, QuotedText, makeQuote, qAttrs } from './Quote.tsx';
@@ -89,7 +90,8 @@ function ProposalCard({ p, snap }: { p: ProposalView; snap: StateSnapshot }) {
         {!!p.after?.length && <div className="small"><span className="muted">{t('선행 조건')}:</span> <b>{p.after.map(waitOne).join(', ')}</b> <span className="muted">{t('이 풀린 뒤 시작')}</span></div>}
         <span className="muted">{t('구성')}:</span> {roles.map((r) => <span key={r.key} className="chip">{r.name}</span>)}
         <span className="muted small"> {solo ? t('PM 없이 바로 실행') : t('{n}명', { n: roles.length })}</span>
-        {p.reason && <div className="muted small">{t('이유')}: {p.reason}</div>}
+        <SplitLine s={p.split} />
+        {p.reason && p.reason !== p.split?.reason && <div className="muted small">{t('이유')}: {p.reason}</div>}
         {!!p.risk?.length && <div className="small warn-t">⚠ {t('위험 영역: {areas} — 검증 역할 필요', { areas: p.risk.join('·') })}</div>}
       </div>
       {p.brief && <details className="pr-brief"><summary>{t('지시서 보기')}</summary><div className="prompt pre">{p.brief}</div></details>}
