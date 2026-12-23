@@ -23,5 +23,6 @@
  * 18 = 나누기 정책(StateSnapshot.splitByOrg · ProposalView.split · TeamView.split)
  * 19 = 뒤에서 도는 작업(poByOrg.background · TeamView.background)
  * 20 = 휴대폰 AI 계정(acctUsage.loginWaiting/expiresAt · 원격 로그인·계정 순서)
+ * 21 = 로그인 풀림 멈춤(acctUsage.blockedAt · pause_kind login)
  */
-export const API_VERSION = 20;
+export const API_VERSION = 21;

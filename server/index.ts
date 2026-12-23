@@ -123,7 +123,7 @@ const accountsTimer = setInterval(() => { for (const a of accounts.list()) if (a
 accountsTimer.unref();
 // 시작하자마자 한 번(예전엔 15초 뒤라 그동안 화면이 「사용량 모름」)
 for (const a of accounts.list()) if (a.id !== 'default') void accounts.usage(a.id).refresh();
-const runner = new AgentRunner({ store, slots, onRateLimit: () => usage.poke(), onAuthRefused: (dir) => accounts.authRefused(dir) });
+const runner = new AgentRunner({ store, slots, onRateLimit: () => usage.poke() });
 const imageGen = new ImageGen({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'image' }) });
 // Codex 는 이미지 생성을 켰는데 쓸 codex 가 없을 때만(첫 실행엔 받지 않음 · 버전이 바뀌면 다시)
 if (imageGen.config().enabled && !imageGen.codexPath() && binaries.needsDownload('codex')) void binaries.ensure('codex').catch(() => undefined);

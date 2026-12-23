@@ -18,4 +18,5 @@ export default {
   '다른 팀 기다림': 'Waiting for another team',
   'PR #{n} 병합': 'PR #{n} merged',
   'PR 병합': 'PR merged',
+  '로그인 기다림': 'Waiting for login',
 } as Record<string, string>;

@@ -5,6 +5,7 @@ import { act, api, refreshState, route, toast, useBox, type Route } from './stor
 import { apiAtLeast } from './compat.ts';
 import { Section } from './ui.tsx';
 import { t, tn, locale, weekdays } from './i18n.ts';
+import { onLogin } from './chan.ts';
 
 /** 템플릿 편집 등에서 고를 계정 목록(이름·종류) */
 export function useAccountList(): { id: string; name: string; provider: Provider }[] {
@@ -13,10 +14,31 @@ export function useAccountList(): { id: string; name: string; provider: Provider
   return list;
 }
 
+/** 로그인 만료까지 남은 날(7일 안일 때만 · 하루 안이면 1). 만료일을 모르거나 이미 지났으면 null */
+export function expirySoon(iso: string | null | undefined, now = Date.now()): number | null {
+  const left = Date.parse(iso ?? '') - now;
+  return left > 0 && left <= 7 * 86_400_000 ? Math.ceil(left / 86_400_000) : null;
+}
+export const soonText = (n: number): string => (n <= 1 ? t('하루 안에 로그인 만료') : t('{n}일 뒤 로그인 만료', { n }));
+
 /** 로그인하다 다른 화면으로 가도(휴대폰에서 앱을 오가면 첫 화면으로 돌아오기도 함) 이어서 할 수 있게 위에 알린다 */
 export function LoginBanner({ snap, r }: { snap: StateSnapshot | null; r: Route }) {
-  const a = snap?.acctUsage?.accounts?.find((x) => x.loginWaiting);
-  if (!a || (r.name === 'settings' && r.tab?.startsWith('accounts'))) return null;
+  if (r.name === 'settings' && r.tab?.startsWith('accounts')) return null;
+  const accs = snap?.acctUsage?.accounts;
+  const a = accs?.find((x) => x.loginWaiting);
+  if (!a) {
+    // 로그인이 풀려 팀·총괄이 기다리는 계정(다른 계정으로 바꿔 쓰는 중이면 기다리지 않으므로 띄우지 않는다)
+    const held = snap?.teams?.filter((x) => onLogin(x)).length ?? 0;
+    const b = accs?.find((x) => x.blockedAt && (held || Object.values(snap?.acctUsage?.lead ?? {}).includes(x.id)));
+    if (!b) return null;
+    return (
+      <div className="restart-bar bin-bar err" role="alert">
+        <b>{t('지금 막힌 계정은 「{name}」입니다', { name: b.name })}</b>
+        <span>{held ? t('로그인이 풀려 팀 {n}개가 기다립니다. 로그인하면 이어서 합니다', { n: held }) : t('로그인이 풀려 기다립니다. 로그인하면 이어서 합니다')}</span>
+        <a href={`#settings/accounts/${b.id}`}>{t('로그인하기')}</a>
+      </div>
+    );
+  }
   return (
     <div className="restart-bar bin-bar" role="status">
       <b>{t('「{name}」 로그인 진행 중', { name: a.name })}</b>
@@ -245,6 +267,8 @@ function AccountCard({ a, ro, remote, reload, onDefault }: { a: AiAccountView; r
         )}
       </div>
 
+      {a.blockedAt && <div className="ro-note acc-changed" role="alert">{t('로그인이 풀려 이 계정으로는 새 일을 시작하지 않습니다. 다시 로그인하면 멈춘 일이 이어집니다.')}</div>}
+      {!a.blockedAt && login?.loggedIn && expirySoon(login.expiresAt) !== null && <div className="ro-note acc-changed" role="status">{soonText(expirySoon(login.expiresAt)!)} · {t('그 전에 「다시 로그인」하면 일이 멈추지 않습니다')}</div>}
       {a.usage?.windows.length ? (
         <div className="stack-s">
           {a.usage.windows.map((w) => (
@@ -468,7 +492,7 @@ function SwitchPanel({ snap, ro, list, sw, reload, onLogin }: { onLogin: (id: st
       {sw.suggestions.map((g) => (
         <div key={g.from} className="row small" style={{ gap: 8, alignItems: 'center' }}>
           <span className="chip" style={{ color: 'var(--warn)' }}>{t('전환 권함')}</span>
-          <span>{tn('{name} 사용량 {pct}%', { name: <b>{nameOf(list, g.from)}</b>, pct: Math.round(g.pct) })}</span>
+          <span>{g.login ? t('{from} 로그인이 풀림 → {to} 으로 바꿔 쓸 수 있습니다', { from: nameOf(list, g.from), to: nameOf(list, g.to) }) : tn('{name} 사용량 {pct}%', { name: <b>{nameOf(list, g.from)}</b>, pct: Math.round(g.pct) })}</span>
           <button className="btn primary" type="button" onClick={() => void switchNow(g.from, g.to)}>{t('{name} 으로 전환', { name: nameOf(list, g.to) })}</button>
         </div>
       ))}

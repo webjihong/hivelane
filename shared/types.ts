@@ -441,13 +441,13 @@ export interface ClaudeAiState {
 }
 /** 상단 토큰 게이지: 계정별 사용량 + 조직 총괄(lead)·팀(team)이 지금 쓰는 계정 id(자동 전환 반영) */
 export interface AcctUsageSnap {
-  accounts: { id: string; name: string; provider: Provider; plan: string | null; windows: UsageWindow[]; takenAt: string | null; available: boolean; /** 조회 실패 이유(있으면) */ error?: string | null; /** 로그인 상태(모르면 null) */ loggedIn?: boolean | null; /** 로그인 방식(claude.ai · API 키 등) */ method?: string | null; /** 로그인 만료 시각 */ expiresAt?: string | null; /** 화면에서 로그인하는 중 */ loginWaiting?: boolean }[];
+  accounts: { id: string; name: string; provider: Provider; plan: string | null; windows: UsageWindow[]; takenAt: string | null; available: boolean; /** 조회 실패 이유(있으면) */ error?: string | null; /** 로그인 상태(모르면 null) */ loggedIn?: boolean | null; /** 로그인 방식(claude.ai · API 키 등) */ method?: string | null; /** 로그인 만료 시각 */ expiresAt?: string | null; /** 화면에서 로그인하는 중 */ loginWaiting?: boolean; /** 로그인이 풀려 새 턴을 멈춘 시각(다시 로그인하면 이어서 함) */ blockedAt?: string | null }[];
   lead: Record<string, string>;
   team: Record<string, string>;
 }
-export interface AiAccountView extends AiAccount { usage: UsageView | null; loginFlow: AuthLoginView; isDefault: boolean; usedBy: string[]; /** 가장 많이 쓴 한도 창의 % (없으면 null) */ peakPct: number | null; /** Hivelane 화면에서 마지막으로 로그인한 기록 */ lastLogin: AcctLoginRecord | null }
+export interface AiAccountView extends AiAccount { usage: UsageView | null; loginFlow: AuthLoginView; isDefault: boolean; usedBy: string[]; /** 가장 많이 쓴 한도 창의 % (없으면 null) */ peakPct: number | null; /** Hivelane 화면에서 마지막으로 로그인한 기록 */ lastLogin: AcctLoginRecord | null; /** 로그인이 풀려 새 턴을 멈춘 시각 */ blockedAt?: string | null }
 /** 사용량 기준 전환 상태: 지금 다른 계정으로 돌려 쓰는 중인 것 · 전환을 권하는 것 */
-export interface AccountSwitchView { overrides: { from: string; to: string; at: string; auto: boolean }[]; suggestions: { from: string; to: string; pct: number }[] }
+export interface AccountSwitchView { overrides: { from: string; to: string; at: string; auto: boolean }[]; suggestions: { from: string; to: string; pct: number; /** 사용량이 아니라 로그인이 풀려서 */ login?: boolean }[] }
 /** claude auth status 요약 */
 export interface LoginInfo { loggedIn: boolean; method: string | null; expiresAt: string | null; email: string | null; error?: string }
 /** 화면에서 띄운 claude auth login 진행 */

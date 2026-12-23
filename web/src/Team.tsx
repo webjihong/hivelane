@@ -7,7 +7,7 @@ import { MODEL_LABEL } from './art.ts';
 import { ChatInput } from './ChatInput.tsx';
 import { PrRow } from './Prs.tsx';
 import { WaitLines } from './Progress.tsx';
-import { onWait } from './chan.ts';
+import { onLogin, onWait } from './chan.ts';
 import { MembersEditor } from './Members.tsx';
 import { SplitLine } from './Split.tsx';
 import { act, api, clock, debounce, go, onLive, openAgent, refreshState, toast, useBox } from './store.ts';
@@ -256,7 +256,8 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
         <div className="row">
           {tm.state === 'running' && !standing && <button className="btn" type="button" onClick={() => void call('pause', {}, t('멈춤 요청을 보냈습니다'))}>{t('멈춤')}</button>}
           {onWait(tm) && <button className="btn" type="button" onClick={() => void call('resume', {}, t('기다리지 않고 이어서 진행합니다'))}>{t('기다리지 않고 진행')}</button>}
-          {tm.state === 'paused' && !onWait(tm) && <button className="btn primary" type="button" title={t('15분 동안 엔진이 자동으로 멈추지 않습니다')} onClick={() => void call('resume', {}, t('재개했습니다 · 15분 동안 자동 멈춤 안 함'))}>{tm.pause_kind?.startsWith('engine') ? t('지금 재개 (15분 보호)') : t('재개')}</button>}
+          {onLogin(tm) && <a className="btn primary" href="#settings/accounts">{t('로그인하기')}</a>}
+          {tm.state === 'paused' && !onWait(tm) && !onLogin(tm) && <button className="btn primary" type="button" title={t('15분 동안 엔진이 자동으로 멈추지 않습니다')} onClick={() => void call('resume', {}, t('재개했습니다 · 15분 동안 자동 멈춤 안 함'))}>{tm.pause_kind?.startsWith('engine') ? t('지금 재개 (15분 보호)') : t('재개')}</button>}
           {!standing && !finished && <button className="btn" type="button" aria-pressed={tm.pinned} onClick={() => void call('pin', { on: !tm.pinned })}>{tm.pinned ? t('멈추지 않음 해제') : t('멈추지 않음')}</button>}
           {!standing && !finished && (
             <label className="inline-sel">{t('우선순위')}

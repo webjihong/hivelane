@@ -1,3 +1,4 @@
+import { expirySoon, soonText } from './Accounts.tsx';
 import { useEffect, useState } from 'react';
 import { MiniProgress } from './Progress.tsx';
 import { createPortal } from 'react-dom';
@@ -205,6 +206,8 @@ export function Sidebar({ snap }: { snap: StateSnapshot }) {
   // 토큰 게이지와 같은 계정(지금 보는 곳이 쓰는 계정)의 로그인 · 로그인 중인 계정이 있으면 그리로 이어 간다
   const login = pick ? (pick.acc.loggedIn == null ? null : { loggedIn: pick.acc.loggedIn, expiresAt: pick.acc.expiresAt ?? null }) : snap.usage.login ?? null;
   const logging = snap.acctUsage?.accounts.find((x) => x.loginWaiting);
+  const blocked = !!pick?.acc.blockedAt;
+  const soon = login?.loggedIn && !blocked ? expirySoon(login.expiresAt) : null;
   const winText = (ws: typeof usage.windows) => ws.map((w) => `${w.label} ${Math.round(w.pct)}%${w.resets_at ? ` (${t('{when} 초기화', { when: whenOf(w.resets_at) })})` : ''}`).join(' / ');
   const usageTip = (() => {
     const u = snap.acctUsage;
@@ -319,9 +322,9 @@ export function Sidebar({ snap }: { snap: StateSnapshot }) {
       </button>
       {(login || logging) && (
         <div className="sb-auth">
-          <span className={`sb-zone ${login?.loggedIn ? 'tok' : 'red'}`}>{t('인증')}</span>
+          <span className={`sb-zone ${!login?.loggedIn || blocked ? 'red' : soon !== null ? 'yellow' : 'tok'}`}>{t('인증')}</span>
           <span className="sb-k" title={login?.expiresAt ? t('{when} 로그인 만료 · 그 전에 재인증하면 연장', { when: new Date(login.expiresAt).toLocaleString(locale()) }) : undefined}>
-            {logging ? t('로그인 진행 중') : login?.loggedIn ? (login.expiresAt ? t('로그인 {date} 만료', { date: `${new Date(login.expiresAt).getMonth() + 1}/${new Date(login.expiresAt).getDate()}` }) : t('로그인됨')) : t('로그인 필요')}
+            {logging ? t('로그인 진행 중') : soon !== null ? soonText(soon) : login?.loggedIn && !blocked ? (login.expiresAt ? t('로그인 {date} 만료', { date: `${new Date(login.expiresAt).getMonth() + 1}/${new Date(login.expiresAt).getDate()}` }) : t('로그인됨')) : t('로그인 필요')}
           </span>
           <a className={`sb-authbtn${logging ? ' on' : ''}`} href={`#settings/accounts/${logging?.id ?? pick?.acc.id ?? 'default'}`}>{logging ? t('이어서 하기') : t('재인증')}</a>
         </div>

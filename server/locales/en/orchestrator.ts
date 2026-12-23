@@ -165,4 +165,7 @@ export default {
   '여러 명인 팀을 넓히려면 더한 뒤의 전체 구성을 적어야 합니다': 'To expand a team with several members, give the full composition after the change',
   '넓히기는 더하기만 합니다. 빠지는 팀원: {names}. 빼려면 구성 바꾸기를 쓰세요.': 'Expanding only adds members. This would remove: {names}. Use change members to remove.',
   '이미 그 구성입니다': 'Already that composition',
+  '「{name}」 로그인이 풀려 턴이 끊김': 'Turn cut off: "{name}" is logged out',
+  '「{name}」 로그인 기다림 · 다시 로그인하면 자동으로 이어서 합니다': 'Waiting for "{name}" to log in · continues automatically after login',
+  '다시 로그인되어 이어서 진행': 'Logged in again, continuing',
 } as Record<string, string>;

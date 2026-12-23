@@ -149,4 +149,13 @@ export default {
   '{when}부터': 'since {when}',
   '로그인이 풀려 사용량을 몰라 계속 대신 씁니다. 로그인하면 저절로 풀립니다': 'logged out, so usage is unknown and the substitute stays. It clears by itself after you log in',
   '지금 이 계정을 고른 곳은 없습니다': 'nothing currently uses this account',
+  '하루 안에 로그인 만료': 'Login expires within a day',
+  '{n}일 뒤 로그인 만료': 'Login expires in {n} days',
+  '지금 막힌 계정은 「{name}」입니다': 'Blocked account: "{name}"',
+  '로그인이 풀려 팀 {n}개가 기다립니다. 로그인하면 이어서 합니다': 'Logged out, {n} teams are waiting. They continue after you log in',
+  '로그인이 풀려 기다립니다. 로그인하면 이어서 합니다': 'Logged out and waiting. Work continues after you log in',
+  '로그인하기': 'Log in',
+  '로그인이 풀려 이 계정으로는 새 일을 시작하지 않습니다. 다시 로그인하면 멈춘 일이 이어집니다.': 'This account is logged out, so no new work starts on it. Paused work continues after you log in again.',
+  '그 전에 「다시 로그인」하면 일이 멈추지 않습니다': 'log in again before then and work won\'t stop',
+  '{from} 로그인이 풀림 → {to} 으로 바꿔 쓸 수 있습니다': '{from} is logged out → you can switch to {to}',
 } as Record<string, string>;

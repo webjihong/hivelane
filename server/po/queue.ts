@@ -117,6 +117,9 @@ export class PoQueue {
     this.edit((s) => { for (const i of s.items) if (i.state === 'processing') i.state = 'queued'; s.items = s.items.filter((i) => i.state !== 'injected'); });
   }
 
+  /** 로그인이 풀려 턴이 끊김: 처리 중·반영한 것을 모두 대기로 되돌린다(순서 그대로) */
+  requeue(): void { this.edit((s) => { for (const i of s.items) if (i.state !== 'queued') { i.state = 'queued'; if (i.mode === 'inject') i.mode = 'queue'; } }); }
+
   setResume(r: PoQueueView['resume']): void { this.edit((s) => { s.resume = r; }); }
   resume(): PoQueueView['resume'] { return this.load().resume; }
 }

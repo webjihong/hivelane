@@ -161,6 +161,7 @@ describe('원격에서 AI 계정 로그인', () => {
   });
 
   it('로그인이 풀리면 한 번만 알리고 그 계정 화면으로 잇는다 · 읽기 실패는 풀린 것으로 보지 않는다', async () => {
+    const refused = { ok: false, interrupted: false, error: 'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login`' };
     const { accounts, notes } = setup();
     const a = accounts.add('회사');
     const u = accounts.usage(a.id) as unknown as { last: UsageView };
@@ -171,7 +172,7 @@ describe('원격에서 AI 계정 로그인', () => {
     expect(notes).toHaveLength(1);
     expect(notes[0]!.url).toBe(`/#settings/accounts/${a.id}`);
     set(true);
-    accounts.authRefused(a.configDir!); accounts.authRefused(a.configDir!);
+    expect(await accounts.judge(a.id, refused)).toBe(true); expect(await accounts.judge(a.id, refused)).toBe(true);
     expect(notes).toHaveLength(2);
   });
 });

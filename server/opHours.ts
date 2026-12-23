@@ -186,7 +186,7 @@ export class OpHours implements HoursGate {
     // 상태를 먼저 적고 푼다: 도중에 서버가 꺼져도 시작 사건은 한 번만, 못 푼 팀은 다음 틱의 release 가 마저 푼다
     if (starting) {
       this.save(org, s);
-      const held = this.teams(org).filter((t) => t.state === 'paused' && t.pause_kind !== 'hours' && t.pause_kind !== 'deps');
+      const held = this.teams(org).filter((t) => t.state === 'paused' && !['hours', 'deps', 'login'].includes(t.pause_kind ?? ''));
       const { resumed, replayed } = await this.release(org);
       if (prev.done) {
         store.addPoEvent('hours_start', null, { end: clock(endAt), late: startAt ? Math.max(0, Math.round((now - startAt) / 60_000)) : 0, manual: !startAt, resumed: resumed.map((t) => `${t.name} (${t.id})`), held: held.map((t) => `${t.name} (${t.id})${t.paused_reason ? ` — ${truncate(t.paused_reason, 80)}` : ''}`), replayed }, org);
@@ -250,7 +250,7 @@ export class OpHours implements HoursGate {
     s = { ...s, done: true, left };
     this.save(org, s);
     if (cfg.procs === 'clean' && left.some((p) => p.sure)) { s.left = await this.clean(org, left); this.save(org, s); }
-    const states = this.teams(org).map((t) => `${t.name} (${t.id}) · ${t.state}${t.state === 'paused' ? (t.pause_kind === 'hours' ? '(운영 시간 · 시작 때 자동 재개)' : t.pause_kind === 'deps' ? '(다른 팀 기다림 · 조건이 풀리면 이어서)' : '(직접 멈춤 · 자동 재개 안 함)') : ''}${this.free(t.id) ? ' · 예외' : ''}`);
+    const states = this.teams(org).map((t) => `${t.name} (${t.id}) · ${t.state}${t.state === 'paused' ? (t.pause_kind === 'hours' ? '(운영 시간 · 시작 때 자동 재개)' : t.pause_kind === 'login' ? '(AI 계정 로그인 기다림 · 다시 로그인하면 이어서)' : t.pause_kind === 'deps' ? '(다른 팀 기다림 · 조건이 풀리면 이어서)' : '(직접 멈춤 · 자동 재개 안 함)') : ''}${this.free(t.id) ? ' · 예외' : ''}`);
     const line = (p: LeftProc) => `pid ${p.pid} · ${p.team} · ${truncate(p.command, 140)}${p.sure ? (p.killed ? ' · 정리함' : '') : ' · 이 팀이 띄웠는지 확인 안 됨(끄지 않음)'}`;
     store.addPoEvent('hours_end', null, { ended: clock(s.endAt), next: clock(effective(cfg, null, now).nextStart), teams: states, procs: s.left.map(line), mode: cfg.procs }, org);
     store.addChat({ org_id: org, role: 'event', tone: s.left.length ? 'warn' : 'info', body: st('운영 시간 끝 · 다음 시작 {next}', { next: clock(effective(cfg, null, now).nextStart) }) + (s.left.length ? `\n${st('남은 백그라운드 프로세스 {n}개', { n: s.left.length })}\n${s.left.slice(0, 10).map((p) => `- pid ${p.pid} · ${p.team} · ${truncate(p.command, 120)}${p.killed ? ` · ${st('정리함')}` : ''}`).join('\n')}` : '') });

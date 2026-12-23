@@ -26,4 +26,13 @@ export default {
   '「{name}」에 {where}에서 로그인했습니다.': '"{name}" was logged in from {where}.',
   'AI 계정 로그인 필요': 'AI account login needed',
   '「{name}」 로그인이 풀렸습니다. 눌러서 다시 로그인하세요(휴대폰에서도 됩니다).': '"{name}" is logged out. Tap to log in again (works from the phone too).',
+  '지금 막힌 계정은 「{blocked}」입니다': 'Blocked account: "{blocked}"',
+  '방금 로그인한 계정은 「{name}」입니다. 눌러서 「{blocked}」에 로그인하면 멈춘 일이 이어집니다.': 'You just logged in to "{name}". Tap to log in to "{blocked}" and the paused work continues.',
+  'AI 계정 로그인이 하루 안에 만료됩니다': 'AI account login expires within a day',
+  'AI 계정 로그인이 {n}일 뒤 만료됩니다': 'AI account login expires in {n} days',
+  '「{name}」 {when} 만료. 그 전에 눌러서 다시 로그인하면 일이 멈추지 않습니다(휴대폰에서도 됩니다).': '"{name}" expires {when}. Tap to log in again before then so work doesn\'t stop (works from the phone too).',
+  '이 계정을 쓰는 팀·총괄은 다시 로그인할 때까지 기다렸다가 저절로 이어서 합니다.': 'Teams and the Lead on this account wait and continue by themselves after you log in.',
+  '그동안 {to} 으로 바꿔 씁니다.': 'Using {to} in the meantime.',
+  '기다리지 않으려면 설정 › AI 계정에서 {to} 으로 전환하세요.': 'To avoid waiting, switch to {to} in Settings › AI accounts.',
+  '{name} 에 다시 로그인되어 원래대로 씁니다.': '{name} is logged in again and back in use.',
 } as Record<string, string>;

@@ -42,6 +42,20 @@ describe('새 화면 × 옛 서버 데이터', () => {
     for (const u of [undefined, {}, { accounts: [{ id: 'a', name: '가' }], lead: {}, team: {} }]) expect(draw(u)).toBe('');
     expect(draw({ accounts: [{ id: 'a', name: '가', loginWaiting: true }], lead: {}, team: {} })).toContain('#settings/accounts/a');
   });
+  it('로그인 풀림: 막힌 계정이 있고 기다리는 곳이 있을 때만 띠 · 옛 서버(blockedAt 없음)면 없음 · 만료 임박은 7일 안만', async () => {
+    const A = await import('../web/src/Accounts.tsx');
+    const { sideNote } = await import('../web/src/chan.ts');
+    const draw = (x: object, lead: object, teams?: unknown) => renderToString(createElement(A.LoginBanner, { snap: { teams, acctUsage: { accounts: [{ id: 'a', name: '가', ...x }], lead, team: {} } } as never, r: { name: 'home' } }));
+    const b = { blockedAt: '2026-12-24T00:00:00.000Z' };
+    const held = { state: 'paused', pause_kind: 'login' };
+    expect(draw({}, { o: 'a' }, [held])).toBe('');
+    expect(draw(b, {}, [])).toBe(''); // 다른 계정으로 바꿔 쓰는 중
+    expect(draw(b, { o: 'a' })).toContain('#settings/accounts/a');
+    expect(draw(b, {}, [held])).toContain('#settings/accounts/a');
+    expect(sideNote({ id: 't', ...held } as never, 0)).toMatchObject({ cls: 't-pause' });
+    const now = Date.parse('2026-12-24T00:00:00Z');
+    expect([null, undefined, 'x', '2026-12-23T00:00:00Z', '2027-01-20T00:00:00Z', '2026-12-30T00:00:00Z', '2026-12-24T05:00:00Z'].map((x) => A.expirySoon(x, now))).toEqual([null, null, null, null, null, 6, 1]);
+  });
   it('다른 팀 기다림: 옛 서버(waiting_on 없음)·엉뚱한 값에도 던지지 않는다', async () => {
     const W = await import('../web/src/chan.ts');
     const { WaitLines } = await import('../web/src/Progress.tsx');

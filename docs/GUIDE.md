@@ -214,6 +214,13 @@ For example, you can mix within a single team: "PM on Opus with the work account
 
 Switching only happens between Claude accounts, or between Codex accounts. Creating several subscriptions as the same person to get around limits may violate the services' terms, so connect accounts that are genuinely different, such as work and personal.
 
+### When a login expires or is lost
+
+- **Before it expires:** for accounts in use (default, Lead, roles, switch order) you get one notification **7 days and one 1 day before** the login ends, on the Mac and the phone. Tap it to open that account. Logging in again starts over with the new date. The account page and the sidebar "Auth" line show it too. Accounts whose expiry is unknown are not announced.
+- **When the login is lost:** no new work starts on that account. If switching is "automatic" and another account is available, work continues there at once; otherwise the team rests as **"Waiting for login"**. You get **one notification per account**, not per team.
+- **After you log in again,** the interrupted work and any instructions or messages kept in the meantime continue (they survive a server restart). Task teams start as the Mac has room, standing teams one at a time. If you log in to a different account, Hivelane tells you which account is blocked.
+- Network and server errors are not treated as a lost login; they are retried as before.
+
 ## 9. Safety rails
 
 - Teams can't write outside their own worktree (guards on write tools and shell redirection).

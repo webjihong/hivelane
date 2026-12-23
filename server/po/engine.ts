@@ -71,6 +71,8 @@ export class Engine {
     await this.deps.hours?.tick(now, procs);
     // 선행 조건이 풀린 팀을 대기열로(아래 정책이 자리에 맞춰 시작)
     this.deps.waits?.tick(now);
+    // 다시 로그인된 계정을 기다리던 팀을 푼다
+    orch.releaseLogins(z.zone);
     const teams = store.listTeams("state IN ('queued','running','paused','waiting_human','idle','down','reviving')");
     const perTeam: Record<string, { cpu: number; rss: number }> = {};
     const orgs = new Map(store.listOrgs(true).map((o) => [o.id, o]));

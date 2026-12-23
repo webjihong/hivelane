@@ -7,13 +7,14 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { AccountSwitchView, AcctLoginRecord, AcctUsageSnap, AiAccount, AiAccountView, AuthLoginView, Provider, UsageView } from '../shared/types.ts';
+import type { AccountSwitchView, AcctLoginRecord, AcctUsageSnap, AiAccount, AiAccountView, AuthLoginView, Provider, TemplateRole, UsageView } from '../shared/types.ts';
 import type { AppConfig } from './config.ts';
 import { AuthLogin } from './po/auth.ts';
 import { CodexLogin, CodexUsage } from './agents/codex.ts';
 import { PlanUsage } from './po/usage.ts';
 import type { Store } from './store.ts';
 import { newId, nowIso } from './util.ts';
+import { authVerdict } from './agents/authError.ts';
 import { st } from './i18n.ts';
 
 const KEY = 'ai_accounts';
@@ -24,7 +25,17 @@ const LOGIN_STATE = 'acct_login_state';
 export interface LoginBy { from: 'mac' | 'remote'; device: string | null; login: string | null }
 /** 계정마다: 마지막으로 본 로그인 이메일 · 풀렸다고 알렸는지 · 인증 거절을 알린 시각 */
 type LoginState = { email: string | null; lost: boolean; refusedAt?: number };
-type Override = { to: string; at: string; auto: boolean };
+/** login: 사용량이 아니라 로그인이 풀려서 돌려쓰는 중 */
+type Override = { to: string; at: string; auto: boolean; login?: boolean };
+/**
+ * 로그인이 풀려 막힌 계정(DB 에 남겨 재시작 뒤에도 유지) — 이 계정으로는 새 턴을 시작하지 않는다.
+ * why: lost = 로그인 상태가 풀림으로 나옴 · refused = 턴이 인증 거절로 끝남 · expiresAt: 막힐 때의 만료일(다시 로그인했는지 가리는 데 씀)
+ */
+type Block = { at: string; why: 'lost' | 'refused'; expiresAt: string | null };
+const BLOCKED = 'acct_blocked';
+/** 만료 알림: 계정마다 { 만료일, 알린 단계(7일 · 1일) } */
+const EXPIRY = 'acct_expiry_told';
+const DAY = 86_400_000;
 export const DEFAULT_ACCOUNT: AiAccount = { id: 'default', provider: 'claude', get name() { return st('이 맥 기본 계정'); }, configDir: null, created_at: '1970-01-01T00:00:00.000Z' };
 /** 이 맥의 기본 Codex 로그인(~/.codex) */
 export const DEFAULT_CODEX: AiAccount = { id: 'codex', provider: 'codex', get name() { return st('이 맥 Codex'); }, configDir: null, created_at: '1970-01-01T00:00:00.000Z' };
@@ -109,6 +120,7 @@ export class AccountManager {
     this.logins.get(id)?.cancel(st('계정을 지웠습니다'));
     this.logins.delete(id);
     this.usages.delete(id);
+    this.unblock(id);
     this.save(this.saved().filter((a) => a.id !== id));
     const s = this.deps.store.getSettings();
     if (s.defaultAccount === id) this.deps.store.saveSettings({ defaultAccount: 'default' });
@@ -179,11 +191,15 @@ export class AccountManager {
       const rec: AcctLoginRecord = { at: nowIso(), account_id: id, name: acc.name, ...by, email, prev_email: changed ? prev : null, changed };
       this.deps.store.setKv(LOGIN_LOG, [rec, ...this.deps.store.getKv<AcctLoginRecord[]>(LOGIN_LOG, [])].slice(0, 200));
       this.setLoginState(id, { email: email ?? prev, lost: false });
+      if (u.last?.login?.loggedIn !== false || u.last.login.error) this.unblock(id);
       this.watchLogin(id);
       const where = by.from === 'remote' ? st('원격({device})', { device: by.device ?? '?' }) : st('맥');
       const to = { url: `/#settings/accounts/${id}`, tag: `acct-login-${id}` };
       if (changed) this.deps.notify?.(st('다른 계정으로 로그인됨'), st('「{name}」에 {where}에서 전과 다른 계정으로 로그인했습니다. 설정 › AI 계정에서 확인하세요.', { name: acc.name, where }), to);
       else if (by.from === 'remote') this.deps.notify?.(st('AI 계정 로그인'), st('「{name}」에 {where}에서 로그인했습니다.', { name: acc.name, where }), to);
+      // 막힌 계정이 아닌 다른 계정에 로그인했으면 어느 계정이 막혔는지 알려 준다
+      const stuck = Object.keys(this.blocks()).filter((x) => x !== id && this.inUse(x)).map((x) => this.get(x)).filter((a): a is AiAccount => !!a);
+      if (stuck.length) this.deps.notify?.(st('지금 막힌 계정은 「{blocked}」입니다', { blocked: stuck.map((a) => a.name).join('」, 「') }), st('방금 로그인한 계정은 「{name}」입니다. 눌러서 「{blocked}」에 로그인하면 멈춘 일이 이어집니다.', { name: acc.name, blocked: stuck[0]!.name }), { url: `/#settings/accounts/${stuck[0]!.id}`, tag: `acct-login-${stuck[0]!.id}` });
     }
     this.deps.onChange();
   }
@@ -191,31 +207,140 @@ export class AccountManager {
   /** 사용량을 읽을 때마다: 로그인돼 있던 계정이 풀렸으면 한 번 알린다 */
   watchLogin(id: string): void {
     const login = this.usages.get(id)?.last?.login;
-    if (login?.loggedIn) this.pruneOverrides(id);
+    if (login?.loggedIn && this.recovered(id) === null) this.pruneOverrides(id);
     if (!login || login.error || this.logins.get(id)?.view.phase === 'waiting') return;
     const s = this.loginStates()[id];
     if (login.loggedIn) {
       const email = login.email ?? s?.email ?? null;
       if (!s || s.lost || s.email !== email) this.setLoginState(id, { ...s, email, lost: false });
+      const back = this.recovered(id);
+      if (back) this.unblock(id);
+      // 정말 다시 로그인했으면 다음에 풀릴 때 바로 알린다
+      if (back === 'login') { const { refusedAt: _, ...rest } = this.loginStates()[id]!; this.setLoginState(id, rest); }
+      if (back) this.pruneOverrides(id);
+      this.checkExpiry(id);
     } else if (s && !s.lost) {
       this.setLoginState(id, { ...s, lost: true });
-      this.askLogin(id);
+      this.block(id, 'lost');
     }
   }
 
-  /** 일하던 세션이 인증 거절을 받음(로그인 상태는 남아 있어도 서버가 받아 주지 않는 경우) · 6시간에 한 번만 알린다 */
-  authRefused(configDir: string | undefined): void {
-    const id = configDir ? this.saved().find((a) => a.configDir === configDir)?.id : 'default';
-    if (!id) return;
-    const s = this.loginStates()[id] ?? { email: null, lost: false };
-    if (s.lost || Date.now() - (s.refusedAt ?? 0) < 6 * 3600_000) return;
-    this.setLoginState(id, { ...s, refusedAt: Date.now() });
-    this.askLogin(id);
+  /* ---------- 로그인이 풀린 계정: 새 턴을 멈추고 기다린다 ---------- */
+
+  private blocks(): Record<string, Block> { return this.deps.store.getKv<Record<string, Block>>(BLOCKED, {}); }
+  private isBlocked(id: string): boolean { return !!this.blocks()[id]; }
+
+  private block(id: string, why: Block['why']): void {
+    const b = this.blocks();
+    // 거절로 막힌 뒤 로그인 상태까지 풀린 것으로 나오면 그쪽이 더 확실하다(다시 로그인됨으로 바뀌면 바로 푼다)
+    if (b[id] && (b[id].why === why || why === 'refused')) return;
+    const first = !b[id];
+    b[id] = { at: b[id]?.at ?? nowIso(), why, expiresAt: b[id]?.expiresAt ?? this.usages.get(id)?.last?.login?.expiresAt ?? null };
+    this.deps.store.setKv(BLOCKED, b);
+    if (first) { this.askLogin(id); this.deps.onChange(); }
   }
 
+  private unblock(id: string): void {
+    this.maybe.delete(id);
+    const b = this.blocks();
+    if (!b[id]) return;
+    delete b[id];
+    this.deps.store.setKv(BLOCKED, b);
+    this.deps.onChange();
+  }
+
+  /** 막힌 계정이 다시 되는가: 풀림 → 로그인됨 · 만료일이 뒤로 감(터미널 등 다른 곳에서 로그인) · 막힌 뒤 서버가 이 로그인으로 사용량을 내줌 */
+  private recovered(id: string): 'login' | 'works' | null {
+    const b = this.blocks()[id];
+    const u = this.usages.get(id)?.last;
+    if (!b || !u?.login?.loggedIn) return null;
+    if (b.why === 'lost') return 'login';
+    const exp = Date.parse(u.login.expiresAt ?? '');
+    if (b.expiresAt && exp > Date.parse(b.expiresAt) + 3600_000) return 'login';
+    return u.available && !u.error && Date.parse(u.takenAt ?? '') > Date.parse(b.at) + 4 * 60_000 ? 'works' : null;
+  }
+
+  /** 「인증 거절」이 한 번뿐이라 아직 확실하지 않은 계정 → 그 시각 */
+  private maybe = new Map<string, number>();
+
+  /**
+   * 실패한 턴이 로그인 문제인지 판정한다. 맞으면 그 계정을 막고 true(부르는 쪽은 되풀이하지 말고 계정을 다시 고르거나 기다린다).
+   * 문구만으로 확실하지 않으면 로그인 상태를 새로 읽어 확인한다 — 네트워크·서버 오류는 false(예전처럼 다시 시도).
+   */
+  async judge(id: string, res: { ok: boolean; interrupted: boolean; error: string | null; authFailed?: boolean }): Promise<boolean> {
+    if (res.ok) this.maybe.delete(id);
+    if (res.ok || res.interrupted) return false;
+    const v = authVerdict(res.error, res.authFailed);
+    if (v === 'no') return false;
+    if (v === 'maybe' && !this.isBlocked(id)) {
+      const from = Date.now();
+      const u = this.usage(id);
+      await u.refresh().catch(() => {});
+      const l = u.last?.login;
+      if (!(l && !l.error && !l.loggedIn)) {
+        // 방금 서버가 이 로그인을 받아 줬으면 지나가는 거절이다
+        if (l?.loggedIn && u.last.available && !u.last.error && Date.parse(u.last.takenAt ?? '') >= from - 5000) return false;
+        const before = this.maybe.get(id);
+        this.maybe.set(id, from);
+        if (!before || from - before > 15 * 60_000) return false; // 이어서 두 번 거절되면 막는다
+      }
+    }
+    this.block(id, 'refused');
+    // 로그인 상태도 풀린 것으로 나오는지 바로 읽어 둔다 — 그래야 다시 로그인했을 때 기다리지 않고 푼다
+    void this.usage(id).refresh().then(() => this.watchLogin(id), () => {});
+    return true;
+  }
+
+  /** 부작용 없이: 이 선택으로 지금 턴을 시작하면 로그인을 기다려야 하는가 — 막힌 계정(없으면 null = 시작해도 됨) */
+  waitingOn(accountId: string | null | undefined, allowCodex = false): AiAccount | null {
+    const acc = this.resolve(accountId, allowCodex);
+    const { mode } = this.deps.store.getSettings().accountSwitch;
+    const o = mode === 'off' ? undefined : this.overrides()[acc.id];
+    const use = (o && this.get(o.to)) || acc;
+    if (!this.isBlocked(use.id) || (mode === 'auto' && this.next(acc.id)) || (use.id !== acc.id && this.usable(acc.id))) return null;
+    return use;
+  }
+
+  private usable(id: string): boolean { return !this.isBlocked(id) && this.usages.get(id)?.last?.login?.loggedIn !== false; }
+
+  /** 실제로 쓰는 계정인가: 기본 · 총괄 · 역할(템플릿·일하는 팀) · 전환 순서 · 돌려쓰는 중 */
+  inUse(id: string): boolean {
+    const { store } = this.deps;
+    const s = store.getSettings();
+    const picks = [null, s.poAccount, ...store.listOrgs().map((o) => o.po_account)].map((x) => this.resolve(x).id);
+    const roles = [...store.listTemplates().map((t) => t.roles), ...store.listTeams("state NOT IN ('done','failed','archived')").map((t) => store.getKv<TemplateRole[]>(`roles:${t.id}`, []))].flat();
+    return picks.includes(id) || s.accountSwitch.order.includes(id) || Object.values(this.overrides()).some((o) => o.to === id)
+      || roles.some((r) => (r.key === 'pm' || r.mode === 'session') && this.resolve(r.account, r.key !== 'pm').id === id);
+  }
+
+  /** 로그인 만료 7일 전·1일 전에 한 번씩(같은 만료일에 대해). 다시 로그인해 만료일이 바뀌면 처음부터. 만료일을 모르면 알리지 않는다 */
+  checkExpiry(id: string, now = Date.now()): void {
+    const at = this.usages.get(id)?.last?.login?.expiresAt;
+    const exp = Date.parse(at ?? '');
+    const acc = this.get(id);
+    if (!at || !acc || Number.isNaN(exp)) return;
+    const all = this.deps.store.getKv<Record<string, { exp: string; stage: number }>>(EXPIRY, {});
+    // 만료일이 조금 흔들리는 것(반나절 안)은 같은 만료일로 본다
+    const told = all[id] && Math.abs(Date.parse(all[id].exp) - exp) < DAY / 2 ? all[id].stage : 99;
+    const left = exp - now;
+    const stage = left <= 0 ? 0 : left <= DAY ? 1 : left <= 7 * DAY ? 7 : 99;
+    if (!stage || stage >= told || this.isBlocked(id) || !this.inUse(id)) return;
+    this.deps.store.setKv(EXPIRY, { ...all, [id]: { exp: at, stage } });
+    const d = new Date(exp);
+    const when = `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    this.deps.notify?.(stage === 1 ? st('AI 계정 로그인이 하루 안에 만료됩니다') : st('AI 계정 로그인이 {n}일 뒤 만료됩니다', { n: Math.ceil(left / DAY) }), st('「{name}」 {when} 만료. 그 전에 눌러서 다시 로그인하면 일이 멈추지 않습니다(휴대폰에서도 됩니다).', { name: acc.name, when }), { url: `/#settings/accounts/${id}`, tag: `acct-expiry-${id}` });
+  }
+
+  /** 막힌 계정 알림 — 팀마다가 아니라 계정마다 한 번(다시 로그인할 때까지 · 풀렸다 막혔다 해도 6시간에 한 번) */
   private askLogin(id: string): void {
     const acc = this.get(id); // 숨긴 이 맥 기본 계정은 알리지 않는다
-    if (acc) this.deps.notify?.(st('AI 계정 로그인 필요'), st('「{name}」 로그인이 풀렸습니다. 눌러서 다시 로그인하세요(휴대폰에서도 됩니다).', { name: acc.name }), { url: `/#settings/accounts/${id}`, tag: `acct-login-${id}` });
+    const s = this.loginStates()[id] ?? { email: null, lost: false };
+    if (!acc || Date.now() - (s.refusedAt ?? 0) < 6 * 3600_000) return;
+    this.setLoginState(id, { ...s, refusedAt: Date.now() });
+    const { mode } = this.deps.store.getSettings().accountSwitch;
+    const to = mode === 'off' ? null : this.next(id);
+    const then = !to ? st('이 계정을 쓰는 팀·총괄은 다시 로그인할 때까지 기다렸다가 저절로 이어서 합니다.') : mode === 'auto' ? st('그동안 {to} 으로 바꿔 씁니다.', { to: to.name }) : st('기다리지 않으려면 설정 › AI 계정에서 {to} 으로 전환하세요.', { to: to.name });
+    this.deps.notify?.(st('AI 계정 로그인 필요'), `${st('「{name}」 로그인이 풀렸습니다. 눌러서 다시 로그인하세요(휴대폰에서도 됩니다).', { name: acc.name })} ${then}`, { url: `/#settings/accounts/${id}`, tag: `acct-login-${id}` });
   }
 
   /** 계정 사용량을 모두 새로 읽는다(기본 계정은 서버가 따로 주기적으로 읽음) */
@@ -234,6 +359,7 @@ export class AccountManager {
       usedBy: usedBy(a.id),
       peakPct: this.peak(a.id),
       lastLogin: this.lastLogin(a.id),
+      blockedAt: this.blocks()[a.id]?.at ?? null,
     }));
   }
 
@@ -294,10 +420,12 @@ export class AccountManager {
   /**
    * 에이전트가 이번 턴에 쓸 계정을 정한다. 지난번과 계정이 바뀌었으면 대화 기록 파일을 새 계정 폴더로 복사해 같은 세션을 이어 쓴다.
    * 기록 파일을 못 찾았을 때만 세션을 끊는다(그때는 요약을 넘겨받아 새로 시작).
-   * 돌려주는 값: 쓸 환경 변수, 세션을 끊었는지(reset), 계정이 바뀌었는지(changed).
+   * 돌려주는 값: 쓸 환경 변수, 세션을 끊었는지(reset), 계정이 바뀌었는지(changed), 로그인을 기다려야 하는지(blocked — 턴을 시작하면 안 된다).
    */
-  bind(agentId: string, accountId: string | null | undefined, allowCodex = false): { env: Record<string, string>; account: AiAccount; reset: boolean; changed: boolean } {
+  bind(agentId: string, accountId: string | null | undefined, allowCodex = false): { env: Record<string, string>; account: AiAccount; reset: boolean; changed: boolean; blocked: boolean } {
     const acc = this.effective(this.resolve(accountId, allowCodex));
+    // 로그인이 풀렸고 바꿔 쓸 계정도 없다 → 세션·기록을 건드리지 않고 기다리게 한다
+    if (this.isBlocked(acc.id)) return { env: this.env(acc), account: acc, reset: false, changed: false, blocked: true };
     const key = `acct:${agentId}`;
     const prev = this.deps.store.getKv<string | null>(key, null);
     // 처음 보는 에이전트: 예전 세션은 모두 기본 로그인(~/.claude)으로 만든 것
@@ -313,7 +441,7 @@ export class AccountManager {
       }
     }
     if (prev !== acc.id) this.deps.store.setKv(key, acc.id);
-    return { env: this.env(acc), account: acc, reset, changed };
+    return { env: this.env(acc), account: acc, reset, changed, blocked: false };
   }
 
   /** 부작용 없이: 이 선택이 지금 실제로 쓰는 계정(자동·수동 전환 중이면 바뀐 계정). 화면 표시용 */
@@ -332,7 +460,7 @@ export class AccountManager {
     return {
       accounts: this.list().map((a) => {
         const u = this.usages.get(a.id)?.last as UsageView | undefined;
-        return { id: a.id, name: a.name, provider: a.provider, plan: u?.plan ?? null, windows: u?.windows ?? [], takenAt: u?.takenAt ?? null, available: !!u?.available, error: u?.error ?? null, loggedIn: u?.login ? u.login.loggedIn : null, method: u?.login?.method ?? null, expiresAt: u?.login?.expiresAt ?? null, loginWaiting: this.logins.get(a.id)?.view.phase === 'waiting' };
+        return { id: a.id, name: a.name, provider: a.provider, plan: u?.plan ?? null, windows: u?.windows ?? [], takenAt: u?.takenAt ?? null, available: !!u?.available, error: u?.error ?? null, loggedIn: u?.login ? u.login.loggedIn : null, method: u?.login?.method ?? null, expiresAt: u?.login?.expiresAt ?? null, loginWaiting: this.logins.get(a.id)?.view.phase === 'waiting', blockedAt: this.blocks()[a.id]?.at ?? null };
       }),
       lead: Object.fromEntries(orgs.map((o) => [o.id, this.current(o.po_account ?? poDefault).id])),
       team: Object.fromEntries(teams.map((t) => [t.id, this.current(t.account).id])),
@@ -359,7 +487,7 @@ export class AccountManager {
     for (const id of ids) {
       if (id === from || this.get(id)?.provider !== provider) continue;
       const p = this.peak(id);
-      if (this.loggedIn(id) && p !== null && p < thresholdPct) return this.get(id);
+      if (this.loggedIn(id) && !this.isBlocked(id) && p !== null && p < thresholdPct) return this.get(id);
     }
     return null;
   }
@@ -375,13 +503,26 @@ export class AccountManager {
     const cur = o[acc.id];
     const p = this.peak(acc.id);
     if (cur) {
-      if (sw.mode === 'off' || (p !== null && p < sw.thresholdPct)) {
+      if (sw.mode === 'off' || (p !== null && p < sw.thresholdPct && this.usable(acc.id))) {
         delete o[acc.id]; this.setOverrides(o);
-        this.deps.notify?.(st('AI 계정 원래대로'), st('{name} 사용량이 기준 아래로 내려와 다시 씁니다.', { name: acc.name }));
+        this.deps.notify?.(st('AI 계정 원래대로'), cur.login ? st('{name} 에 다시 로그인되어 원래대로 씁니다.', { name: acc.name }) : st('{name} 사용량이 기준 아래로 내려와 다시 씁니다.', { name: acc.name }));
         this.deps.onChange();
         return acc;
       }
-      return this.get(cur.to) ?? acc;
+      const use = this.get(cur.to) ?? acc;
+      if (!this.isBlocked(use.id)) return use;
+      // 돌려쓰던 계정의 로그인이 풀림 → 다른 계정 → 없으면 (많이 썼더라도) 원래 계정
+      const other = sw.mode === 'auto' ? this.next(acc.id) : null;
+      if (other) { o[acc.id] = { ...cur, to: other.id, at: nowIso() }; this.setOverrides(o); this.deps.onChange(); return other; }
+      return this.usable(acc.id) ? acc : use;
+    }
+    // 로그인이 풀린 계정: 자동 모드면 바로 다음 계정으로(알림은 「로그인 필요」 하나로 이미 갔다), 아니면 기다린다
+    if (this.isBlocked(acc.id)) {
+      const to = sw.mode === 'auto' ? this.next(acc.id) : null;
+      if (!to) return acc;
+      o[acc.id] = { to: to.id, at: nowIso(), auto: true, login: true }; this.setOverrides(o);
+      this.deps.onChange();
+      return to;
     }
     if (p !== null && p < sw.thresholdPct) {
       // 기준 아래로 내려오면 다음에 넘을 때 다시 알릴 수 있게
@@ -412,7 +553,7 @@ export class AccountManager {
     const target = to ? this.get(to) : this.next(from);
     if (!target || target.id === from) throw new Error(st('바꿔 쓸 계정이 없습니다(로그인돼 있고 사용량이 기준 아래인 계정)'));
     if (target.provider !== (this.get(from)?.provider ?? 'claude')) throw new Error(st('Claude 와 Codex 계정끼리는 바꿔 쓸 수 없습니다'));
-    const o = this.overrides(); o[from] = { to: target.id, at: nowIso(), auto: false }; this.setOverrides(o);
+    const o = this.overrides(); o[from] = { to: target.id, at: nowIso(), auto: false, ...(this.isBlocked(from) ? { login: true } : {}) }; this.setOverrides(o);
     const asked = this.deps.store.getKv<Record<string, string>>('acct_asked', {}); delete asked[from]; this.deps.store.setKv('acct_asked', asked);
     this.deps.onChange();
     return target;
@@ -444,9 +585,10 @@ export class AccountManager {
     if (sw.mode !== 'off') for (const a of this.list()) {
       if (o[a.id]) continue;
       const p = this.peak(a.id);
-      if (p === null || p < sw.thresholdPct) continue;
+      const login = this.isBlocked(a.id);
+      if (!login && (p === null || p < sw.thresholdPct)) continue;
       const to = this.next(a.id);
-      if (to) suggestions.push({ from: a.id, to: to.id, pct: p });
+      if (to) suggestions.push({ from: a.id, to: to.id, pct: p ?? 0, ...(login ? { login } : {}) });
     }
     return { overrides, suggestions };
   }

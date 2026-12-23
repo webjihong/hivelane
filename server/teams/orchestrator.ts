@@ -25,7 +25,7 @@ import { expandGrant, IMAGE_TOOL_NAME, imageMcpServer, teamMcpServer, teamToolNa
 import { resultText, type ImageGen } from '../imagegen.ts';
 import { moveProposalLink, replyToRequester, type SelfRepo } from '../xorg.ts';
 import type { AccountManager } from '../accounts.ts';
-import { isSolo, type MemberPick, type Priority, type Project, type TemplateRole, type ToolPreset } from '../../shared/types.ts';
+import { isSolo, type MemberPick, type Priority, type Project, type TemplateRole, type ToolPreset, type Zone } from '../../shared/types.ts';
 import { compositionLabel, picksExact, planChanges, planMembers, roleOf, type MemberPlan } from '../../shared/roles.ts';
 import { assemble, checkTeam, listRoles } from './roles.ts';
 import { laneGuard, setLanes, settleSplit, splitCfg, splitPmNote, splitWork, type Room } from '../split.ts';
@@ -82,6 +82,8 @@ interface Live {
   starting: boolean;
   /** 사용자가 진행 중인 지시를 취소함 */
   cancelled: boolean;
+  /** 팀원 계정의 로그인이 풀려 못 맡긴 일 — PM 턴이 끝나면 팀이 로그인을 기다린다 */
+  loginHold: { role: string; instruction: string }[];
 }
 
 /** 조직 운영 시간(server/opHours.ts)이 넣는 문지기 — 시간 밖에는 팀을 깨우지 않는다 */
@@ -111,7 +113,11 @@ type Deferred = { k: 'message'; text: string; actor: 'user' | 'po'; as?: 'answer
 const askedAt = (question: string | null): string | undefined => parseJson<{ asked_at?: string } | null>(question, null)?.asked_at;
 const HOURS_NOTE = '[플랫폼 · 운영 시간]';
 const MEMBERS_NOTE = '[플랫폼 · 구성 변경 예약]';
+const LOGIN_RESUME = 'AI 계정에 다시 로그인되어 이어서 진행한다. 할 일 목록과 지금까지의 진행을 확인하고 남은 일을 계속해라.';
 const HOURS_RESUME = '조직 운영 시간이 시작되어 이어서 진행한다. 할 일 목록과 지금까지의 진행을 확인하고 남은 일을 계속해라.';
+
+/** 로그인이 풀려 끊긴 턴의 지시를 다시 줄 때 앞에 붙이는 말 */
+const CUT = '(로그인이 풀려 끊겼던 턴이다. 이미 한 일은 되풀이하지 말고 이어서 해라)';
 
 const MAX_NUDGES = 3;
 const MAX_ERROR_RETRY = 2;
@@ -132,7 +138,7 @@ export class Orchestrator {
 
   private L(teamId: string): Live {
     let l = this.live.get(teamId);
-    if (!l) { l = { handle: null, subHandles: new Set(), loop: null, pending: [], reported: null, asked: null, pausePending: false, hardPaused: false, errors: 0, overlapsSent: new Set(), starting: false, cancelled: false, approved: new Set(), approvedTask: new Set() }; this.live.set(teamId, l); }
+    if (!l) { l = { handle: null, subHandles: new Set(), loop: null, pending: [], reported: null, asked: null, pausePending: false, hardPaused: false, errors: 0, overlapsSent: new Set(), starting: false, cancelled: false, loginHold: [], approved: new Set(), approvedTask: new Set() }; this.live.set(teamId, l); }
     return l;
   }
   isRunning(teamId: string): boolean { const l = this.live.get(teamId); return !!(l?.loop || l?.starting); }
@@ -591,6 +597,7 @@ export class Orchestrator {
     // 아직 시작한 적 없는 팀은 선행 조건이 풀릴 때까지 시작하지 않는다(일하던 팀은 하던 턴을 이어 간 뒤 다시 기다린다)
     if (this.waits?.open(teamId) && !store.agentByRole(teamId, 'pm')?.session_id) { this.holdForWait(teamId); return; }
     const byHours = this.hoursQueued.delete(teamId);
+    const byLogin = this.loginQueued.delete(teamId);
     store.updateTeam(teamId, { state: 'running', started_at: team.started_at ?? nowIso(), error: null, paused_reason: null, pause_kind: null });
     const pm = store.agentByRole(teamId, 'pm')!;
     const l = this.L(teamId);
@@ -613,7 +620,7 @@ export class Orchestrator {
     if (fresh.state !== 'running' || fresh.pause_kind) { bus.changed('team'); return; }
     const task = store.getTask(fresh.task_id);
     const prompt = pm.session_id
-      ? this.waits?.hasNote(teamId) ? '하던 일을 이어서 진행해라. 할 일 목록과 지금까지의 진행을 먼저 확인해라.' : byHours ? HOURS_RESUME : '서버가 다시 시작되어 이어서 진행한다. 할 일 목록과 지금까지의 진행을 확인하고 남은 일을 계속해라.'
+      ? this.waits?.hasNote(teamId) ? '하던 일을 이어서 진행해라. 할 일 목록과 지금까지의 진행을 먼저 확인해라.' : byHours ? HOURS_RESUME : byLogin ? LOGIN_RESUME : '서버가 다시 시작되어 이어서 진행한다. 할 일 목록과 지금까지의 진행을 확인하고 남은 일을 계속해라.'
       : `## 업무\n${task?.title ?? fresh.name}\n\n## 지시(brief)\n${task?.brief || task?.instruction || fresh.standing_brief}\n\n작업 디렉토리: ${fresh.worktree_path}\n먼저 set_plan 으로 할 일을 정해라.`;
     this.kick(teamId, prompt);
     this.replayDeferred(teamId);
@@ -647,7 +654,7 @@ export class Orchestrator {
   private kick(teamId: string, prompt: string): void {
     const l = this.L(teamId);
     if (l.loop) { l.pending.push(prompt); l.handle?.flush?.(); return; }
-    l.reported = null; l.asked = null; l.pausePending = false;
+    l.reported = null; l.asked = null; l.pausePending = false; l.loginHold = [];
     l.pending = l.pending.filter((x) => !x.startsWith(HOURS_NOTE) && !x.startsWith(MEMBERS_NOTE)); // 지난 마감·구성 변경 알림은 버린다
     // 새 일이면 진행률을 새로 시작하고, 비슷한 과거 일의 AI 실측을 예상 근거로 붙인다
     try {
@@ -681,6 +688,7 @@ export class Orchestrator {
       let pm = store.agentByRole(teamId, 'pm')!;
       // 역할에 고른 AI 계정 — 바뀌었으면 세션을 끊고 요약으로 새로 시작
       const bound = this.deps.accounts?.bind(pm.id, this.rolesOf(teamId).find((r) => r.key === 'pm')?.account);
+      if (bound?.blocked) { this.holdForLogin(teamId, 'pm', prompt); return; }
       if (bound?.reset) { pm = store.agentByRole(teamId, 'pm')!; store.addDecision(teamId, 'engine', 'account', st('PM 계정 → {name} · 대화 기록을 찾지 못해 요약으로 새 세션', { name: bound.account.name })); }
       else if (bound?.changed) store.addDecision(teamId, 'engine', 'account', st('PM 계정 → {name} · 같은 대화로 이어감', { name: bound.account.name }));
       if (this.coolRotate(teamId, pm, 'PM')) pm = store.agentByRole(teamId, 'pm')!;
@@ -754,6 +762,19 @@ export class Orchestrator {
         store.addPoEvent('ask_human', teamId, { question: a.question, ...(a.kind ? { kind: a.kind } : {}), ...(block ? { human_why: block.detail } : {}) });
         this.deps.notifier.send({ title: st('사람 확인 필요'), body: `${after.name}: ${a.question}`, level: 'crit', url: `/#team-${teamId}`, tag: `ask-${teamId}`, scope: `team:${teamId}` });
         return;
+      }
+      // 로그인이 풀림: 장애로 세지 않는다. 같은 지시로 다시 돌면 위의 bind 가 다른 계정으로 바꾸거나 로그인 기다림으로 세운다
+      if (bound && await this.deps.accounts!.judge(bound.account.id, res)) {
+        store.addDecision(teamId, 'engine', 'account', st('「{name}」 로그인이 풀려 턴이 끊김', { name: bound.account.name }));
+        if (!prompt.startsWith(CUT)) prompt = `${CUT}\n${prompt}`;
+        continue;
+      }
+      if (l.loginHold.length) {
+        const hs = l.loginHold.splice(0);
+        prompt = `맡기지 못했던 일을 다시 맡기고 이어서 진행해라(그 팀원의 AI 계정에 다시 로그인되었다).\n${hs.map((h) => `- ${h.role} 에게 맡기려던 일: ${h.instruction}`).join('\n')}`;
+        const stuck = hs.find((h) => this.loginWait(teamId, h.role));
+        if (stuck) { this.holdForLogin(teamId, stuck.role, prompt); return; }
+        continue;
       }
       if (res.subtype === 'error_max_budget_usd') {
         const q = { text: st('예산 {budget} 에 도달했습니다. 계속할까요?', { budget: `$${after.budget_usd ?? '-'}` }), options: [st('예산 +50% 하고 계속'), st('여기서 마무리')], asked_at: nowIso(), kind: 'budget' };
@@ -972,7 +993,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     };
   }
 
-  private async delegate(teamId: string, roleKey: string, instruction: string): Promise<string> {
+  private async delegate(teamId: string, roleKey: string, instruction: string, again = false): Promise<string> {
     const { store, cfg } = this.deps;
     const l = this.L(teamId);
     const team = store.getTeam(teamId)!;
@@ -984,12 +1005,16 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const wt = team.worktree_path ?? cfg.home;
     // 독립 세션 팀원은 Codex 계정도 쓸 수 있다
     const bound = this.deps.accounts?.bind(agent.id, role.account, true);
+    if (bound?.blocked) {
+      l.loginHold.push({ role: roleKey, instruction });
+      return `아직 맡기지 못했다: ${role.name} 이(가) 쓰는 AI 계정 「${bound.account.name}」 의 로그인이 풀렸다. 사람에게 이미 알렸으니 다시 묻지 마라. 이 일 없이 할 수 있는 것만 마저 하고 report 없이 턴을 끝내라. 다시 로그인되면 알려 주고 이어서 진행한다.`;
+    }
     if (bound?.changed) store.addDecision(teamId, 'engine', 'account', (bound.reset ? st('{role} 계정 → {name} · 대화 기록을 못 찾아 새 세션', { role: role.name, name: bound.account.name }) : st('{role} 계정 → {name} · 같은 대화로 이어감', { role: role.name, name: bound.account.name })));
     const provider = bound?.account.provider ?? 'claude';
     const imgOn = provider === 'claude' && this.imageOn(team);
     if (!bound?.reset) this.coolRotate(teamId, store.getAgent(agent.id) ?? agent, role.name);
     let sessionId = bound?.reset ? null : store.getAgent(agent.id)?.session_id ?? null;
-    store.addMessage({ team_id: teamId, from_label: 'PM', to_label: role.name, kind: 'handoff', body: instruction });
+    if (!again) store.addMessage({ team_id: teamId, from_label: 'PM', to_label: role.name, kind: 'handoff', body: instruction });
     const handle = new TurnHandle();
     l.subHandles.add(handle);
     try {
@@ -1020,6 +1045,8 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       }
       if (res.sessionId) store.updateAgent(agent.id, { session_id: res.sessionId });
       if (res.contextTokens > store.getSettings().contextLimitTokens) store.updateAgent(agent.id, { session_id: null });
+      // 로그인이 풀림 → 다른 계정으로 다시 맡기거나(전환) 로그인을 기다린다
+      if (bound && !handle.pauseRequested && await this.deps.accounts!.judge(bound.account.id, res)) return await this.delegate(teamId, roleKey, instruction, true);
       const text = res.ok ? res.text || '(내용 없음)' : `실패: ${res.error ?? res.subtype}${res.text ? `\n${res.text}` : ''}`;
       store.addMessage({ team_id: teamId, from_label: role.name, to_label: 'PM', kind: 'report', body: truncate(text, 6000) });
       store.addSummary({ team_id: teamId, agent_id: agent.id, stage: role.tools === 'verify' ? '검사' : '구현', body: truncate(text, 3000) });
@@ -1248,6 +1275,63 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     this.deps.store.updateTeam(teamId, { state: 'paused', pause_kind: 'hours', paused_reason: st('운영 시간 밖 · 시작 때 자동으로 이어서 합니다') });
   }
 
+  /* ----- 로그인 기다림(AI 계정 로그인이 풀림) ----- */
+
+  /** 다시 로그인되어 대기열에 들어간 팀(시작 문구용) */
+  private loginQueued = new Set<string>();
+
+  /** 이 팀이 지금 로그인을 기다려야 하나(PM 계정 · 못 맡긴 팀원의 계정) */
+  private loginWait(teamId: string, roleKey = 'pm'): boolean {
+    const roles = this.rolesOf(teamId);
+    return [...new Set(['pm', roleKey])].some((k) => {
+      const r = roles.find((x) => x.key === k);
+      return (k === 'pm' || !!r) && !!this.deps.accounts?.waitingOn(r?.account, k !== 'pm');
+    });
+  }
+
+  /** 새 턴을 시작하지 않고 세워 둔다. 하던 지시·쌓인 지시는 DB 에 남긴다(재시작에도 유지). 팀별 알림·장애 사건은 내지 않는다 — 계정 알림 하나뿐 */
+  private holdForLogin(teamId: string, roleKey: string, prompt: string): void {
+    const { store } = this.deps;
+    const l = this.L(teamId);
+    const team = store.getTeam(teamId)!;
+    const role = this.rolesOf(teamId).find((r) => r.key === roleKey);
+    const name = this.deps.accounts!.waitingOn(role?.account, roleKey !== 'pm')?.name ?? '';
+    const k = team.lifetime === 'standing' ? 'wake' as const : 'pending' as const;
+    // 첫 지시(brief)는 시작할 때 다시 만들어 주므로 남기지 않는다
+    const fresh = !store.agentByRole(teamId, 'pm')?.session_id && prompt.replace(`${CUT}\n`, '').startsWith('## 업무');
+    for (const text of [...(fresh ? [] : [prompt]), ...l.pending.splice(0)]) if (!text.startsWith(HOURS_NOTE)) this.defer(teamId, { k, text }, true);
+    if (team.lifetime === 'task' && team.question) this.defer(teamId, { k: 'run', text: LOGIN_RESUME });
+    l.errors = 0;
+    store.setKv(`loginwait:${teamId}`, roleKey);
+    const why = st('「{name}」 로그인 기다림 · 다시 로그인하면 자동으로 이어서 합니다', { name });
+    store.updateTeam(teamId, { state: 'paused', pause_kind: 'login', paused_reason: why, error: null });
+    store.addDecision(teamId, 'engine', 'pause', why);
+    store.addMessage({ team_id: teamId, from_label: 'PO 엔진', kind: 'engine', body: why });
+    bus.changed('team');
+  }
+
+  /**
+   * 엔진 틱마다: 다시 쓸 수 있게 된 팀을 푼다. 업무 팀은 대기열로(자원 엔진이 자리에 맞춰 시작),
+   * 자리 규칙이 없는 직속 팀은 한 틱에 하나씩 · 빨강 구간에는 기다린다(한꺼번에 몰리지 않게).
+   */
+  releaseLogins(zone: Zone): void {
+    const { store } = this.deps;
+    let woke = false;
+    for (const t of store.listTeams("state = 'paused' AND pause_kind = 'login'")) {
+      if (this.isRunning(t.id) || this.loginWait(t.id, store.getKv<string>(`loginwait:${t.id}`, 'pm'))) continue;
+      const closed = this.isClosed(t.id);
+      const standing = t.lifetime === 'standing';
+      if (standing && !closed) { if (woke || zone === 'red') continue; woke = true; }
+      store.setKv(`loginwait:${t.id}`, null);
+      if (closed) { this.holdForHours(t.id); continue; }
+      store.addDecision(t.id, 'engine', 'resume', st('다시 로그인되어 이어서 진행'));
+      const state = standing ? 'idle' : t.question ? 'waiting_human' : 'queued';
+      if (state === 'queued') this.loginQueued.add(t.id);
+      store.updateTeam(t.id, { state, paused_reason: null, pause_kind: null });
+      this.replayDeferred(t.id);
+    }
+  }
+
   /* ----- 다른 팀 기다림(선행 조건) ----- */
 
   /** 사람 기다림(waiting_human)이 아니라 멈춤의 한 종류로 둔다: 질문·알림·정체 경보가 없고 자리를 쓰지 않는다 */
@@ -1287,7 +1371,8 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     return this.deps.store.getKv<Deferred[]>(`hoursq:${teamId}`, []).find((x): x is Extract<Deferred, { k: 'answer' }> => x.k === 'answer' && x.at === at);
   }
 
-  private defer(teamId: string, d: Deferred): void {
+  /** all: 같은 글이라도 버리지 않는다(실제 지시일 수 있음) */
+  private defer(teamId: string, d: Deferred, all = false): void {
     const { store } = this.deps;
     let q = store.getKv<Deferred[]>(`hoursq:${teamId}`, []);
     // 한 질문에는 마지막 답만 남긴다(승인했다가 거절로 바꾸면 거절)
@@ -1296,7 +1381,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     // 총괄이 같은 지시를 다시 보내면 한 번만
     if (d.k === 'message' && d.actor === 'po' && q.some((x) => x.k === 'message' && x.actor === 'po' && x.text === d.text)) return;
     // 점검 이상·연결 끊김처럼 같은 깨우기가 되풀이되면 한 번만
-    if (d.k === 'wake' && q.some((x) => x.k === 'wake' && x.text.slice(0, 80) === d.text.slice(0, 80))) return;
+    if (!all && d.k === 'wake' && q.some((x) => x.k === 'wake' && x.text.slice(0, 80) === d.text.slice(0, 80))) return;
     store.setKv(`hoursq:${teamId}`, [...q, d]);
     bus.changed('team');
   }
@@ -1477,6 +1562,8 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       this.hours!.grant(teamId);
       if (team.state === 'paused' && team.pause_kind !== 'deps') { this.resumeNow(teamId, 'user', st('사용자가 이 팀만 지금 켬')); team = store.getTeam(teamId)!; }
     }
+    // 로그인을 기다리는 팀: 받아 두었다가 다시 로그인되면 처리한다
+    if (team.state === 'paused' && team.pause_kind === 'login') { this.defer(teamId, { k: 'message', text, actor, as }); return 'queued'; }
     text = forAgent(this.deps.cfg, text);
     // 뒤에서 도는 작업을 기다리는 중이면 끝날 때까지 두지 않고 바로 전한다
     if (l.loop) { l.pending.push(`${who} 직접 지시: ${text}`); l.handle?.flush?.(); return 'delivered'; }
@@ -1524,7 +1611,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const team = store.getTeam(teamId);
     if (!team || team.lifetime !== 'standing' || team.state === 'archived') return;
     const l = this.L(teamId);
-    if (!this.isRunning(teamId) && this.isClosed(teamId)) {
+    if ((team.state === 'paused' && team.pause_kind === 'login') || (!this.isRunning(teamId) && this.isClosed(teamId))) {
       this.defer(teamId, { k: 'wake', text: prompt });
       if (team.state === 'running' || team.state === 'reviving') store.updateTeam(teamId, { state: 'idle' });
       return;

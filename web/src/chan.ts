@@ -26,6 +26,8 @@ const STAGE = [t('기획'), t('구현'), t('검사'), t('보고')];
 
 /** 다른 팀을 기다리며 쉬는 중(사람 기다림 아님) */
 export const onWait = (tm: TeamView) => tm.state === 'paused' && tm.pause_kind === 'deps';
+/** AI 계정 로그인이 풀려 기다리는 중(다시 로그인하면 저절로 이어서 함) */
+export const onLogin = (tm: TeamView) => tm.state === 'paused' && tm.pause_kind === 'login';
 /** 「A · 완료」 「B · PR #12 병합」 */
 export const waitOne = (w: { name: string; cond: WaitCond; pr?: number | null }): string => `${w.name} · ${w.cond === 'done' ? t('완료') : w.pr ? t('PR #{n} 병합', { n: w.pr }) : t('PR 병합')}`;
 export const waitText = (tm: TeamView): string => (Array.isArray(tm.waiting_on) ? tm.waiting_on : []).map(waitOne).join(', ');
@@ -37,6 +39,7 @@ export function sideNote(tm: TeamView, _now: number): { text: string; cls: strin
   if (tm.state === 'down' || tm.state === 'reviving') return { text: tm.state === 'down' ? t('장애') : t('복구 중'), cls: 'b-ask' };
   if (tm.state === 'running') return { text: tm.lifetime === 'standing' ? t('일하는 중') : `${STAGE[Math.min(tm.stage, 3)]} ${Math.min(tm.stage, 3) + 1}/4`, cls: 't-run' };
   if (onWait(tm)) return { text: t('다른 팀 기다림'), cls: 't-pause' };
+  if (onLogin(tm)) return { text: t('로그인 기다림'), cls: 't-pause' };
   if (tm.state === 'paused') return { text: tm.pause_kind === 'hours' ? t('운영 시간 밖') : tm.pause_kind?.startsWith('engine') ? t('멈춤 · 자동 재개 대기') : t('멈춤'), cls: 't-pause' };
   if (tm.state === 'queued') return { text: t('대기열'), cls: 't-muted' };
   return null;

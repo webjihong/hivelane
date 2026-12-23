@@ -60,7 +60,7 @@ function progLine(store: Store, t: TeamRow): string {
   const p = progressView(store, t);
   if (!p || p.done_at) return '';
   const cur = p.current != null ? p.steps[p.current]?.text : null;
-  const ph = t.pause_kind === 'deps' && t.state === 'paused' ? '다른 팀 기다림' : { run: '일하는 중', wait: '사람 기다림', paused: '멈춤', queued: '대기열', done: '끝' }[p.phase];
+  const ph = t.pause_kind === 'login' && t.state === 'paused' ? 'AI 계정 로그인 기다림(다시 로그인하면 자동으로 이어 감)' : t.pause_kind === 'deps' && t.state === 'paused' ? '다른 팀 기다림' : { run: '일하는 중', wait: '사람 기다림', paused: '멈춤', queued: '대기열', done: '끝' }[p.phase];
   return ` · 진행 ${p.pct}%(${ph}${cur ? ` · 지금: ${truncate(cur, 60)}` : ''}${p.remaining_min != null ? ` · 남은 AI 약 ${p.remaining_min}분` : ''}${p.est_total_min != null ? ` · 전체 AI 예상 ${p.est_total_min}분` : ''} · 일한 AI ${Math.round(p.active_ms / 60000)}분${p.wait_min ? ` · 사람 기다림 ${p.wait_min}분` : ''}${p.note ? ` · ${truncate(p.note, 80)}` : ''})`;
 }
 
@@ -171,7 +171,9 @@ export class PoAgent {
       if (own && this.cancelled) { this.cancelled = false; if (!res.answered) { this.chat({ role: 'event', body: st('사용자가 총괄 응답을 취소함'), tone: 'info' }); return; } }
       if (own && this.firstInterrupt) { this.firstInterrupt = false; return; }
       if (say && say !== '-' && (res.ok || res.answered)) this.sayBackground(say, own);
-      else if (!res.ok && !res.interrupted) this.chat({ role: 'event', body: st('총괄 응답 실패: {err}', { err: res.error ?? res.subtype }), tone: 'warn' });
+      else if (this.deps.accounts && await this.deps.accounts.judge(this.deps.accounts.current(this.poAccount()).id, res)) {
+        if (!this.queue.resume()) this.queue.setResume({ text: '뒤에서 돌리던 작업이 끝났는데 AI 계정 로그인이 풀려 결과를 확인하지 못했다. 결과를 확인해 이어서 해라', doing: null, at: new Date().toISOString() });
+      } else if (!res.ok && !res.interrupted) this.chat({ role: 'event', body: st('총괄 응답 실패: {err}', { err: res.error ?? res.subtype }), tone: 'warn' });
     } catch (e) { log.error('백그라운드 알림 차례 처리 실패', e); } finally {
       if (own) { this.busy = false; this.busySince = null; this.progress = null; this.handle = null; }
       if (lock) this.running = false;
@@ -263,6 +265,29 @@ export class PoAgent {
     await this.handle.interrupt();
   }
 
+  /* ---------- 로그인 기다림: 총괄이 쓰는 AI 계정의 로그인이 풀리면 메시지·사건을 남겨 둔 채 턴을 시작하지 않는다 ---------- */
+
+  /** 다시 로그인됐는지 보는 간격 */
+  static LOGIN_POLL_MS = 5000;
+  private loginTimer: NodeJS.Timeout | null = null;
+  /** 직전 차례가 로그인 풀림으로 끊겨 같은 것을 다시 전하는 중 */
+  private cut = false;
+  private poAccount(): string | null { return this.org()?.po_account ?? this.deps.store.getSettings().poAccount; }
+  /** 기다려야 하면 true(대화에는 한 번만 알린다) */
+  private holdForLogin(): boolean {
+    const key = `po:loginwait:${this.orgId}`;
+    const acc = this.deps.accounts?.waitingOn(this.poAccount()) ?? null;
+    const told = this.deps.store.getKv<string | null>(key, null);
+    if ((acc?.id ?? null) !== told) {
+      this.deps.store.setKv(key, acc?.id ?? null);
+      this.chat(acc
+        ? { role: 'event', tone: 'warn', body: st('AI 계정 「{name}」 로그인이 풀려 기다립니다. 다시 로그인하면 남겨 둔 메시지부터 이어서 합니다.', { name: acc.name }), links: [{ label: st('로그인하기'), href: `#settings/accounts/${acc.id}` }] }
+        : { role: 'event', tone: 'good', body: st('다시 로그인되어 이어서 합니다') });
+    }
+    if (acc && !this.loginTimer) { this.loginTimer = setTimeout(() => { this.loginTimer = null; void this.pump(); }, PoAgent.LOGIN_POLL_MS); this.loginTimer.unref(); }
+    return !!acc;
+  }
+
   private scheduleEvents(): void {
     if (this.eventTimer) return;
     this.eventTimer = setTimeout(() => { this.eventTimer = null; if (!this.jobs.some((j) => j.kind === 'events')) this.jobs.push({ kind: 'events' }); void this.pump(); }, 3000);
@@ -283,6 +308,7 @@ export class PoAgent {
     this.running = true;
     try {
       while (this.jobs.length || this.queue.hasQueued() || this.pendingResume()) {
+        if (this.holdForLogin()) return;
         // 먼저 처리할 것이 있으면 그것만 · 아니면 대기 메시지·사건을 한 턴에 묶는다
         const first = this.queue.hasFirst();
         const resumeJob = !first && !this.queue.hasQueued() ? this.pendingResume() : null;
@@ -299,19 +325,27 @@ export class PoAgent {
         if (!userTexts.length && !events.length) { this.queue.finishTurn(); continue; }
         this.current = userTexts;
         bus.changed('po');
-        await this.turn(userTexts, events);
+        this.cut = await this.turn(userTexts, events) === 'login';
         this.current = [];
+        if (this.cut) {
+          // 하나도 잃지 않게 되돌린다: 메시지는 대기열 · 사건은 처리 안 됨 그대로 · 멈췄던 일도 다시
+          this.queue.requeue();
+          if (resumeJob && !this.queue.resume()) this.queue.setResume(resumeJob);
+          this.jobs.push(...batch);
+          bus.changed('po');
+          continue;
+        }
         this.queue.finishTurn();
         bus.changed('po');
       }
     } finally { this.running = false; }
   }
 
-  private async turn(userTexts: string[], events: ReturnType<Store['pendingPoEvents']>): Promise<void> {
+  private async turn(userTexts: string[], events: ReturnType<Store['pendingPoEvents']>): Promise<'login' | void> {
     const { store, cfg } = this.deps;
     const agent = this.agentRow();
     const projects = store.listProjects(this.orgId);
-    const parts: string[] = [];
+    const parts: string[] = this.cut ? ['(직전 차례가 AI 계정 로그인이 풀려 끊겼다. 아래는 그때 전한 것을 다시 전하는 것이다. 이미 한 일은 되풀이하지 마라)'] : [];
     if (events.length) {
       parts.push(events.map((e) => {
         const t = store.getTeam(e.team_id);
@@ -371,7 +405,8 @@ export class PoAgent {
     const handle = new TurnHandle();
     this.handle = handle;
     try {
-      const bound = this.deps.accounts?.bind(agent.id, this.org()?.po_account ?? store.getSettings().poAccount);
+      const bound = this.deps.accounts?.bind(agent.id, this.poAccount());
+      if (bound?.blocked) return 'login';
       const resume = bound?.reset ? null : agent.session_id;
       // 외부 연결: 조직이 켜고 「총괄도 사용」인 것만. 읽기는 바로, 쓰기는 매번 사용자 허락(카드)
       const ext = this.deps.mcp ? await this.deps.mcp.reg.forSession({ orgId: this.orgId, teamId: null, who: 'po' }, () => 'write', bound?.account.id).catch(() => null) : null;
@@ -410,6 +445,7 @@ export class PoAgent {
         else this.chat({ role: 'event', body: st('사용자가 총괄 응답을 취소함'), tone: 'info' });
         return;
       }
+      if (bound && await this.deps.accounts!.judge(bound.account.id, res)) return 'login';
       if (res.ok) store.markPoEventsHandled(events.map((e) => e.id));
       // 뒤에서 도는 작업이 있으면 그 세션을 계속 쓴다(새 세션으로 바꾸면 작업이 꺼진다)
       if (res.contextTokens > store.getSettings().contextLimitTokens && !this.background().length) {
@@ -494,8 +530,8 @@ export class PoAgent {
     if (!agent.session_id || this.busy) return null;
     const handle = new TurnHandle();
     try {
-      const bound = this.deps.accounts?.bind(agent.id, this.org()?.po_account ?? store.getSettings().poAccount);
-      if (bound?.reset) return null;
+      const bound = this.deps.accounts?.bind(agent.id, this.poAccount());
+      if (bound?.reset || bound?.blocked) return null;
       const res = await this.deps.runner.runTurn({
         agent, team: null, cwd: this.workDir(), systemAppend: agent.system_prompt, allowedTools: [], additionalDirectories: [cfg.uploadsDir], writableRoots: [this.workDir()],
         blockedPatterns: [...PO_GIT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY, settingSources: [], resume: agent.session_id, env: bound?.env, label: 'PO', priority: 'urgent', standing: true, linger: () => true,
@@ -958,6 +994,7 @@ ${chat}
         if (this.fwd?.from) linkTeam(store, teamId, this.fwd); // 다른 조직 요청 → 결과 자동 회신
         const r = orch.message(teamId, msg, 'po', as === 'reopen' ? undefined : as);
         const asking = before.state === 'waiting_human' && !!before.question && (!parseJson<{ kind?: string } | null>(before.question, null)?.kind || parseJson<{ kind?: string } | null>(before.question, null)?.kind === 'ask');
+        if (r === 'queued' && store.getTeam(teamId)?.pause_kind === 'login') return '받아 두었다: 이 팀이 쓰는 AI 계정의 로그인이 풀려 기다리는 중이다. 다시 로그인하면 자동으로 전하고 이어서 일한다. 다시 보내지 마라.';
         if (r === 'queued' && this.hours()?.closed(teamId)) return '받아 두었다: 지금은 조직 운영 시간 밖이라 시작 때 팀에 전한다. 사용자가 지금 하라고 했으면 resume_team 으로 이 팀만 켠다.';
         if (r === 'delivered') return asking ? (as === 'instruction' ? '새 지시로 전달했고 팀이 다시 일한다(팀의 질문은 답하지 않은 채 그대로 남겼다).' : '팀이 올린 질문의 답으로 전달했고 팀이 다시 일한다(새 지시였다면 as: \'instruction\' 으로 보내야 질문이 그대로 남는다).') : before.state === 'waiting_human' ? '전달했고 팀이 다시 일한다.' : '전달했다.';
         if (before.state === 'waiting_human') return '전달만 해 두었다. 이 팀은 사람만 답할 수 있는 질문(예산·명령 승인·임시 권한)을 기다리고 있어, 사용자가 팀 채널 질문 카드에서 답해야 진행된다. 사용자에게 그렇게 알려라.';

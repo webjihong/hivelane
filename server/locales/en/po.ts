@@ -59,4 +59,7 @@ export default {
   '총괄 복귀 이유: {reason}': 'Reopened by the Lead: {reason}',
   '「{name}」 업무팀 복귀(총괄) · {reason}': '"{name}" reopened as a task team (Lead) · {reason}',
   '구성 변경 이유: {reason}': 'Reason for composition change: {reason}',
+  'AI 계정 「{name}」 로그인이 풀려 기다립니다. 다시 로그인하면 남겨 둔 메시지부터 이어서 합니다.': 'AI account "{name}" is logged out, so I\'m waiting. After you log in again I continue from the kept messages.',
+  '로그인하기': 'Log in',
+  '다시 로그인되어 이어서 합니다': 'Logged in again, continuing',
 } as Record<string, string>;
