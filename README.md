@@ -57,9 +57,11 @@ Everything runs **on your Mac**. Your code and records never go to another serve
 
 ### 1. Say what you need, and the Lead builds a team
 
-Say something like "Payment went through, but the order still shows as awaiting payment. Please fix it," and the Lead sizes up the job and proposes a team (PM, developer, QA, reviewer, models, budget). Approve it and the team is created and starts right away. Ask "Give me a rundown of where the teams are" and you get a table (screenshot above).
+Say something like "Payment went through, but the order still shows as awaiting payment. Please fix it," and the Lead sizes up the job and proposes a team put together from roles: one developer for a small change, PM + developer + QA for a new feature, and always a verifying role for risky work. Approve it and the team is created and starts right away. Ask "Give me a rundown of where the teams are" and you get a table (screenshot above).
 
-**Keep talking while the Lead works.** Messages you send while the Lead is thinking line up in a visible **queue** above the input. You can let one wait its turn, **add it to the current work** (⌘Enter) or **handle it first** (⇧⌘Enter; the interrupted work resumes by itself afterwards), and edit, cancel or reorder them. Long waits such as CI runs, PR checks, ECS deploys or long terminal commands go to **watches**: the Lead ends its turn and is told when they finish.
+**Keep talking while the Lead works.** Messages you send while the Lead is thinking line up in a visible **queue** above the input. You can let one wait its turn, **add it to the current work** (⌘Enter) or **handle it first** (⇧⌘Enter; the interrupted work resumes by itself afterwards), and edit, cancel or reorder them. Long waits such as CI runs, PR checks, ECS deploys or long terminal commands go to **watches**: the Lead ends its turn and is told when they finish. If the Lead leaves a server or a test running, you still get the answer at once: *Answered · N background tasks running* lists each task with a button to stop it.
+
+<img src="docs/images/en/background.png" alt="Lead chat: Answered, 2 background tasks running, each with its command, running time and a stop button" width="900" />
 
 ### 2. Teams work on their own while you watch
 
@@ -68,6 +70,8 @@ Say something like "Payment went through, but the order still shows as awaiting 
 Each team has its own channel where you can see, in real time, its stage (**Plan → Build → Check → Report**), its to-do list, what each member (agent) is doing right now, and how much it has spent (cost display can be turned off in Settings; it is off by default when every account is a subscription login). Click a member to see which commands it ran and which files it changed. You can jump in at any time to give instructions directly or pause the team.
 
 Longer jobs get a **progress bar**. Each plan step carries an estimate in AI minutes (never human work-days), and the bar fills as steps finish. It pauses while a team waits for you, and it never goes backwards. The Lead chat shows every team's bar in a foldable **In progress** strip, with teams waiting for you listed first.
+
+**Teams adapt as the work goes.** A one-person team can grow into a full team midway, and you can change a team's members without losing its conversation. A team can **wait for another team** to finish or for its PR to be merged, then start by itself. With the **splitting policy** (per organization, off by default), independent parts of a job run side by side.
 
 <img src="docs/images/en/progress.png" alt="Lead chat with the In progress strip: one bar per team, teams waiting for you first, remaining AI minutes" width="900" />
 
@@ -176,6 +180,7 @@ See [User guide › Settings](docs/GUIDE.md#7-settings).
 - **Updates**: Hivelane checks for new versions; Homebrew installs update with one **Update now** button.
 
 - **PRs, repositories, scripts**: See checks and reviews on open PRs and merge them, and run frequently used terminal commands with a button (from your phone, too).
+- **Operating hours**: per organization, pause teams at night or on weekends and resume them on schedule (off by default).
 - **Safety rails**: Teams can't write outside their own working folder, and dangerous commands like `git push --force` and `rm -rf` are blocked. Production database and deploy commands only run after **human approval**. Commits and pushes must be allowed per project.
 
 ---

@@ -5,6 +5,48 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3). The middle number goes up only for big features; smaller features, improvements and fixes go up the last number.
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## 1.9.0 — 2026-12-23
+
+### Upgrade notes
+- **Back up first.** Settings › Backup › *Back up now*. The first start upgrades the database (6 small additions; existing teams, chats and settings are kept). There is no automatic downgrade: to go back to 1.8.1, restore that backup.
+- **Restart the server after upgrading.** Almost everything below is on the server. Until then a yellow **Server restart needed** banner appears and the new parts stay off.
+- **Teams are now put together from roles, not from a fixed template.** The Lead picks roles from a list by *kind of work*. UI changes, small changes and edits to existing features get one developer. Large changes and new features get PM + developer + QA. Risky areas (production, payments, DB migrations, infrastructure, security) always need a verifying role. Your templates still work and their roles were added to the list.
+- **New options start off:** *Operating hours* and *Split work that can be split and run it in parallel*, both per organization.
+- **Super permission also turns on "Lead decides permission requests"** while it is active. It goes back to your setting when it ends.
+- **Background commands behave differently.** When the Lead has answered, the turn ends at once even if a command it started is still running. Background tasks are stopped when the server stops, when a team ends or is cleaned up, and when the session has to be reopened because its tools or model changed.
+
+### Added
+- **"Answered · N background tasks running".** The Lead used to look like it was *thinking* for as long as a server or watch command it had started kept running, and its answer, the notification and the next message all waited.
+  - Now the answer and notification arrive at once, and you can keep talking.
+  - Each task shows its description, command (secrets masked) and running time, with a button that stops only that task and its child processes.
+  - When a test or build finishes, the Lead picks up the result and continues by itself.
+  - After 30 minutes you get one reminder. Nothing is stopped automatically.
+  - Teams still wait for results they need before reporting, but your instructions now reach them while they wait.
+- **Role assembly and kinds of work.** The proposal card shows the kind of work, the members and why. You can change them on the card, and the same safety rules are checked again.
+- **A one-person team can grow midway.** If the job turns out bigger, it asks for more members. The same session becomes the PM and carries on.
+- **Change a team's members after it was created** (standing and task teams). The conversation, work folder and branch stay. If the team is working, the change waits for a safe moment and can be cancelled.
+- **Wait for another team.** A team can wait until another team reports done or its PR is merged, then starts by itself with that result. Circular waits are refused, and you can release a wait.
+- **Splitting policy** (per organization, off by default, 2–5 lanes, 3 by default). The Lead and PMs first check whether a job has independent parts, and run them as several teams or several developers.
+  - Overlapping files are detected before a team is proposed.
+  - Developers in one team share a work folder, so each may only edit the files of their own lane. Edits made through shell commands can't be blocked.
+  - Verification, approvals and resource limits stay the same. When the Mac is busy, work isn't split.
+  - Results are recorded so split and unsplit work can be compared. Test, build and CI time doesn't shrink by splitting.
+- **Operating hours** (per organization, off by default). Teams pause and resume at set times and days, with a grace period and exceptions. Instructions sent outside hours are kept and handled at the start.
+- **The Lead can reopen a finished task team** and give it the next instruction, in the same conversation and work folder.
+- **Where the time went:** each job shows time to first edit, hand-offs, queueing, commands and AI replies. Uncommitted changes show while a team works.
+
+### Improved
+- **"Thinking" says exactly what is happening:** a command running, the next step being worked out, or waiting for your approval, a heavy-command slot or a background task. Actions and watches share one card.
+- **Super permission warns you 15 minutes before it ends** (optional) and tells you when it has ended.
+- **Fewer repeated searches and tests in teams.** A PM's hand-off now includes the files already read and the checks already run, and PMs make small fixes themselves.
+
+### Fixed
+- **The Lead stayed "thinking" after its final answer** when publishing an artifact started a live-update watcher, or when Claude Code never signalled the end of the turn.
+- **All tools were refused** in turns started by a background-task notification.
+- **Read tools of connections were treated as writes** when their name starts with the service name, such as `notion-fetch`. Read-only roles couldn't use them.
+- **Creating a team with several members could rarely fail** because two members got the same ID.
+- **Reopening a team whose work folder had been deleted** now restores the folder.
+
 ## 1.8.1 — 2026-12-17
 
 ### Upgrade notes

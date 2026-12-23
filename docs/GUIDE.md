@@ -33,7 +33,7 @@ In the Lead channel, give instructions the way you'd normally talk.
 
 > In the my-app repository, fix the show-password button on the login screen. Include tests.
 
-1. The Lead refines the task and posts a **team proposal card** (project, template, roles, models, budget).
+1. The Lead refines the task and posts a **team proposal card** (project, kind of work, roles, models, budget).
 2. Edit the card or **approve** it as is; the team is created and goes into the queue. (Auto-approval can be turned on in Settings.)
 3. The engine checks resources and starts the team. The team works in a worktree dedicated to the task (branch `hivelane/<task id>`).
 4. When it's done, the PM reports and you get a notification. Changed files and summaries are kept in the team details.
@@ -49,6 +49,16 @@ You can also ask the Lead for things like these:
 | "Learn this" / "Remember this" / "Forget that" | The Lead remembers procedures and facts (view and edit them under "What the Lead has learned") |
 | "Create a check team" | Creates a standing team |
 
+**How the Lead picks a team.** It looks at the *kind of work* and picks roles from the role list (Settings › Team templates › Roles).
+
+| Kind of work | Default team |
+| --- | --- |
+| UI change, small change, edit to an existing feature | One developer |
+| Large change, new feature | PM + developer + QA |
+| Risky area: production, payments, DB migrations, infrastructure, security | Any of the above plus at least one verifying role (required) |
+
+You can change the kind of work and the members on the card. If a one-person job turns out bigger, the team asks for more members and the same session carries on as the PM.
+
 **Attachments:** besides images you can attach documents — PDF, text and Markdown, CSV, JSON, code files and Office files (docx, xlsx, pptx, a text copy is extracted) — with the clip button, by dropping or pasting (images 10 MB, documents 20 MB). The Lead and teams open them directly.
 
 **While the Lead thinks** the bubble shows elapsed time, what the Lead says it is doing and how long is left, the current step and its recent actions. **↩** on any message (or **Ask about this part** after selecting text) quotes it in your next message, in the Lead chat and in team channels. **🗑** deletes messages for good: this one, from here down, or several. It also removes them from search, summaries and the AI's session memory, and can't be undone.
@@ -56,6 +66,16 @@ You can also ask the Lead for things like these:
 **Messages sent while the Lead is working** wait in a **queue** shown above the input (🕒 *Waiting n*). For each one: **＋ Add to current work** (⌘Enter when sending; it reaches the Lead at its next tool step), **⏸ First** (⇧⌘Enter; the current turn stops, this one is handled, then the stopped work resumes by itself — *Don't resume* cancels that), back to *In order*, **✎ Edit** and **✕ Cancel** while it waits, and drag to reorder. The queue survives a server restart.
 
 **Watches.** For long waits — a GitHub Actions run, PR checks, an ECS deploy or a long terminal command — the Lead registers a **watch** and ends its turn, so you can keep talking. Watches are checked every 30 seconds (time limit 120 minutes by default) and the Lead gets the result (failed job, last log lines) when they finish. They are listed above the input (👁) and can be cancelled there.
+
+**Background tasks.** When the Lead leaves a command running (a test, a build, a local server), its answer still arrives at once and the status changes to *Answered · N background tasks running*.
+- Each task shows its description, command (secrets masked) and running time. The button next to it stops only that task and its child processes.
+- When a test or build finishes, the Lead picks up the result and continues by itself. You can send messages in the meantime.
+- A task that runs longer than 30 minutes gets one reminder. Nothing is stopped automatically, except when the server stops, the team ends or is cleaned up, or the session has to be reopened because its tools or model changed.
+- Teams wait for the results they need before reporting. Your instructions reach them while they wait, and their tasks show in the team channel.
+
+<img src="images/en/background.png" alt="Answered, 2 background tasks running, in the Lead chat" width="800" />
+
+**Waiting for another team.** Tell the Lead "start this after team A is done" or "after A's PR is merged". The team waits without using tokens, then starts with that team's result. If the other team fails, or two teams would wait for each other, the Lead is told. You can release the wait in the team channel.
 
 **Ending a team on your condition.** Tell the Lead when a team should end ("end it once the tests pass") and the Lead records it with your words. The team channel shows *🏁 Auto-finish on completion: …* with **Cancel**. When the team reports done, the Lead checks the report against the condition and ends the team.
 
@@ -65,6 +85,12 @@ You can also ask the Lead for things like these:
 - **PM questions and command approval requests** appear as cards above the input box. Click a button or answer in your own words and the team gets back to work right away.
 - Instructions you send while the team is working are applied at the next step. **Cancel run** interrupts what it's doing right now.
 - Buttons at the top: Pause / Resume / Restart, PRs from this team, **Team details** (to-dos, changed files, decision log, per-member activity stream, standing brief, environment).
+
+### Changing a team's members
+
+Ask the Lead, or use **Members** in Team details on the Mac. This works for task teams and standing teams.
+- The conversation, work folder, branch and remaining members carry on. Before you save, you see who is added, removed and kept.
+- If the team is working, the change is scheduled for a safe moment (a task team: between PM turns; a standing team: when it goes idle). You can cancel it until then.
 
 ### Standing teams
 
@@ -141,7 +167,7 @@ Turn terminal commands you use often into buttons and run them from your Mac or 
 | Storage | What takes up how much space in the DB (activity logs, indexes, conversations, etc.), folder sizes (worktrees, patches, logs, images) and Ollama model size, DB compaction |
 | Backup | Conversations, summaries, activity logs, settings and uploaded images in a single file (tar.gz) · automatic backup (off / every few hours (30 min, 1, 2, 3, 6, 12 hours) / daily / weekly · day and time; if missed, runs as soon as the Mac wakes; skipped if nothing changed) · keep the latest N · destinations: a folder on this Mac · Synology NAS (a folder connected in Finder, or WebDAV) · AWS S3 (including compatible services), several at once · passwords and secret keys are stored in the macOS Keychain · "Browse" shows that point in time's team conversations, summaries, activity logs and Lead conversations read-only · "Restore" first backs up the current state, then restarts the server and swaps it in (settings live in ~/.hivelane/backup.json, so they stay the same after a restore) · by default cleanup patches and the semantic search index are left out (turn on "Also back up cleanup patches" — code only — or untick "Leave out the semantic search index"; the index is rebuilt after a restore) · rules for what worktree cleanup patches leave out (size, extensions, folders) · uploads stream at any size |
 | Shortcuts | Every action (general, AI, terminal, each snippet and script) with search, Change, clash warnings and reset · run panel options (fold after success, position/size reset) · in the Mac app: what a successful run does to the run panel window and whether floating terminal windows reopen · saved on this device |
-| Team templates | A set of roles (name, model, account, run mode, tools, instructions) · an empty account means the default account; members called through the Agent tool use the PM's account · Codex accounts can only be picked for "Separate session" members (read tools → read-only sandbox, verify/write → write access to the worktree only · network off · model is the Codex default) |
+| Team templates | **Roles**: the list the Lead builds teams from (access level, model, run mode, instructions, verifying or not) and the member limit · **Templates**: a set of roles (name, model, account, run mode, tools, instructions) · an empty account means the default account; members called through the Agent tool use the PM's account · Codex accounts can only be picked for "Separate session" members (read tools → read-only sandbox, verify/write → write access to the worktree only · network off · model is the Codex default) |
 
 **Who notifies — whoever gave the instruction.** Each event produces one notification (Slack, push and on-screen alike). Work the Lead assigned to a team (`send_to_team`, an approved proposal): when it's done or answered, only the Lead notifies you, with its conclusion and a link to the team; the team itself stays quiet (the result is still in the team channel with an unread mark). If the Lead hasn't passed it on within the fallback time (5 minutes by default), the team alert is sent instead, so nothing is ever left unannounced. Work you gave a team directly in its channel: only the team notifies. Things only you can answer (command approval, temporary permissions, budget cap): the team notifies with a link straight to that card, and the Lead doesn't repeat it. Failures, pauses and resource problems: only the Lead notifies. If instructions are mixed, whoever gave the last one decides. A reply to a request from another organization is announced only by that organization's Lead. Turn on **Team alerts for Lead-assigned work** in Settings › Notifications to also get the team alert.
 
@@ -259,6 +285,11 @@ Split unrelated work — e.g. a company platform and a game — into **organizat
 - **Between organizations:** blocked by default. A Lead only forwards a message to another organization's Lead (`forward_to_org`) when you tell it to in that conversation, and searches everything only when you ask for "all".
 - **Lead decides permission requests** (off by default): teams' command approvals and temporary-tool requests go to that organization's Lead, which allows them (once or for the task) or refuses them with a reason. If it can't decide within 5 minutes, or you answer first in the team channel, it's yours. Secrets and credentials, force pushes, direct pushes to protected or base branches, payments, production deploys and infrastructure, and hard-to-undo commands always come to you.
 - **Super permission** (off by default, Mac only): for a set time (1 hour, today, 7 days or until turned off), every permission request in the organization is allowed without asking, except anything involving money (payments, purchases, subscriptions, refunds, paid plans, ad spend). Safety sub-options, on by default, still block sending secrets outside and destructive git and database commands. A red **Super permission ON** banner at the top turns it off in one click. Precedence: super permission, then the Lead, then you. Every decision, by the Lead or automatic, is listed under *Permission decisions* in the organization card.
+- **Operating hours** (off by default): set a start and end time, days, a grace period and teams that are exempt. At the end time teams are told to wrap up and then pause; at the start time only the teams paused by the schedule resume. Instructions sent outside hours are kept and handled at the start, or you can turn teams on just this once.
+- **Split work that can be split and run it in parallel** (off by default): the Lead and PMs first check for independent parts and run them as several teams or several developers, up to the number of lanes you choose (2–5, 3 by default).
+  - Small work stays with one person. Files that overlap with another team are refused or put in order.
+  - Developers in one team share a work folder. Each can edit only the files of their own lane, and only the PM edits shared files and uses git. Edits made through shell commands can't be blocked.
+  - Approvals, verification and CPU/memory limits are unchanged. It uses more tokens, and test, build and CI time doesn't shrink.
 - **Undo:** Settings › Organizations › **Merge organizations** puts everything back into the first organization (after another backup). You can also restore a backup file.
 - **Phone:** switching, overview, answering and talking to the Lead work remotely; creating, moving, splitting and merging are Mac-only.
 

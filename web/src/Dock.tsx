@@ -149,5 +149,5 @@ export function TeamBackground({ id, tasks }: { id: string; tasks: unknown }) {
   const now = useBox(clock);
   const n = bgList(tasks).length;
   if (!n) return null;
-  return <div className="panel dk-card"><div className="dk-ct">{t('뒤에서 도는 작업')} {n}</div><BgTasks tasks={tasks} now={now} stopUrl={(x) => `/api/teams/${encodeURIComponent(id)}/background/${encodeURIComponent(x)}/stop`} /></div>;
+  return <div className="dock dock-a"><div className="panel dk-card"><div className="dk-ct">{t('뒤에서 도는 작업')} {n}</div><BgTasks tasks={tasks} now={now} stopUrl={(x) => `/api/teams/${encodeURIComponent(id)}/background/${encodeURIComponent(x)}/stop`} /></div></div>;
 }
