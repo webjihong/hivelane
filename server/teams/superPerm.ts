@@ -107,7 +107,10 @@ export function isMoneyTool(service: string, tool: string, input: unknown): bool
   return MONEY.test(tool) || (!/^(get|list|search|read|fetch|find|query|view|describe|retrieve)/i.test(tool) && MONEY.test(JSON.stringify(input ?? '').slice(0, 2000)));
 }
 /** 브라우저 행동 종류(click:결제 등)가 돈 행동인가 */
-export const isMoneyBrowser = (kind: string, input: unknown): boolean => MONEY.test(kind) || (/^click|submit|enter/.test(kind) && MONEY.test(JSON.stringify(input ?? '').slice(0, 1000)));
+/** 단추 글자로만 쓰는 말(명령·주소에는 흔해서 넓은 판정에는 넣지 않는다) */
+const MONEY_BUTTON = /\bpay\b|주문 ?(하기|확정)|place (an |your )?order|order now|충전|후원|donate|입금|출금|withdraw/i;
+export const isMoneyButton = (text: string): boolean => MONEY.test(text) || MONEY_BUTTON.test(text);
+export const isMoneyBrowser = (kind: string, input: unknown): boolean => MONEY.test(kind) || (kind.startsWith('click') && MONEY_BUTTON.test(kind)) || (/^click|submit|enter/.test(kind) && MONEY.test(JSON.stringify(input ?? '').slice(0, 1000)));
 
 /** 비밀값을 밖으로 보내는 명령(네트워크로 보내는 것 + 비밀값 출처) */
 const SENDER = /(\bcurl\b|\bwget\b|\bnc\b|\bncat\b|\bscp\b|\brsync\b|\bsftp\b|\bftp\b|\bhttpie\b|\bhttp\s+(post|put)\b|\bgh\s+(gist\s+create|api\b[^|;&]*-[fF])|\baws\s+s3\s+cp\b|\bmail\b|\bsendmail\b)/i;

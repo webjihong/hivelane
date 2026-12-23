@@ -1,3 +1,4 @@
+import { okOption } from './siteAllow.ts';
 import { useEffect, useRef, useState } from 'react';
 import { whenText } from './OpHours.tsx';
 import { PurgeBar, PurgeButton, PurgeScope } from './Purge.tsx';
@@ -166,7 +167,7 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
             <div className="tc-ask-h">{approval ? t('명령 승인 요청') : t('PM 질문')} · {hhmm(tm.question!.asked_at)} · {t('답하면 바로 다시 일합니다')}</div>
             <div className="tc-ask-q"><RichText text={tm.question!.text} /></div>
             {tm.question!.options.length > 0 && (
-              <div className="tc-ask-o">{tm.question!.options.map((o, i) => <button key={o} type="button" className={`btn${i === 0 ? ' primary' : ''}`} onClick={() => void send(o)}>{o}</button>)}</div>
+              <div className="tc-ask-o">{tm.question!.options.map((o, i) => <button key={o} type="button" className={`btn${i === 0 ? ' primary' : ''}`} onClick={() => { if (okOption(o)) void send(o); }}>{o}</button>)}</div>
             )}
           </div>
         )}

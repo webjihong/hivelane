@@ -1,3 +1,4 @@
+import { okOption } from './siteAllow.ts';
 import { CLOSABLE, TeamCleanButton } from './GitClean.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Priority, StateSnapshot, TeamDetail, TeamView, TimeSpent } from '../../shared/types.ts';
@@ -241,7 +242,7 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
           <div className="ask-box">
             <div className="q-h">{t('PM의 질문')}{tm.question ? ` · ${hhmm(tm.question.asked_at)}` : ''}{t(' · 답하면 팀이 바로 다시 가동')}</div>
             <p>{tm.question?.text ?? tm.paused_reason ?? t('사람 확인이 필요합니다')}</p>
-            {!!tm.question?.options.length && <div className="row">{tm.question.options.map((o) => <button key={o} className="btn" type="button" onClick={() => void answer(o)}>{o}</button>)}</div>}
+            {!!tm.question?.options.length && <div className="row">{tm.question.options.map((o) => <button key={o} className="btn" type="button" onClick={() => { if (okOption(o)) void answer(o); }}>{o}</button>)}</div>}
             <Composer placeholder={t('직접 답하기')} label={t('PM 질문에 직접 답하기')} button={t('답하기')} onSend={answer} />
           </div>
         )}

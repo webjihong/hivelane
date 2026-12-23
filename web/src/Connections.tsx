@@ -2,6 +2,8 @@
  * 설정 › 연결 — 외부 MCP 서비스 등록·토큰(키체인)·연결 시험·조직별 켜기·「허락·자동 승인한 항목」 되돌리기·기다리는 승인.
  * 토큰은 맥에서만 입력하고 화면·응답에 다시 보이지 않는다(「있음」만).
  */
+import { isDevSite, siteFromInput } from '../../shared/site.ts';
+import { okOption, okSite, siteWarn } from './siteAllow.ts';
 import { useEffect, useMemo, useState } from 'react';
 import { copyWithToast } from './copy.ts';
 import type { BrowserConfig, ClaudeAiState, McpAccess, McpApprovalView, McpCatalogView, McpCategory, McpConnectionView, McpGrantView, StateSnapshot } from '../../shared/types.ts';
@@ -219,7 +221,7 @@ function BrowserCard({ c, s, orgs, ro }: { c: McpCatalogView; s: McpState; orgs:
         <a className="small" href={c.docs} target="_blank" rel="noreferrer">{t('문서')}</a>
       </div>
       <div className="small muted">{t('총괄·팀이 맥의 브라우저에서 직접 보고 누릅니다 · 조회는 바로, 보내기·저장·제출·결제·삭제는 승인 카드(지금 화면 스크린샷) · 비밀번호는 AI 가 입력하지 않음 · API·연결이 있으면 그것을 먼저 씀')}</div>
-      {orgs.map((o) => <BrowserOrg key={o.id} org={o} b={s.browser?.[o.id]} ro={ro} />)}
+      {orgs.map((o) => <BrowserOrg key={o.id} org={o} b={s.browser?.[o.id]} sites={s.grants.filter((g) => g.org_id === o.id && (g.level === 'site' || g.level === 'site_money'))} ro={ro} />)}
     </div>
   );
 }
@@ -227,7 +229,41 @@ function BrowserCard({ c, s, orgs, ro }: { c: McpCatalogView; s: McpState; orgs:
 const minLabel = (m: number) => (m % 60 ? t('{n}분 뒤', { n: m }) : t('{n}시간 뒤', { n: m / 60 }));
 const opts = (xs: number[], cur: number) => (xs.includes(cur) ? xs : [cur, ...xs]);
 
-function BrowserOrg({ org, b, ro }: { org: NonNullable<StateSnapshot['orgs']>[number]; b: BrowserState | undefined; ro: boolean }) {
+interface SiteLogRow { who: string; team_id: string | null; tool: string; decision: string; args_preview: string; created_at: string }
+/** 「이 사이트 모두 허락」 목록(조직별): 추가 · 돈 관련 켜기 · 되돌리기 · 묻지 않고 한 일 */
+function SiteAllow({ org, sites, ro }: { org: string; sites: McpGrantView[]; ro: boolean }) {
+  const [v, setV] = useState('');
+  const [log, setLog] = useState<SiteLogRow[] | null>(null);
+  const put = (site: string, money: boolean) => act(async () => { await api(`/api/mcp/browser/${org}/sites`, 'PUT', { site, money, confirm: true }); await loadMcp(); }, t('저장했습니다'));
+  const add = () => {
+    const site = siteFromInput(v);
+    if (!site) { toast(t('이름을 정확히 적으세요(예: admin.example.com · localhost:3000) · IP 주소와 * 는 안 됩니다'), 'crit'); return; }
+    if (okSite(site)) void put(site, false).then(() => setV(''));
+  };
+  const drop = (site: string) => act(async () => { await api(`/api/mcp/browser/${org}/sites`, 'DELETE', { site }); await loadMcp(); }, t('되돌렸습니다 · 다음부터 다시 묻습니다'));
+  return (
+    <div className="mc-sites">
+      <div className="small"><b>{t('묻지 않고 허락한 사이트')}</b></div>
+      <div className="small muted">{siteWarn()} · {t('파일 올리기·결제와 비밀번호 칸은 그대로 묻거나 막습니다 · 이름이 정확히 같은 사이트만')}</div>
+      {sites.map((g) => { const site = g.grant_key.slice('site:'.length); return (
+        <div key={site} className="mc-grant">
+          <span className="mono small">{site}</span>
+          {!isDevSite(site) && <span className="chip crit-t">{t('운영')}</span>}
+          <label className="chk small" title={t('결제·구매처럼 돈이 드는 일도 묻지 않습니다.')}><input type="checkbox" disabled={ro} checked={g.level === 'site_money'} onChange={(e) => { const on = e.target.checked; if (!on || okSite(site, true)) void put(site, on); }} />{t('돈 관련도')}</label>
+          {!ro && <button className="btn" type="button" onClick={() => void drop(site)}>{t('되돌리기')}</button>}
+        </div>
+      ); })}
+      {!ro && <div className="mc-conn-a"><input className="txt grow" value={v} placeholder="admin.dev.example.com" aria-label={t('허락할 사이트')} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) add(); }} /><button className="btn" type="button" disabled={!v.trim()} onClick={add}>{t('사이트 추가')}</button></div>}
+      {!!sites.length && <details className="small" onToggle={(e) => { if (e.currentTarget.open) void api<SiteLogRow[]>(`/api/mcp/browser/${org}/site-log`).then(setLog).catch(() => setLog([])); }}>
+        <summary>{t('사이트 허락으로 묻지 않고 한 일')}</summary>
+        {log && !log.length && <div className="muted">{t('아직 없습니다')}</div>}
+        {log?.map((r, i) => <div key={i} className="mc-prev">{new Date(r.created_at).toLocaleString()} · {r.who === 'po' ? t('총괄') : r.team_id} · {r.tool.replace('browser_', '')}{r.decision === 'auto-site-money' ? ` · ${t('돈 관련')}` : ''} · {r.args_preview}</div>)}
+      </details>}
+    </div>
+  );
+}
+
+function BrowserOrg({ org, b, sites, ro }: { org: NonNullable<StateSnapshot['orgs']>[number]; b: BrowserState | undefined; sites: McpGrantView[]; ro: boolean }) {
   const cfg = b?.config;
   const [allowed, setAllowed] = useState((cfg?.allowed ?? []).join('\n'));
   const [blocked, setBlocked] = useState((cfg?.blocked ?? []).join('\n'));
@@ -277,6 +313,7 @@ function BrowserOrg({ org, b, ro }: { org: NonNullable<StateSnapshot['orgs']>[nu
             <label className="small">{t('허용 사이트(비우면 전부 · 한 줄에 하나)')}<textarea className="txt" rows={2} disabled={ro} value={allowed} placeholder="admin.example.com" onChange={(e) => setAllowed(e.target.value)} onBlur={() => void save({ allowed: lines(allowed) })} /></label>
             <label className="small">{t('막을 사이트(한 줄에 하나)')}<textarea className="txt" rows={2} disabled={ro} value={blocked} placeholder="bank.example.com" onChange={(e) => setBlocked(e.target.value)} onBlur={() => void save({ blocked: lines(blocked) })} /></label>
           </div>
+          {cfg.idleMin !== undefined && <SiteAllow org={org.id} sites={sites} ro={ro} />}
           {!ro && (
             <div className="mc-conn-a">
               <input className="txt grow" value={url} onChange={(e) => setUrl(e.target.value)} aria-label={t('열 주소')} />
@@ -370,7 +407,9 @@ function GhImport({ x }: { x: McpConnectionView }) {
   );
 }
 
-function Grants({ grants, term, conns, orgs, ro }: { grants: McpGrantView[]; term: TermGrantView[]; conns: McpConnectionView[]; orgs: NonNullable<StateSnapshot['orgs']>; ro: boolean }) {
+function Grants({ grants: all, term, conns, orgs, ro }: { grants: McpGrantView[]; term: TermGrantView[]; conns: McpConnectionView[]; orgs: NonNullable<StateSnapshot['orgs']>; ro: boolean }) {
+  // 사이트 허락은 브라우저 카드의 조직별 목록에서 보여 준다
+  const grants = all.filter((g) => g.level !== 'site' && g.level !== 'site_money');
   if (!grants.length && !term.length) return null;
   const revokeTerm = (g: TermGrantView) => act(async () => { await api('/api/termrun/grants', 'DELETE', { org_id: g.org_id, key: g.key, command: g.command }); await loadMcp(); }, t('되돌렸습니다 · 다음부터 다시 묻습니다'));
   const termName = (g: TermGrantView) => `${t('터미널')} ${g.name ?? g.key.replace(/^(ssh|local):/, '')}${g.prod ? ` · ⚠ ${t('운영 서버')}` : ''}`;
@@ -385,7 +424,7 @@ function Grants({ grants, term, conns, orgs, ro }: { grants: McpGrantView[]; ter
           <span className="org-dot sm" style={{ background: orgs.find((o) => o.id === g.org_id)?.color }} aria-hidden="true" />
           <span className="small">{orgs.find((o) => o.id === g.org_id)?.name}</span>
           <span className="mono small">{name(g.grant_key)}</span>
-          <span className={`chip${g.level === 'deny' ? ' crit-t' : ''}`}>{t({ auto: '이 도구 항상 허락', conn: '이 연결 전체 항상 허락(위험 제외)', deny: '이 도구 항상 거절', first_ok: '처음 1회 허락' }[g.level])}</span>
+          <span className={`chip${g.level === 'deny' ? ' crit-t' : ''}`}>{t({ auto: '이 도구 항상 허락', conn: '이 연결 전체 항상 허락(위험 제외)', deny: '이 도구 항상 거절', first_ok: '처음 1회 허락', site: '이 사이트 모두 허락', site_money: '이 사이트 모두 허락' }[g.level])}</span>
           {!ro && <button className="btn" type="button" onClick={() => void revoke(g)}>{t('되돌리기')}</button>}
         </div>
       ))}
@@ -423,10 +462,11 @@ function TermProdAlways({ on, orgs, ro }: { on: Record<string, boolean>; orgs: N
 
 /** 카드 선택지 이름 */
 export const CHOICE_LABEL: Record<NonNullable<McpApprovalView['options']>[number], string> = {
-  once: '이번만 허락', session: '이 작업 동안 허락', tool: '이 도구 항상 허락', conn: '이 연결 전체 항상 허락', deny: '거절', deny_tool: '이 도구 항상 거절',
+  once: '이번만 허락', session: '이 작업 동안 허락', tool: '이 도구 항상 허락', conn: '이 연결 전체 항상 허락', site: '이 사이트 모두 허락', deny: '거절', deny_tool: '이 도구 항상 거절',
 };
 /** 총괄 터미널 실행(terminal_run) 카드의 선택지 이름 */
 const TERM_LABEL: Partial<Record<string, string>> = { once: '이번만 실행', session: '이 작업 동안 이 터미널 모두 허락(위험 제외)', tool: '이 터미널 항상 허락(위험 명령 제외)', deny: '거절' };
+const SITE_LABEL = (site: string) => `${t('이 사이트 모두 허락')} (${site})`;
 export const choiceLabel = (a: McpApprovalView, o: string): string => (a.service === 'terminal' ? TERM_LABEL[o] ?? o : CHOICE_LABEL[o as keyof typeof CHOICE_LABEL]);
 const optionsOf = (a: McpApprovalView) => a.options ?? (a.cls === 'danger' ? ['once', 'tool', 'deny', 'deny_tool'] as const : ['once', 'session', 'tool', 'conn', 'deny', 'deny_tool'] as const);
 const answerOne = (id: string, choice: string) => act(async () => { await api(`/api/mcp/approvals/${id}`, 'POST', { choice }); await loadMcp(); });
@@ -440,7 +480,8 @@ function Approvals({ list, snap }: { list: McpApprovalView[]; snap: StateSnapsho
         <div key={a.id} className="mc-ap">
           <div className="small">{a.who === 'po' ? t('총괄') : snap.teams.find((tm) => tm.id === a.team_id)?.name ?? a.team_id} · <b>{a.label}</b> · <span className="mono">{a.tool}</span> · <span className={`mc-tool ${a.cls}`}>{t(CLS_LABEL[a.cls])}</span></div>
           <pre className="mc-prev">{a.preview}</pre>
-          <div className="row">{optionsOf(a).map((o) => <button key={o} className={`btn${o === 'once' ? ' primary' : ''}`} type="button" onClick={() => void answerOne(a.id, o)}>{t(choiceLabel(a, o))}</button>)}</div>
+          <div className="row">{optionsOf(a).map((o) => <button key={o} className={`btn${o === 'once' ? ' primary' : ''}`} type="button" title={o === 'site' ? siteWarn() : undefined} onClick={() => { if (o !== 'site' || okSite(a.site ?? '')) void answerOne(a.id, o); }}>{o === 'site' && a.site ? SITE_LABEL(a.site) : t(choiceLabel(a, o))}</button>)}</div>
+          {a.site && <div className="small muted">{t('이 사이트 모두 허락')}: {siteWarn()}</div>}
         </div>
       ))}
     </div>
@@ -467,5 +508,5 @@ export function ApprovalBatch({ list: all0 }: { list: McpApprovalView[] }) {
 export function McpActionButton({ href, label }: { href: string; label: string }) {
   const [, id, choice] = href.slice('action:'.length).split(':');
   const [done, setDone] = useState(false);
-  return <button type="button" data-mcp={id} className={`btn${choice === 'once' || choice === 'allow' ? ' primary' : ''}`} disabled={done} onClick={() => void act(async () => { await api(`/api/mcp/approvals/${id}`, 'POST', { choice }); setDone(true); }).catch(() => toast(t('이미 답했거나 없는 승인입니다'), 'info'))}>{label}</button>;
+  return <button type="button" data-mcp={id} className={`btn${choice === 'once' || choice === 'allow' ? ' primary' : ''}`} disabled={done} title={choice === 'site' ? siteWarn() : undefined} onClick={() => okOption(label) && void act(async () => { await api(`/api/mcp/approvals/${id}`, 'POST', { choice }); setDone(true); }).catch(() => toast(t('이미 답했거나 없는 승인입니다'), 'info'))}>{label}</button>;
 }

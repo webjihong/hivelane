@@ -35,7 +35,7 @@ import type { SplitView } from '../../shared/split.ts';
 import { poPermitsOn } from '../teams/superPerm.ts';
 import { linkProposal, linkTeam, unlinkTeam, type XorgLink } from '../xorg.ts';
 import { clearFallback, leadNotify } from '../notify/route.ts';
-import { CHOICE_LABEL, choicesFor, type McpApprovals, type McpRegistry, type SessionMcp } from '../mcp/index.ts';
+import { choicesFor, choiceText, SITE_WARN, type McpApprovals, type McpRegistry, type SessionMcp } from '../mcp/index.ts';
 import { estimateBasis, progressView } from '../progress.ts';
 import { join } from 'node:path';
 import type { AccountManager } from '../accounts.ts';
@@ -467,7 +467,7 @@ export class PoAgent {
 
   /** 총괄의 외부 연결 쓰기: 매번 사용자 허락(총괄 대화의 카드) */
   private async gateExternal(ext: SessionMcp, tool: string, input: unknown, signal: AbortSignal): Promise<{ allow: true } | { allow: false; reason: string }> {
-    const wait = await ext.before?.(tool, signal);
+    const wait = await ext.before?.(tool, signal, input);
     if (wait) return { allow: false, reason: wait };
     const g = ext.gate(tool, input);
     if (!('ask' in g)) return g.allow ? { allow: true } : { allow: false, reason: g.reason };
@@ -475,8 +475,8 @@ export class PoAgent {
     const pend = this.deps.mcp!.approvals.wait({ orgId: this.orgId, teamId: null, who: 'po' }, { ...g.ask, preview: shot ? `${g.ask.preview}\n[shot] ${shot}` : g.ask.preview }, signal);
     this.chat({
       role: 'event', tone: 'warn',
-      body: st('총괄이 외부 연결 「{label}」에서 `{tool}` 을(를) 실행하려 합니다{danger}. 허락할까요?\n\n{preview}', { label: g.ask.label, tool: g.ask.tool, danger: g.ask.cls === 'danger' ? st(' (위험 항목)') : '', preview: '```\n' + g.ask.preview + '\n```' }),
-      links: [...choicesFor(g.ask.cls).map((c) => ({ label: st(CHOICE_LABEL[c]), href: `action:mcp:${pend.id}:${c}` })), ...(shot ? [{ label: st('지금 화면 보기'), href: `/api/mcp/browser/${encodeURIComponent(this.orgId)}/shots/${shot}` }] : [])],
+      body: st('총괄이 외부 연결 「{label}」에서 `{tool}` 을(를) 실행하려 합니다{danger}. 허락할까요?\n\n{preview}', { label: g.ask.label, tool: g.ask.tool, danger: g.ask.cls === 'danger' ? st(' (위험 항목)') : '', preview: '```\n' + g.ask.preview + '\n```' }) + (g.ask.site ? `\n\n${st('이 사이트 모두 허락')}: ${st(SITE_WARN)}` : ''),
+      links: [...choicesFor(g.ask.cls, g.ask.site).map((c) => ({ label: choiceText(c, g.ask.site), href: `action:mcp:${pend.id}:${c}` })), ...(shot ? [{ label: st('지금 화면 보기'), href: `/api/mcp/browser/${encodeURIComponent(this.orgId)}/shots/${shot}` }] : [])],
     });
     leadNotify(this.deps.store, this.deps.notifier, this.orgId, { title: st('외부 연결 승인 필요'), body: `${g.ask.label} · ${g.ask.tool}`, level: 'crit', url: `/?org=${this.orgId}#po`, tag: `mcp-${this.orgId}` });
     const choice = await pend.done;

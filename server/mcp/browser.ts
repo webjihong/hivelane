@@ -45,8 +45,8 @@ export function classifyBrowser(tool: string, input: Record<string, unknown> | n
     case 'browser_navigate': {
       const url = textOf(i.url);
       const host = hostOf(url);
-      if (host && cfg.blocked.some((d) => matchDomain(host, d))) return { cls: 'read', kind: 'navigate', deny: st('이 조직에서 막은 사이트입니다: {host}', { host }) };
-      if (host && cfg.allowed.length && !cfg.allowed.some((d) => matchDomain(host, d))) return { cls: 'read', kind: 'navigate', deny: st('이 조직의 허용 목록에 없는 사이트입니다: {host}', { host }) };
+      const no = host ? siteRule(host, cfg) : null;
+      if (no) return { cls: 'read', kind: 'navigate', deny: no };
       return { cls: 'read', kind: 'navigate', url };
     }
     case 'browser_type':
@@ -75,6 +75,13 @@ export function classifyBrowser(tool: string, input: Record<string, unknown> | n
     case 'browser_drop': return { cls: 'write', kind: 'drag' };
     default: return { cls: 'read', kind: tool.replace(/^browser_/, '') };
   }
+}
+
+/** 「막을 사이트」·「허용 사이트」에 걸리면 거절 이유 */
+export function siteRule(host: string, cfg: Pick<BrowserConfig, 'allowed' | 'blocked'>): string | null {
+  if (cfg.blocked.some((d) => matchDomain(host, d))) return st('이 조직에서 막은 사이트입니다: {host}', { host });
+  if (cfg.allowed.length && !cfg.allowed.some((d) => matchDomain(host, d))) return st('이 조직의 허용 목록에 없는 사이트입니다: {host}', { host });
+  return null;
 }
 
 export function hostOf(url: string): string | null { try { return new URL(url).hostname.toLowerCase(); } catch { return null; } }

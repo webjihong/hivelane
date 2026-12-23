@@ -1,3 +1,4 @@
+import { okOption } from './siteAllow.ts';
 import type { StateSnapshot, TeamView } from '../../shared/types.ts';
 import { asks, dotOf, isApproval, leadQuiet, nowCount, onWait, waitText } from './chan.ts';
 import { PrRow } from './Prs.tsx';
@@ -46,7 +47,7 @@ function Need({ tm, snap }: { tm: TeamView; snap: StateSnapshot }) {
       <div className="nw-meta"><b>{tm.title || tm.name}</b> · {approval ? t('명령 승인 요청') : t('PM 질문')} · {ago(tm.question?.asked_at, now)}</div>
       <div className="nw-q clamp3">{tm.question?.text ?? tm.paused_reason ?? t('사람 확인이 필요합니다')}</div>
       <div className="nw-acts">
-        {(tm.question?.options ?? []).map((o, i) => <button key={o} className={`btn${i === 0 ? ' primary' : ''}`} type="button" onClick={() => void answer(o)}>{o}</button>)}
+        {(tm.question?.options ?? []).map((o, i) => <button key={o} className={`btn${i === 0 ? ' primary' : ''}`} type="button" onClick={() => { if (okOption(o)) void answer(o); }}>{o}</button>)}
         <a className="btn ghost" href={`#team-${tm.id}`}>{t('채널에서 답하기')}</a>
       </div>
     </article>

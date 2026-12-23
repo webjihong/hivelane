@@ -10,7 +10,9 @@ import { VERSION } from '../version.ts';
 import { expandFrom, purgeMessages } from '../purge.ts';
 import { setSuper, superView } from '../teams/superPerm.ts';
 import { permitLogs } from '../teams/permits.ts';
-import { CHOICE_LABEL, type McpApprovals, type McpRegistry } from '../mcp/index.ts';
+import { argKey } from '../mcp/browserLook.ts';
+import { isDevSite, siteFromInput } from '../../shared/site.ts';
+import { choiceText, type McpApprovals, type McpRegistry } from '../mcp/index.ts';
 import { probe } from '../mcp/probe.ts';
 import { ghAccounts } from '../mcp/gh.ts';
 import type { BrowserHub } from '../mcp/browser.ts';
@@ -30,7 +32,7 @@ import { readSshConfig } from '../ssh.ts';
 import { addToAgent, expandKeyPath, fixKeyPerm, importKey, listKeys } from '../sshKeys.ts';
 import type { GitCleanWatcher } from '../projects/cleanwatch.ts';
 import { readExcluded, readPatch } from '../projects/archive.ts';
-import { run } from '../util.ts';
+import { parseJson, run } from '../util.ts';
 import { tailscaleState } from '../remote.ts';
 import { compactDb, storageReport } from '../storage.ts';
 import { createGithubRepo, githubAccounts, linkRemoteUrl } from '../projects/link.ts';
@@ -655,6 +657,18 @@ export function createApp(d: AppDeps): Hono<Env> {
   });
   app.post('/api/mcp/browser/:org/stop', async (c) => { localOnly(c); await hub().stop(orgParam(c)); return c.json({ ok: true }); });
   app.post('/api/mcp/browser/:org/reset', async (c) => { localOnly(c); await hub().resetProfile(orgParam(c)); return c.json({ ok: true }); });
+  // 「이 사이트 모두 허락」 목록: 추가·돈 관련 켜기(운영으로 보이면 confirm 이 있어야) · 되돌리기 · 묻지 않고 한 일
+  app.put('/api/mcp/browser/:org/sites', async (c) => {
+    localOnly(c);
+    const b = await body(c, z.object({ site: z.string().max(300), money: z.boolean().default(false), confirm: z.boolean().default(false) }));
+    const site = siteFromInput(b.site);
+    if (!site) throw new HttpError(400, st('사이트로 등록할 수 없는 주소입니다. 이름을 정확히 적으세요(예: admin.example.com · localhost:3000). IP 주소와 * 는 받지 않습니다.'));
+    if (!isDevSite(site) && !b.confirm) throw new HttpError(409, st('운영 사이트로 보입니다: {site}. 확인이 필요합니다.', { site }));
+    mcp().reg.grant(orgParam(c), `site:${site}`, b.money ? 'site_money' : 'site', '사용자');
+    return c.json({ site });
+  });
+  app.delete('/api/mcp/browser/:org/sites', async (c) => { localOnly(c); const b = await body(c, z.object({ site: z.string().max(300) })); return c.json({ ok: mcp().reg.revoke(orgParam(c), `site:${b.site}`) }); });
+  app.get('/api/mcp/browser/:org/site-log', (c) => c.json(mcp().reg.siteLog(orgParam(c))));
   // 승인 카드 스크린샷(휴대폰에서도 봄)
   app.get('/api/mcp/browser/:org/shots/:file', (c) => {
     const p = hub().shotPath(orgParam(c), c.req.param('file'));
@@ -698,16 +712,16 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.delete('/api/termrun/grants', async (c) => { localOnly(c); const b = await body(c, z.object({ org_id: z.string(), key: z.string().max(1000), command: z.string().max(5000) })); return c.json({ ok: termRun().revoke(b.org_id, b.key, b.command) }); });
   app.put('/api/termrun/:org/prod-always', async (c) => { localOnly(c); const b = await body(c, z.object({ on: z.boolean() })); if (!store.getOrg(c.req.param('org'))) throw new HttpError(404, st('조직이 없습니다')); termRun().setProdAlways(c.req.param('org'), b.on); return c.json({ ok: true }); });
   // 승인 답은 휴대폰에서도(사람의 결정)
-  const choiceZ = z.object({ choice: z.enum(['once', 'session', 'tool', 'conn', 'deny', 'deny_tool', 'allow', 'auto']) });
+  const choiceZ = z.object({ choice: z.enum(['once', 'session', 'tool', 'conn', 'site', 'deny', 'deny_tool', 'allow', 'auto']) });
   /** 팀 카드는 팀 질문으로 답한다(기록·상태 정리) · 총괄 카드는 바로 */
   const answerApproval = (id: string, choice: z.infer<typeof choiceZ>['choice']): boolean => {
     // 총괄 터미널 실행(terminal_run) 허락 카드
-    if (d.termRun?.has(id)) return d.termRun.answer(id, choice === 'allow' ? 'once' : choice === 'auto' ? 'tool' : choice);
+    if (d.termRun?.has(id)) return d.termRun.answer(id, choice === 'site' || choice === 'allow' ? 'once' : choice === 'auto' ? 'tool' : choice);
     const m = mcp();
     const v = m.approvals.get(id);
     if (!v) return false;
     const norm = choice === 'allow' ? 'once' : choice === 'auto' ? 'tool' : choice;
-    if (v.team_id) orch.answer(v.team_id, st(CHOICE_LABEL[norm]));
+    if (v.team_id) orch.answer(v.team_id, choiceText(norm === 'site' && !v.site ? 'once' : norm, v.site));
     else m.approvals.answer(v.id, norm, '사용자');
     return true;
   };
@@ -1024,6 +1038,40 @@ export function createApp(d: AppDeps): Hono<Env> {
   });
   app.get('/api/messages/purge-log', (c) => c.json(store.getKv('purge:log', [])));
 
+  /** 세션의 브라우저 연결: 어느 연결인지(session id)를 기억해 두고 그대로 넘긴다. 이미 읽어 둔 스크립트 결과는 바로 돌려준다 */
+  const browserProxy = async (c: Context<Env>, m: NonNullable<AppDeps['mcp']>, linkId: string, reqBody: ArrayBuffer | undefined): Promise<Response> => {
+    const link = m.reg.browserLink(linkId);
+    if (!link || !m.browser) return c.text('not found', 404);
+    const url = reqBody ? await m.browser.ensure(link.orgId).catch(() => null) : m.browser.status(link.orgId).url;
+    if (!url) return c.text('not found', 404);
+    if (reqBody && link.served.size) {
+      const q = parseJson<{ id?: unknown; method?: string; params?: { name?: string; arguments?: unknown } } | null>(new TextDecoder().decode(reqBody), null);
+      const k = q?.method === 'tools/call' && q.params?.name === 'browser_evaluate' ? argKey(q.params.arguments) : null;
+      const text = k === null ? undefined : link.served.get(k);
+      if (k !== null && text !== undefined) { link.served.delete(k); return c.json({ jsonrpc: '2.0', id: q!.id, result: { content: [{ type: 'text', text }] } }); }
+    }
+    const h = new Headers();
+    for (const k of ['content-type', 'accept', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id']) { const v = c.req.header(k); if (v) h.set(k, v); }
+    const gone = c.req.raw.signal;
+    const res = await fetch(url, { method: c.req.method, headers: h, body: reqBody, signal: gone }).catch(() => null);
+    if (!res) return c.text('browser unavailable', 502);
+    const asked = c.req.header('mcp-session-id');
+    const given = res.headers.get('mcp-session-id');
+    // 처음 인사(initialize)의 답에만 새 번호가 온다
+    if (!asked && given) { link.sid = given; link.served.clear(); }
+    if (asked && asked === link.sid) link.version = c.req.header('mcp-protocol-version') ?? link.version;
+    if (asked && c.req.method === 'DELETE') link.streams.delete(asked);
+    let stream = res.body;
+    if (asked && c.req.method === 'GET' && res.ok && stream) {
+      link.streams.add(asked);
+      gone.addEventListener('abort', () => link.streams.delete(asked), { once: true });
+      stream = stream.pipeThrough(new TransformStream({ flush: () => { link.streams.delete(asked); } }));
+    }
+    const out = new Headers();
+    for (const k of ['content-type', 'mcp-session-id', 'cache-control']) { const v = res.headers.get(k); if (v) out.set(k, v); }
+    return new Response(stream, { status: res.status, headers: out });
+  };
+
   /* ---------- 외부 MCP 로컬 프록시 ---------- */
   // 세션 → Hivelane → MCP 서버. 요청마다 지금 토큰을 넣고(재로그인·갱신이 떠 있는 세션에도 바로 반영), 401 이면 한 번 갱신해 다시 보낸다.
   // 맥 로컬 포트에서만, 서버가 세션에 준 비밀 헤더가 있어야 쓴다(토큰은 세션에 넘기지 않는다).
@@ -1034,6 +1082,7 @@ export function createApp(d: AppDeps): Hono<Env> {
     const id = c.req.param('id');
     const method = c.req.method;
     const reqBody = method === 'GET' || method === 'HEAD' || method === 'DELETE' ? undefined : await c.req.arrayBuffer();
+    if (id.startsWith('browser-')) return browserProxy(c, m, id.slice('browser-'.length), reqBody);
     const send = async () => {
       const up = await m.reg.upstream(id);
       if (!up) return null;

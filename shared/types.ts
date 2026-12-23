@@ -75,9 +75,9 @@ export interface BrowserConfig { enabled: boolean; mode: 'dedicated' | 'chrome';
   /** 아무도 안 쓰면 이 분 뒤 창을 닫는다(0 = 닫지 않음) */ idleMin: number;
   /** 사람의 로그인·답을 기다리는 동안은 이 분까지 창을 남긴다(0 = 끝까지) */ loginHoldMin: number }
 /** first_ok 처음 1회 허락(팀) · auto 이 도구 항상 허락 · conn 이 연결 전체 항상 허락(위험 제외, 키는 <연결>:*) · deny 이 도구 항상 거절 */
-export interface McpGrantView { org_id: string; grant_key: string; level: 'first_ok' | 'auto' | 'conn' | 'deny'; granted_at: string; granted_by: string }
+export interface McpGrantView { org_id: string; grant_key: string; level: 'first_ok' | 'auto' | 'conn' | 'deny' | /** 브라우저 「이 사이트 모두 허락」(site:<호스트>) */ 'site' | /** 돈 관련까지 */ 'site_money'; granted_at: string; granted_by: string }
 /** 기다리는 승인(팀 카드·총괄 대화 카드) */
-export interface McpApprovalView { id: string; org_id: string; team_id: string | null; who: 'po' | 'team'; service: string; label: string; tool: string; cls: McpToolClass; preview: string; created_at: string; /** 카드 선택지 */ options?: ('once' | 'session' | 'tool' | 'conn' | 'deny' | 'deny_tool')[] }
+export interface McpApprovalView { id: string; org_id: string; team_id: string | null; who: 'po' | 'team'; service: string; label: string; tool: string; cls: McpToolClass; preview: string; created_at: string; /** 카드 선택지 */ options?: ('once' | 'session' | 'tool' | 'conn' | 'site' | 'deny' | 'deny_tool')[]; /** 「이 사이트 모두 허락」이 등록할 사이트 */ site?: string }
 
 export interface TeamTemplate {
   id: string;
