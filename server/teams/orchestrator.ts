@@ -297,6 +297,7 @@ export class Orchestrator {
     const { store } = this.deps;
     if (!store.getKv(`members_req:${teamId}`, null)) return false;
     store.setKv(`members_req:${teamId}`, null);
+    { const l = this.live.get(teamId); if (l) l.pending = l.pending.filter((x) => !x.startsWith(MEMBERS_NOTE)); }
     store.addDecision(teamId, by === '총괄' ? 'agent' : 'user', 'members', st('팀 구성 변경 예약 취소({by})', { by: st(by) }));
     bus.changed('team');
     return true;
@@ -647,7 +648,7 @@ export class Orchestrator {
     const l = this.L(teamId);
     if (l.loop) { l.pending.push(prompt); l.handle?.flush?.(); return; }
     l.reported = null; l.asked = null; l.pausePending = false;
-    l.pending = l.pending.filter((x) => !x.startsWith(HOURS_NOTE)); // 지난 마감 알림은 버린다
+    l.pending = l.pending.filter((x) => !x.startsWith(HOURS_NOTE) && !x.startsWith(MEMBERS_NOTE)); // 지난 마감·구성 변경 알림은 버린다
     // 새 일이면 진행률을 새로 시작하고, 비슷한 과거 일의 AI 실측을 예상 근거로 붙인다
     try {
       const team = this.deps.store.getTeam(teamId);
@@ -1048,7 +1049,9 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
 
   private finish(teamId: string, r: { status: 'done' | 'failed'; summary: string }, o: { confirmed?: boolean } = {}): void {
     this.finishInner(teamId, r, o);
-    if (this.deps.store.getTeam(teamId)?.lifetime === 'task') this.settled(teamId);
+    const t = this.deps.store.getTeam(teamId);
+    if (t?.lifetime === 'task') this.settled(teamId);
+    if (t && ['done', 'failed'].includes(t.state)) void this.closeLives(teamId);
   }
   /** 업무 팀이 끝났다(완료 보고·실패·정리): 자기 기다림은 버리고, 이 팀을 기다리던 팀에 알린다 */
   private settled(teamId: string): void { this.waits?.drop(teamId); this.waits?.changed(teamId); }

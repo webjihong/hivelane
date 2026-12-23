@@ -497,7 +497,7 @@ export class PoAgent {
       if (bound?.reset) return null;
       const res = await this.deps.runner.runTurn({
         agent, team: null, cwd: this.workDir(), systemAppend: agent.system_prompt, allowedTools: [], additionalDirectories: [cfg.uploadsDir], writableRoots: [this.workDir()],
-        blockedPatterns: [...PO_GIT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY, settingSources: [], resume: agent.session_id, env: bound?.env, label: 'PO', priority: 'urgent', standing: true,
+        blockedPatterns: [...PO_GIT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY, settingSources: [], resume: agent.session_id, env: bound?.env, label: 'PO', priority: 'urgent', standing: true, linger: () => true,
         prompt: `Hivelane 이 「조직」으로 나뉜다. 이 대화는 여기서 끝나고, 다음부터는 아래 요약만 가지고 새 세션으로 이어 간다. 도구를 쓰지 말고, 지금까지의 대화에서 다음을 빠짐없이 마크다운으로 정리해라(각 항목에 팀 id·프로젝트·날짜를 붙인다):
 1. 진행 중인 일(누가 무엇을, 어디까지)
 2. 미결 사항·사용자 결정 대기·약속한 후속 조치

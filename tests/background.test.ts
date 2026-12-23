@@ -10,7 +10,7 @@ import { descendants, listProcs } from '../server/po/resources.ts';
 import { HeavySlots } from '../server/po/slots.ts';
 import { Search } from '../server/search/index.ts';
 import { Orchestrator } from '../server/teams/orchestrator.ts';
-import { sleep } from '../server/util.ts';
+import { newId, sleep } from '../server/util.ts';
 import type { BgTaskView } from '../shared/types.ts';
 import { testEnv, tmp } from './helpers.ts';
 
@@ -148,6 +148,35 @@ describe('실행기: 뒤에서 도는 작업', () => {
     expect(e.store.db.prepare("SELECT 1 FROM agent_events WHERE kind = 'text' AND body LIKE '%마무리한다%'").get()).toBeTruthy();
   }, 20_000);
 
+  it('답을 쓰는 사이 작업이 끝나면 답은 답대로, 알림 답은 따로 · 알림 차례의 도구도 허용', async () => {
+    const e = solo();
+    const r = await e.turn('TOOLWAKE SHORT:200 SLOW:600 원래 답');
+    expect(r.text).toContain('원래 답');
+    await until(() => e.woke.length === 1);
+    expect((await e.woke[0]!).text).toBe('알림 답 · 도구 allow');
+    await until(() => bgPid(e.agent.id) === null && bgCount() === 0);
+  }, 20_000);
+
+  it('살려 둔 세션에 온 새 일은 전부터 돌던 서버를 기다리지 않는다 · 알림 차례도 새 일의 상태와 상관없이 끝난다', async () => {
+    let reported = true; // 앞 일은 보고를 마쳤다
+    const e = solo({ linger: () => reported, onWake: undefined });
+    await e.turn('FOREVER SHORT:300');
+    reported = false; // 알림 차례가 도는 사이 새 지시가 왔다(kick 이 보고 표시를 지움)
+    await until(() => bgTasks(e.agent.id).length === 1);
+    expect((await e.turn('새 일')).text).toContain('새 일');
+    expect(bgTasks(e.agent.id)).toHaveLength(1);
+  }, 20_000);
+
+  it('쓸 수 있는 도구가 바뀌면 새 세션으로 열고, 꺼진 작업을 알려 준다', async () => {
+    const e = solo();
+    await e.turn('FOREVER');
+    const pid = bgPid(e.agent.id)!;
+    const r = await e.turn('다음 일', new TurnHandle(), { allowedTools: ['Bash', 'WebFetch'] });
+    expect(r.ok).toBe(true);
+    expect(alive(pid)).toBe(false);
+    expect(bgTasks(e.agent.id)).toHaveLength(0);
+  }, 20_000);
+
   it('오래 돌면 한 번 알리기만 하고 끄지 않는다', async () => {
     const e = solo();
     let n = 0; bgHooks.longMs = 300; bgHooks.long = () => { n++; };
@@ -235,4 +264,10 @@ describe('서버 재시작', () => {
     expect(await stopAllBg()).toBe(1);
     expect(ks.filter(alive)).toHaveLength(0);
   }, 20_000);
+});
+
+describe('id', () => {
+  it('같은 순간에 많이 만들어도 겹치지 않는다', () => {
+    expect(new Set(Array.from({ length: 5000 }, () => newId('a'))).size).toBe(5000);
+  });
 });

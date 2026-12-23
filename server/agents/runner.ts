@@ -17,7 +17,7 @@ import { localClaudeBin } from '../mcp/claudeai.ts';
 import { ensureBin } from '../binaries.ts';
 import { isReadCall } from './readOnly.ts';
 import { redactSecrets, stepDetail } from '../../shared/stepTitle.ts';
-import { stopWithChildren, syncBg, type BgSession, type BgTask } from './background.ts';
+import { bgTasks, stopWithChildren, syncBg, type BgSession, type BgTask } from './background.ts';
 import { handoffNote } from '../teams/handoff.ts';
 
 const log = logger('runner');
@@ -142,7 +142,7 @@ export const FINISH_GRACE_MS = 60_000;
 /** 알림 차례의 결과 뒤 이만큼 새 차례가 시작되지 않으면, 넣은 메시지가 그 차례에 합쳐져 답까지 끝난 것이다(실측: 새 차례는 0.1초 안에 init 을 보냄) */
 const ABSORB_MS = 1500;
 /** 완료 알림이 왔으면 모델이 이어서 답할 때까지 세션을 닫지 않고 기다리는 시간 */
-const WAKE_MS = 120_000;
+const WAKE_MS = 15_000;
 
 /** 답을 마친 뒤 살려 둔 세션(뒤에서 도는 작업이 남음) */
 interface LiveSession {
@@ -155,8 +155,8 @@ interface LiveSession {
   closing: () => boolean;
   close: () => Promise<void>;
 }
-/** 살려 둔 세션에 이어 넣어도 되는지 — 모델·계정·폴더·팀원이 바뀌면 새로 열어야 한다 */
-const liveKey = (s: TurnSpec) => JSON.stringify([s.agent.model, s.cwd, s.env ?? {}, !!s.claudeArtifacts, Object.keys(s.subagents ?? {})]);
+/** 살려 둔 세션에 이어 넣어도 되는지 — 모델·계정·폴더·팀원·도구·연결은 세션을 열 때 정해지므로 바뀌면 새로 열어야 한다 */
+const liveKey = (s: TurnSpec) => JSON.stringify([s.agent.model, s.cwd, s.env ?? {}, !!s.envMine, !!s.userMcp, !!s.claudeArtifacts, [...s.allowedTools].sort(), Object.keys(s.mcpServers ?? {}).sort(), Object.entries(s.subagents ?? {}).map(([k, d]) => [k, d.model, [...(d.tools ?? [])].sort()])]);
 
 /** 기다려야 할 백그라운드 작업 수 — ambient(아티팩트 게시 뒤 자동으로 켜지는 실시간 갱신 감시 monitor_ws 등)는 끝나지 않으므로 세지 않는다 */
 export function pendingBackground(tasks: unknown): number {
@@ -246,7 +246,9 @@ export class AgentRunner {
       const busy = l.settled();
       if (busy) { await busy; continue; }
       if (!l.closing() && spec.resume && spec.resume === l.sessionId() && l.key === liveKey(spec)) return l.turn(spec, handle);
+      const off = bgTasks(spec.agent.id).map((t) => truncate(t.command ?? t.description, 120));
       await l.close();
+      if (off.length) spec = { ...spec, prompt: `[플랫폼] 도구·모델 같은 세션 설정이 바뀌어 새로 열면서 뒤에서 돌던 작업을 껐다: ${off.join(' · ')}. 아직 필요하면 다시 켠다.\n\n${spec.prompt}` };
     }
     return this.open(spec, handle);
   }
@@ -491,17 +493,20 @@ export class AgentRunner {
     let waiting = false; // 결과를 받았지만 작업이 끝나기를 기다리는 중
     let wakeSoon = false; // 완료 알림이 와서 곧 스스로 이어서 답한다
     let absorb: ReturnType<typeof setTimeout> | null = null;
+    let late: ReturnType<typeof setTimeout> | null = null;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
     let nudge: ReturnType<typeof setTimeout> | null = null;
     let finishTimer: ReturnType<typeof setTimeout> | null = null;
     const clearFinish = () => { if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; } };
-    const lingering = () => tasks.size > 0 && !ended && !shutting && !!spec.linger?.();
+    let kept = new Set<string>(); // 이 차례가 시작되기 전부터 돌던 작업(지난 일의 개발 서버 등)은 기다리지 않는다
+    let notified = false; // 차례 도중 작업이 끝나 알림 차례가 곧 따로 온다
+    const lingering = () => tasks.size > 0 && !ended && !shutting && (!!cur?.auto || !!spec.linger?.() || (!!cur?.pushed && [...tasks.keys()].every((id) => kept.has(id))));
     const say = (text: string) => { waiting = false; setPhase(agentId, 'model'); store.updateAgent(agentId, { state: 'busy', current_step: st('생각 중') }); input.push(text); };
 
     const begin = (s: TurnSpec, h: TurnHandle, o: { auto?: boolean; pushed?: boolean } = {}): Promise<TurnResult> => {
       spec = s; handle = h;
       turnStarted = new Date().toISOString();
-      lastText = ''; forcedFinish = false; waiting = false;
+      lastText = ''; forcedFinish = false; waiting = false; notified = false; kept = new Set(tasks.keys());
       if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
       h.q = q; h.pid = childPid;
       // 살려 둘 세션이면 멈춰도 입력을 닫지 않는다(지금 답만 멈추고 뒤에서 도는 작업은 그대로)
@@ -551,6 +556,13 @@ export class AgentRunner {
     /** 메시지에 대한 결과까지 다 왔다 */
     const turnOver = () => {
       if (!cur) return;
+      if (!tasks.size && notified) {
+        // 답을 쓰는 사이 작업이 끝났다: 알림 차례가 곧 온다. 입력을 닫으면 그 차례의 도구가 거절되고 답이 덮인다
+        notified = false;
+        if (cur.auto || spec.linger?.()) { this.lives.set(agentId, live); wakeSoon = true; settle(); return; }
+        late = setTimeout(() => { late = null; if (cur && !tasks.size) input.close(); }, ABSORB_MS);
+        return;
+      }
       if (!tasks.size) { input.close(); return; } // 프로세스가 끝난 뒤 돌려준다(다음 턴이 안전하게 이어 열게)
       if (lingering()) {
         this.lives.set(agentId, live);
@@ -608,6 +620,8 @@ export class AgentRunner {
     const onSystem = (m: SDKMessage) => {
       const x = m as unknown as { subtype?: string; tasks?: { task_id: string; description?: string; ambient?: boolean }[]; task_id?: string; tool_use_id?: string; status?: string; ambient?: boolean };
       if (x.subtype === 'init') {
+        if (late) { clearTimeout(late); late = null; }
+        notified = false;
         // 넣은 메시지의 차례가 따로 시작됐다 → 먼저 끝난 알림 차례의 답은 따로 전한다
         if (absorb && cur) { clearTimeout(absorb); absorb = null; const t = (cur.result.text || lastText).trim(); if (t && t !== '-') spec.onAside?.(t); cur.result.text = ''; lastText = ''; cur.result.subtype = 'unknown'; }
         if (waiting) { waiting = false; setPhase(agentId, 'model'); }
@@ -617,6 +631,7 @@ export class AgentRunner {
         if (tasks.has(x.task_id)) syncBg(store, agentId, bg);
       } else if (x.subtype === 'task_notification') {
         if (!cur && !x.ambient && x.status !== 'stopped' && x.task_id && !quietIds.has(x.task_id)) { wakeSoon = true; armIdle(); }
+        else if (cur && !x.ambient && x.status !== 'stopped' && x.task_id && !quietIds.has(x.task_id)) notified = true;
       } else if (x.subtype === 'background_tasks_changed') {
         const now = (x.tasks ?? []).filter((t) => t && !t.ambient);
         const had = tasks.size;
@@ -681,7 +696,7 @@ export class AgentRunner {
       } finally {
         ended = true;
         input.close();
-        for (const t of [idleTimer, nudge]) if (t) clearTimeout(t);
+        for (const t of [idleTimer, nudge, late]) if (t) clearTimeout(t);
         tasks.clear();
         syncBg(store, agentId, null);
         if (this.lives.get(agentId) === live) this.lives.delete(agentId);

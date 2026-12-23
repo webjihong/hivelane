@@ -4,9 +4,15 @@ import { randomBytes } from 'node:crypto';
 /** 사람이 읽기 쉬운 짧은 id: 접두어 + 시간 + 난수 (예: t-mk3x9a2f) */
 export function newId(prefix: string): string {
   const t = Date.now().toString(36).slice(-5);
-  const r = randomBytes(3).toString('hex').slice(0, 4);
+  if (t !== lastTick) { lastTick = t; tickIds.clear(); }
+  // 같은 1/1000초에 여러 개(팀원 여러 명) 만들 때 겹치지 않게: 이번 틱에 준 값은 다시 주지 않는다
+  let r: string;
+  do r = (randomBytes(4).readUInt32BE() % 36 ** 4).toString(36).padStart(4, '0'); while (tickIds.has(r));
+  tickIds.add(r);
   return `${prefix}-${t}${r}`;
 }
+let lastTick = '';
+const tickIds = new Set<string>();
 
 export function nowIso(): string {
   return new Date().toISOString();
