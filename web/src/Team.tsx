@@ -5,6 +5,8 @@ import { ImageRecords } from './ImageGen.tsx';
 import { MODEL_LABEL } from './art.ts';
 import { ChatInput } from './ChatInput.tsx';
 import { PrRow } from './Prs.tsx';
+import { WaitLines } from './Progress.tsx';
+import { onWait } from './chan.ts';
 import { act, api, clock, debounce, go, onLive, openAgent, refreshState, toast, useBox } from './store.ts';
 import { t } from './i18n.ts';
 import { WORK_TYPE_LABEL } from '../../shared/roles.ts';
@@ -227,7 +229,8 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
           <span className="muted"><Cost usd={tm.cost_usd} />{tm.budget_usd != null && costShown() ? t(' / 상한 {amount}', { amount: money(tm.budget_usd) }) : ''}</span>
           <span className="muted">{t('· 만듦 {time}', { time: hhmm(tm.created_at) })}{tm.started_at ? t(' · 시작 {time} · {elapsed}', { time: hhmm(tm.started_at), elapsed: elapsed(tm, now) }) : ''}{tm.finished_at ? t(' · 끝 {time}', { time: hhmm(tm.finished_at) }) : ''}</span>
         </div>
-        {(tm.state === 'paused' || tm.state === 'queued') && tm.paused_reason && <div className="task-note warn">{tm.state === 'paused' && tm.pause_kind?.startsWith('engine') ? t('총괄 엔진이 멈춤 · 리소스가 회복되면 자동으로 재개합니다 · {reason}', { reason: tm.paused_reason }) : tm.paused_reason}</div>}
+        {!!tm.waiting_on?.length && !finished && <WaitLines tm={tm} />}
+        {(tm.state === 'paused' || tm.state === 'queued') && !onWait(tm) && tm.paused_reason && <div className="task-note warn">{tm.state === 'paused' && tm.pause_kind?.startsWith('engine') ? t('총괄 엔진이 멈춤 · 리소스가 회복되면 자동으로 재개합니다 · {reason}', { reason: tm.paused_reason }) : tm.paused_reason}</div>}
         {tm.resume_grace_until && tm.state === 'running' && <div className="task-note">{t('직접 재개함 · {time}까지 자동 멈춤 안 함', { time: hhmm(tm.resume_grace_until) })}</div>}
         {tm.state === 'failed' && <div className="task-note crit">{t('실패: {error}', { error: tm.error ?? t('이유 없음') })}</div>}
         {tm.error && tm.state !== 'failed' && <div className="task-note warn">{tm.error}</div>}
@@ -248,7 +251,8 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
         {!embedded && <QaBox msgs={msgs} working={tm.state === 'running'} />}
         <div className="row">
           {tm.state === 'running' && !standing && <button className="btn" type="button" onClick={() => void call('pause', {}, t('멈춤 요청을 보냈습니다'))}>{t('멈춤')}</button>}
-          {tm.state === 'paused' && <button className="btn primary" type="button" title={t('15분 동안 엔진이 자동으로 멈추지 않습니다')} onClick={() => void call('resume', {}, t('재개했습니다 · 15분 동안 자동 멈춤 안 함'))}>{tm.pause_kind?.startsWith('engine') ? t('지금 재개 (15분 보호)') : t('재개')}</button>}
+          {onWait(tm) && <button className="btn" type="button" onClick={() => void call('resume', {}, t('기다리지 않고 이어서 진행합니다'))}>{t('기다리지 않고 진행')}</button>}
+          {tm.state === 'paused' && !onWait(tm) && <button className="btn primary" type="button" title={t('15분 동안 엔진이 자동으로 멈추지 않습니다')} onClick={() => void call('resume', {}, t('재개했습니다 · 15분 동안 자동 멈춤 안 함'))}>{tm.pause_kind?.startsWith('engine') ? t('지금 재개 (15분 보호)') : t('재개')}</button>}
           {!standing && !finished && <button className="btn" type="button" aria-pressed={tm.pinned} onClick={() => void call('pin', { on: !tm.pinned })}>{tm.pinned ? t('멈추지 않음 해제') : t('멈추지 않음')}</button>}
           {!standing && !finished && (
             <label className="inline-sel">{t('우선순위')}

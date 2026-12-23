@@ -19,5 +19,6 @@
  * 14 = 지금 상태 신호(PoActivity.phase · TeamView.busy_phase · AgentPhase)
  * 15 = 조직 운영 시간(StateSnapshot.hoursByOrg · TeamView.hours)
  * 16 = 직속 팀 구성 바꾸기(TeamView.members/members_pending · TeamDetail.former)
+ * 17 = 다른 팀 기다림(TeamView.waiting_on · ProposalView.after · pause_kind deps)
  */
-export const API_VERSION = 16;
+export const API_VERSION = 17;

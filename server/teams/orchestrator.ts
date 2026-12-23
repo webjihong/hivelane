@@ -88,6 +88,20 @@ export interface HoursGate {
   /** 사용자가 이 팀만 지금 켬(하던 일이 끝나면 다시 시간 밖으로) */
   grant(teamId: string): void;
 }
+/** 팀 사이 선행 조건(server/teams/waits.ts)이 넣는 문지기 — 「다른 팀 기다림」 */
+export interface WaitGate {
+  /** 아직 안 풀린 선행 조건이 있나 */
+  open(teamId: string): boolean;
+  label(teamId: string): string;
+  /** 풀린 조건 중 아직 팀에 전하지 않은 것 */
+  hasNote(teamId: string): boolean;
+  takeNote(teamId: string): string;
+  release(teamId: string, by: '사용자' | '총괄' | 'PM'): void;
+  drop(teamId: string): void;
+  changed(teamId: string): void;
+  register(teamId: string, s: { on?: string | null; proposal_id?: string | null; cond?: 'done' | 'pr_merged'; pr?: number | null; note?: string }, by: '사용자' | '총괄' | 'PM', o?: { force?: boolean }): { status: 'waiting' | 'met'; text: string };
+  cancel(teamId: string, id: string | null, by: '사용자' | '총괄' | 'PM'): number;
+}
 /** 시간 밖에 받아 둔 것 — DB 에 남겨 재시작 뒤에도 시작 때 처리한다 */
 type Deferred = { k: 'message'; text: string; actor: 'user' | 'po'; as?: 'answer' | 'instruction' } | { k: 'answer'; text: string; by: '사용자' | '총괄'; ok?: boolean; task?: boolean; at?: string } | { k: 'wake' | 'pending' | 'run'; text: string };
 /** 질문을 물은 시각 — 받아 둔 답이 어느 질문의 것인지 가리는 열쇠 */
@@ -101,6 +115,7 @@ const MAX_ERROR_RETRY = 2;
 export class Orchestrator {
   private live = new Map<string, Live>();
   hours: HoursGate | null = null;
+  waits: WaitGate | null = null;
   private isClosed(teamId: string): boolean { return !!this.hours?.closed(teamId); }
   constructor(private deps: { cfg: AppConfig; store: Store; runner: TurnRunner; slots: HeavySlots; notifier: Notifier; accounts?: AccountManager; imageGen?: ImageGen; selfRepo?: SelfRepo | null; mcp?: { reg: McpRegistry; approvals: McpApprovals }; permitVisibility?: VisibilityFn }) {}
 
@@ -150,7 +165,12 @@ export class Orchestrator {
     if (p.reason || p.size || p.work_type) store.setKv(`compose:${team.id}`, { reason: p.reason ?? null, size: p.size ?? null, work_type: p.work_type ?? null });
     store.addMessage({ team_id: team.id, from_label: 'PO', to_label: 'PM', kind: 'instruction', body: p.brief });
     store.addDecision(team.id, 'user', 'approve', st('팀 구성 승인 · {roles}', { roles: roles.map((r) => `${r.name}(${r.model}${r.mode === 'session' && r.key !== 'pm' ? st('·독립') : ''})`).join(', ') }));
-    store.addChat({ role: 'event', body: st('「{title}」 팀 생성 · {project} · 대기열에 들어감', { title: p.title, project: store.getProject(projectId)?.name ?? st('프로젝트 없음') }), team_id: team.id });
+    // 제안에 적힌 선행 조건: 그것이 풀릴 때까지 시작하지 않는다
+    for (const w of p.after ?? []) {
+      try { this.waits?.register(team.id, { on: w.team_id, proposal_id: w.proposal_id, cond: w.cond, pr: w.pr, note: w.note }, '총괄', { force: true }); }
+      catch (e) { store.addDecision(team.id, 'engine', 'wait', st('선행 조건을 등록하지 못함: {why}', { why: e instanceof Error ? e.message : String(e) })); }
+    }
+    store.addChat({ role: 'event', body: this.waits?.open(team.id) ? st('「{title}」 팀 생성 · {what}', { title: p.title, what: this.waits.label(team.id) }) : st('「{title}」 팀 생성 · {project} · 대기열에 들어감', { title: p.title, project: store.getProject(projectId)?.name ?? st('프로젝트 없음') }), team_id: team.id });
     return team;
   }
 
@@ -528,6 +548,8 @@ export class Orchestrator {
     const team = store.getTeam(teamId);
     if (!team || this.isRunning(teamId)) return;
     if (this.isClosed(teamId)) { this.holdForHours(teamId); return; }
+    // 아직 시작한 적 없는 팀은 선행 조건이 풀릴 때까지 시작하지 않는다(일하던 팀은 하던 턴을 이어 간 뒤 다시 기다린다)
+    if (this.waits?.open(teamId) && !store.agentByRole(teamId, 'pm')?.session_id) { this.holdForWait(teamId); return; }
     const byHours = this.hoursQueued.delete(teamId);
     store.updateTeam(teamId, { state: 'running', started_at: team.started_at ?? nowIso(), error: null, paused_reason: null, pause_kind: null });
     const pm = store.agentByRole(teamId, 'pm')!;
@@ -540,6 +562,7 @@ export class Orchestrator {
       l.starting = false;
       const msg = e instanceof Error ? e.message : String(e);
       store.updateTeam(teamId, { state: 'failed', error: st('작업 공간 준비 실패: {msg}', { msg }), finished_at: nowIso() });
+      this.waits?.changed(teamId);
       store.addDecision(teamId, 'engine', 'fail', st('작업 공간 준비 실패: {msg}', { msg }));
       this.lead(team.org_id, { title: st('팀 시작 실패'), body: `${team.name}: ${msg}`, level: 'crit', url: `/#team-${teamId}` });
       return;
@@ -550,7 +573,7 @@ export class Orchestrator {
     if (fresh.state !== 'running' || fresh.pause_kind) { bus.changed('team'); return; }
     const task = store.getTask(fresh.task_id);
     const prompt = pm.session_id
-      ? byHours ? HOURS_RESUME : '서버가 다시 시작되어 이어서 진행한다. 할 일 목록과 지금까지의 진행을 확인하고 남은 일을 계속해라.'
+      ? this.waits?.hasNote(teamId) ? '하던 일을 이어서 진행해라. 할 일 목록과 지금까지의 진행을 먼저 확인해라.' : byHours ? HOURS_RESUME : '서버가 다시 시작되어 이어서 진행한다. 할 일 목록과 지금까지의 진행을 확인하고 남은 일을 계속해라.'
       : `## 업무\n${task?.title ?? fresh.name}\n\n## 지시(brief)\n${task?.brief || task?.instruction || fresh.standing_brief}\n\n작업 디렉토리: ${fresh.worktree_path}\n먼저 set_plan 으로 할 일을 정해라.`;
     this.kick(teamId, prompt);
     this.replayDeferred(teamId);
@@ -597,7 +620,7 @@ export class Orchestrator {
         else { const nudge = estimateNudge(this.deps.store, teamId); if (nudge) prompt = `${prompt}\n\n${nudge}`; }
       }
     } catch (e) { log.warn('진행률 시작 실패', e); }
-    prompt = this.takeMembersNote(teamId) + prompt;
+    prompt = this.takeMembersNote(teamId) + (this.waits?.takeNote(teamId) ?? '') + prompt;
     l.loop = this.loop(teamId, prompt).catch((e) => {
       log.error(`루프 예외 ${teamId}`, e);
       const t = this.deps.store.getTeam(teamId);
@@ -732,6 +755,13 @@ export class Orchestrator {
         endJob(store, after, 'done');
         return;
       }
+      // 다른 팀을 기다리는 중: 사람을 부르지 않고 조건이 풀릴 때까지 쉰다(자리도 비운다)
+      if (this.waits?.open(teamId)) {
+        if (after.question) { store.updateTeam(teamId, { state: 'waiting_human', nudges: 0 }); return; }
+        this.holdForWait(teamId);
+        store.addMessage({ team_id: teamId, from_label: 'PO 엔진', kind: 'engine', body: this.waits.label(teamId) });
+        return;
+      }
       if (after.nudges < MAX_NUDGES) {
         store.updateTeam(teamId, { nudges: after.nudges + 1 });
         prompt = '아직 report 를 호출하지 않았다. 남은 일을 계속하거나, 끝났으면 report 를 호출해라. 사람의 결정이 필요하면 ask_human 을 호출해라.';
@@ -856,6 +886,14 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       report: (status, summary) => { l.reported = { status, summary }; return '보고를 받았다. 턴을 끝내라.'; },
       delegate: (roleKey, instruction) => this.delegate(teamId, roleKey, instruction),
       readTeamRecords: (otherId, q) => this.readTeamRecords(teamId, otherId, q),
+      waitForTeam: (a) => {
+        if (!this.waits) return '이 기능을 쓸 수 없다.';
+        if (a.cancel) { const n = this.waits.cancel(teamId, null, 'PM'); return n ? `기다림 ${n}개를 취소했다. 이어서 진행해라.` : '기다리는 것이 없다.'; }
+        try {
+          const r = this.waits.register(teamId, { on: a.team, cond: a.until, pr: a.pr, note: a.reason }, 'PM');
+          return r.status === 'met' ? `이미 충족됐다: ${r.text}. 기다리지 말고 이어서 진행해라.` : `등록했다: ${r.text}. 지금 할 수 있는 일이 남았으면 마저 하고, 없으면 report 없이 턴을 끝내라. 조건이 풀리면 플랫폼이 알려 주고 이어서 진행한다. 직접 폴링하지 마라.`;
+        } catch (e) { return `등록하지 않았다: ${e instanceof Error ? e.message : String(e)}`; }
+      },
       requestExpand: (reason, members) => {
         if (!isSolo(this.rolesOf(teamId))) return '이미 여러 명인 팀이다. 확장 요청은 1인 팀만 쓴다.';
         const prev = store.getKv<string | null>(`expand_req:${teamId}`, null);
@@ -951,6 +989,13 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
   }
 
   private finish(teamId: string, r: { status: 'done' | 'failed'; summary: string }, o: { confirmed?: boolean } = {}): void {
+    this.finishInner(teamId, r, o);
+    if (this.deps.store.getTeam(teamId)?.lifetime === 'task') this.settled(teamId);
+  }
+  /** 업무 팀이 끝났다(완료 보고·실패·정리): 자기 기다림은 버리고, 이 팀을 기다리던 팀에 알린다 */
+  private settled(teamId: string): void { this.waits?.drop(teamId); this.waits?.changed(teamId); }
+
+  private finishInner(teamId: string, r: { status: 'done' | 'failed'; summary: string }, o: { confirmed?: boolean } = {}): void {
     const { store } = this.deps;
     const team = store.getTeam(teamId)!;
     this.revokeGrants(teamId);
@@ -1107,6 +1152,8 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       if (this.isClosed(teamId)) this.hours!.grant(teamId); // 시간 밖에 사용자가 재개 = 이 팀만 지금 켜기
     }
     const l = this.L(teamId);
+    // 다른 팀을 기다리던 팀을 사람이 재개 = 기다리지 않고 진행
+    if (by === 'user' && team.pause_kind === 'deps') this.waits?.release(teamId, '사용자');
     store.addDecision(teamId, by, 'resume', reason || st('재개'));
     store.updateTeam(teamId, { paused_reason: null, pause_kind: null });
     if (l.loop) { l.pausePending = false; if (l.handle) l.handle.pauseRequested = false; return; }
@@ -1138,6 +1185,35 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     this.deps.store.updateTeam(teamId, { state: 'paused', pause_kind: 'hours', paused_reason: st('운영 시간 밖 · 시작 때 자동으로 이어서 합니다') });
   }
 
+  /* ----- 다른 팀 기다림(선행 조건) ----- */
+
+  /** 사람 기다림(waiting_human)이 아니라 멈춤의 한 종류로 둔다: 질문·알림·정체 경보가 없고 자리를 쓰지 않는다 */
+  private holdForWait(teamId: string): void {
+    this.deps.store.updateTeam(teamId, { state: 'paused', pause_kind: 'deps', paused_reason: this.waits!.label(teamId), nudges: 0 });
+    bus.changed('team');
+  }
+  refreshWait(teamId: string): void { if (this.deps.store.getTeam(teamId)?.pause_kind === 'deps') this.holdForWait(teamId); }
+
+  /** 총괄·사용자가 기다림을 등록함: 일하는 중이면 알리고, 대기열이면 세워 둔다. 직속 팀·질문 대기는 상태를 그대로 두고 풀리면 전한다 */
+  onWaitAdded(teamId: string, text: string): void {
+    const t = this.deps.store.getTeam(teamId)!;
+    if (this.isRunning(teamId)) { this.pushNote(teamId, `[플랫폼] 총괄이 이 팀을 기다리게 했다: ${text}. 지금 할 수 있는 일을 마저 하고, 그 결과가 있어야 하는 일은 하지 말고 report 없이 턴을 끝내라. 풀리면 알려 주고 이어서 진행한다.`); return; }
+    if (t.lifetime === 'task' && (t.state === 'queued' || (t.state === 'paused' && t.pause_kind === 'deps'))) this.holdForWait(teamId);
+  }
+
+  pushNote(teamId: string, text: string): void { this.L(teamId).pending.push(text.trim()); }
+
+  /** 기다리던 조건이 모두 풀렸다 → 대기열로(자원 엔진이 자리에 맞춰 시작). 직속 팀은 깨운다. 다른 이유로 멈춘 팀은 그대로 두고 재개 때 전한다 */
+  continueAfterWait(teamId: string): boolean {
+    const { store } = this.deps;
+    const t = store.getTeam(teamId);
+    if (!t) return false;
+    if (t.lifetime === 'standing') { if (t.state !== 'idle' || t.question) return false; this.wake(teamId, '기다리던 조건이 풀렸으니 이어서 할 일을 진행해라.'); return true; }
+    if (t.state !== 'paused' || t.pause_kind !== 'deps') return false;
+    store.updateTeam(teamId, { state: 'queued', paused_reason: null, pause_kind: null });
+    return true;
+  }
+
   deferred(teamId: string): number { return this.deps.store.getKv<Deferred[]>(`hoursq:${teamId}`, []).length; }
 
   /** 끝난·정리한 팀: 받아 둔 지시를 버린다(나중에 복귀했을 때 옛 지시가 저절로 시작되지 않게) */
@@ -1167,7 +1243,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const { store } = this.deps;
     const q = store.getKv<Deferred[]>(`hoursq:${teamId}`, []);
     const team = store.getTeam(teamId);
-    if (!q.length || !team || this.isClosed(teamId) || ['paused', 'queued'].includes(team.state)) return 0;
+    if (!q.length || !team || this.isClosed(teamId) || team.state === 'queued' || (team.state === 'paused' && team.pause_kind !== 'deps')) return 0;
     store.setKv(`hoursq:${teamId}`, []);
     if (['done', 'failed', 'archived'].includes(team.state)) return 0;
     // 답을 먼저 — 지시가 팀을 먼저 깨우면 승인·거절이 답으로 처리되지 못한다. 그다음 「일하던 중」, 나머지는 받은 순서대로
@@ -1336,7 +1412,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (!this.isRunning(teamId) && this.isClosed(teamId)) {
       if (o.when !== 'now' || actor !== 'user') { this.defer(teamId, { k: 'message', text, actor, as }); return 'queued'; }
       this.hours!.grant(teamId);
-      if (team.state === 'paused') { this.resumeNow(teamId, 'user', st('사용자가 이 팀만 지금 켬')); team = store.getTeam(teamId)!; }
+      if (team.state === 'paused' && team.pause_kind !== 'deps') { this.resumeNow(teamId, 'user', st('사용자가 이 팀만 지금 켬')); team = store.getTeam(teamId)!; }
     }
     text = forAgent(this.deps.cfg, text);
     if (l.loop) { l.pending.push(`${who} 직접 지시: ${text}`); return 'delivered'; }
@@ -1364,6 +1440,13 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       store.updateTeam(teamId, { question: null, state: 'running', nudges: 0, paused_reason: null, pause_kind: null });
       store.addDecision(teamId, actor === 'user' ? 'user' : 'agent', 'resume', st('{who} 지시로 이어서 진행', { who: st(who) }));
       this.kick(teamId, `${who} 직접 지시: ${text}`);
+      return 'delivered';
+    }
+    // 다른 팀을 기다리며 쉬던 팀에 온 지시는 바로 처리한다(기다림은 그대로 — 턴이 끝나면 다시 기다린다)
+    if (team.state === 'paused' && team.pause_kind === 'deps' && store.agentByRole(teamId, 'pm')?.session_id) {
+      store.addChecklistItem(teamId, actor === 'user' ? st('(사용자 지시) {text}', { text: truncate(text, 200) }) : st('(총괄 지시) {text}', { text: truncate(text, 200) }));
+      store.updateTeam(teamId, { state: 'running', nudges: 0, paused_reason: null, pause_kind: null });
+      this.kick(teamId, `${who} 직접 지시: ${text}\n(${this.waits?.label(teamId) ?? ''} — 이 기다림은 그대로다. 지시한 일을 마치면 report 없이 턴을 끝내라.)`);
       return 'delivered';
     }
     l.pending.push(`${who} 직접 지시: ${text}`);
@@ -1466,10 +1549,11 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (!t) return;
     this.dropDeferred(teamId);
     this.clearMemberKv(teamId);
-    if (t.lifetime === 'standing') { store.updateTeam(teamId, { state: 'archived', finished_at: nowIso() }); return; }
+    if (t.lifetime === 'standing') { store.updateTeam(teamId, { state: 'archived', finished_at: nowIso() }); this.settled(teamId); return; }
     store.updateTeam(teamId, { state: 'failed', finished_at: nowIso(), error: st('사용자가 중단'), paused_reason: null, question: null });
     if (t.task_id) store.updateTask(t.task_id, { status: 'failed', finished_at: nowIso() });
     store.addDecision(teamId, 'user', 'cancel', st('사용자가 중단'));
+    this.settled(teamId);
   }
 
   /** 「업무팀 작업종료」: 완료 보고 뒤 종료 확인을 기다리던 업무 팀을 끝난 팀으로(worktree·브랜치는 남겨 복귀할 수 있다) */
@@ -1556,6 +1640,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     // worktree 가 남아 있으면 기존 정리 흐름(패치 보관 → 삭제)으로 함께 정리하고 archived 로
     if (store.getTeam(teamId)?.worktree_path) await this.archive(teamId, by);
     else store.updateTeam(teamId, { state: 'archived' });
+    this.settled(teamId);
     store.addDecision(teamId, by === '총괄' ? 'agent' : 'user', 'close', st('끝난 팀으로 보냄 · {why}', { why }));
   }
 

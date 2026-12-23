@@ -36,6 +36,14 @@ describe('새 화면 × 옛 서버 데이터', () => {
     expect(renderToString(createElement(TA.ActivitySummary, { act: { count: 2, ms: 72000, steps: [] } }))).toContain('ta-sum');
     expect(renderToString(createElement(TA.ActivitySummary, { act: null }))).toBe('');
   });
+  it('다른 팀 기다림: 옛 서버(waiting_on 없음)·엉뚱한 값에도 던지지 않는다', async () => {
+    const W = await import('../web/src/chan.ts');
+    const { WaitLines } = await import('../web/src/Progress.tsx');
+    const base = { id: 'tm', state: 'paused', pause_kind: 'deps' };
+    for (const v of [base, { ...base, waiting_on: null }, { ...base, waiting_on: [] }]) { expect(W.waitText(v as never)).toBe(''); expect(() => renderToString(createElement(WaitLines, { tm: v as never }))).not.toThrow(); }
+    expect(W.sideNote(base as never, 0)).toMatchObject({ cls: 't-pause' });
+    expect(W.dotOf(base as never)).toBe('pause');
+  });
   it('정규화: 옛 모양 → 빈 steps, 서버 버전이 없으면 재시작 필요', () => {
     expect(C.normActivity(OLD_PO_ACTIVITY)).toMatchObject({ steps: [], total: 0, step: 'hivelane: archive_team' });
     expect(C.normSteps([{ tool: 'Bash', at: 'x' }, { tool: 1 }])).toHaveLength(1);

@@ -1,4 +1,4 @@
-import type { StateSnapshot, TeamView } from '../../shared/types.ts';
+import type { StateSnapshot, TeamView, WaitCond } from '../../shared/types.ts';
 import { t } from './i18n.ts';
 
 /** 채널 상태 점: 일하는 중 · 내 결정 · 멈춤 · 대기열 · 대기 */
@@ -24,12 +24,19 @@ export function dotOf(t: TeamView): Dot {
 export const DOT_LABEL: Record<Dot, string> = { run: t('일하는 중'), ask: t('내 결정·확인 필요'), pause: t('일시정지'), queue: t('대기열'), idle: t('대기') };
 const STAGE = [t('기획'), t('구현'), t('검사'), t('보고')];
 
+/** 다른 팀을 기다리며 쉬는 중(사람 기다림 아님) */
+export const onWait = (tm: TeamView) => tm.state === 'paused' && tm.pause_kind === 'deps';
+/** 「A · 완료」 「B · PR #12 병합」 */
+export const waitOne = (w: { name: string; cond: WaitCond; pr?: number | null }): string => `${w.name} · ${w.cond === 'done' ? t('완료') : w.pr ? t('PR #{n} 병합', { n: w.pr }) : t('PR 병합')}`;
+export const waitText = (tm: TeamView): string => (Array.isArray(tm.waiting_on) ? tm.waiting_on : []).map(waitOne).join(', ');
+
 /** 채널 이름 오른쪽에 붙는 짧은 상태 글 */
 export function sideNote(tm: TeamView, _now: number): { text: string; cls: string } | null {
   if (asks(tm) || tm.state === 'waiting_human') return { text: hasApprove(tm.question?.options) ? t('승인') : t('결정'), cls: 'b-ask' };
   if (tm.state === 'failed') return { text: t('실패'), cls: 'b-ask' };
   if (tm.state === 'down' || tm.state === 'reviving') return { text: tm.state === 'down' ? t('장애') : t('복구 중'), cls: 'b-ask' };
   if (tm.state === 'running') return { text: tm.lifetime === 'standing' ? t('일하는 중') : `${STAGE[Math.min(tm.stage, 3)]} ${Math.min(tm.stage, 3) + 1}/4`, cls: 't-run' };
+  if (onWait(tm)) return { text: t('다른 팀 기다림'), cls: 't-pause' };
   if (tm.state === 'paused') return { text: tm.pause_kind === 'hours' ? t('운영 시간 밖') : tm.pause_kind?.startsWith('engine') ? t('멈춤 · 자동 재개 대기') : t('멈춤'), cls: 't-pause' };
   if (tm.state === 'queued') return { text: t('대기열'), cls: 't-muted' };
   return null;

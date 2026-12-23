@@ -20,6 +20,8 @@ export interface TeamTools {
   readTeamRecords(teamId: string, query: string): string;
   /** 1인 팀이 일이 커졌을 때 총괄에게 팀 확장(PM·QA 등)을 요청 — 1인 팀만 */
   requestExpand?(reason: string, members: { role: string; count?: number }[]): string;
+  /** 다른 팀의 완료·PR 병합을 기다린다(사람을 부르지 않음 · 풀리면 플랫폼이 이어서 깨움) */
+  waitForTeam?(a: { team?: string; until?: 'done' | 'pr_merged'; pr?: number; reason?: string; cancel?: boolean }): string;
   /** 이미지 생성(Codex) — 켜진 팀만 */
   imageGenerate?(req: ImageRequest, by: string): Promise<string>;
 }
@@ -87,6 +89,14 @@ export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: stri
       status: z.enum(['done', 'failed']), summary: z.string().min(5).describe('바뀐 파일, 검증 결과, 사람이 확인할 점'),
     }, async (a) => text(impl.report(a.status, a.summary))),
   ];
+  if (impl.waitForTeam) {
+    tools.push(T('wait_for_team', '다른 팀이 끝나거나 PR 이 병합되어야 이어서 할 수 있을 때 기다림을 등록한다. 사람에게 묻거나(ask_human) sleep·폴링하지 말고 이것을 쓴다. 등록한 뒤 지금 할 수 있는 일을 마저 하고 report 없이 턴을 끝내면, 조건이 풀릴 때 알려 주고 이어서 진행한다.', {
+      team: z.string().max(200).optional().describe('기다릴 팀 id(tm-…) 또는 이름. PR 번호만 알면 비워도 된다'),
+      until: z.enum(['done', 'pr_merged']).optional().describe('done = 그 팀의 완료 보고(기본) · pr_merged = PR 병합(pr 을 주면 그 PR, 없으면 그 팀이 만드는 PR)'),
+      pr: z.number().int().min(1).optional().describe('같은 저장소의 PR 번호'), reason: z.string().max(1000).optional().describe('왜 기다리는지·풀리면 이어서 할 일'),
+      cancel: z.boolean().optional().describe('true 면 등록한 기다림을 모두 취소'),
+    }, async (a) => text(impl.waitForTeam!(a))));
+  }
   if (opts.sessionRoles.length) {
     tools.push(T('delegate', `독립 세션 팀원에게 일을 맡기고 결과를 받는다. 이 팀원들은 이전에 맡긴 일을 기억한다: ${opts.sessionRoles.map((r) => `${r.key}(${r.name})`).join(', ')}`, {
       role_key: z.enum(opts.sessionRoles.map((r) => r.key) as [string, ...string[]]), instruction: z.string().min(5),
@@ -108,7 +118,7 @@ export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: stri
 export const IMAGE_TOOL_NAME = 'mcp__hivelane__image_generate';
 
 export function teamToolNames(sessionRoles: boolean, readable: boolean, approval = false, image = false, solo = false): string[] {
-  const n = ['set_plan', 'report_progress', 'check_item', 'set_stage', 'ask_human', 'request_tools', 'report'];
+  const n = ['set_plan', 'report_progress', 'check_item', 'set_stage', 'ask_human', 'request_tools', 'report', 'wait_for_team'];
   if (sessionRoles) n.push('delegate');
   if (readable) n.push('read_team_records');
   if (approval) n.push('request_approval');

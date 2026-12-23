@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { whenText } from './OpHours.tsx';
 import { PurgeBar, PurgeButton, PurgeScope } from './Purge.tsx';
 import { MsgActions, QuoteButton, QuoteKey, QuoteSelect, QuotedText, makeQuote, qAttrs } from './Quote.tsx';
-import { TeamProgress } from './Progress.tsx';
+import { TeamProgress, WaitLines } from './Progress.tsx';
 import { ApprovalBatch } from './Connections.tsx';
 import { NewBelow, useStickToBottom } from './stick.tsx';
 import type { StateSnapshot, TeamDetail, TeamView } from '../../shared/types.ts';
 import { ChatInput } from './ChatInput.tsx';
-import { DOT_LABEL, dotOf, isApproval, sideNote } from './chan.ts';
+import { DOT_LABEL, dotOf, isApproval, onWait, sideNote } from './chan.ts';
 import { act, api, clock, go, refreshState, toast, useBox } from './store.ts';
 import { Team, useTeamDetail } from './Team.tsx';
 import { CLOSABLE, TeamCleanButton } from './GitClean.tsx';
@@ -78,7 +78,8 @@ function Head({ tm, snap, detail }: { tm: TeamView; snap: StateSnapshot; detail:
       <div className="tc-acts">
         {prs.map((p) => <a key={p.url} className="tc-pr" href={`#prs/${p.project_id}:${p.number}`} title={p.title}>PR #{p.number}</a>)}
         {tm.state === 'running' && tm.lifetime === 'task' && <button className="btn" type="button" onClick={() => void call('pause', t('멈춤 요청을 보냈습니다'))}>{t('멈춤')}</button>}
-        {tm.state === 'paused' && <button className="btn primary" type="button" onClick={() => void call('resume', t('재개했습니다 · 15분 동안 자동 멈춤 안 함'))}>{tm.hours?.closed ? t('이 팀만 지금 켜기') : t('재개')}</button>}
+        {onWait(tm) && <button className="btn" type="button" title={t('기다림을 모두 풀고 바로 이어서 진행합니다')} onClick={() => void call('resume', t('기다리지 않고 이어서 진행합니다'))}>{t('기다리지 않고 진행')}</button>}
+        {tm.state === 'paused' && !onWait(tm) && <button className="btn primary" type="button" onClick={() => void call('resume', t('재개했습니다 · 15분 동안 자동 멈춤 안 함'))}>{tm.hours?.closed ? t('이 팀만 지금 켜기') : t('재개')}</button>}
         {tm.state === 'failed' && <button className="btn primary" type="button" onClick={() => void call('retry', t('대기열에 다시 넣었습니다'))}>{t('다시 시작')}</button>}
         {tm.lifetime === 'task' && tm.state === 'waiting_human' && tm.question?.options.includes(t('업무팀 작업종료')) && <FinishTeamButton teamId={tm.id} label={t('업무팀 작업종료')} />}
         {tm.lifetime === 'task' && ['done', 'failed', 'archived'].includes(tm.state) && snap.access === 'local' && <ReopenButton teamId={tm.id} compact />}
@@ -152,7 +153,8 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
         <div className="tc-body" ref={bodyRef} onScroll={sb.onScroll}>
           {tm.lifetime === 'standing' && msgs.length === 0 && <div className="tc-sys">{t('상시 지시서에 따라 대기 중입니다. 아래에 바로 지시하세요.')}</div>}
           <QuoteSelect>{msgs.map((m) => <Line key={m.id} m={m} />)}</QuoteSelect>
-          {tm.state === 'paused' && <div className="tc-sys warn">{t('멈춤 · {reason}', { reason: tm.paused_reason ?? '' })}</div>}
+          {!finished && !!tm.waiting_on?.length && <WaitLines tm={tm} />}
+          {tm.state === 'paused' && !onWait(tm) && <div className="tc-sys warn">{t('멈춤 · {reason}', { reason: tm.paused_reason ?? '' })}</div>}
           {tm.state === 'failed' && <div className="tc-sys crit">{t('실패')} · {tm.error ?? t('이유 없음')}</div>}
         </div>
         <NewBelow show={sb.newBelow} onClick={sb.jump} />

@@ -455,6 +455,8 @@ export function createApp(d: AppDeps): Hono<Env> {
   const sayZ = z.object({ text: z.string().min(1).max(MSG_MAX), when: z.enum(['now', 'start']).optional() });
   app.post('/api/teams/:id/pause', async (c) => { team(c.req.param('id')); await orch.pause(c.req.param('id'), 'user', st('사용자가 멈춤')); return c.json({ ok: true }); });
   app.post('/api/teams/:id/resume', async (c) => { team(c.req.param('id')); await orch.resume(c.req.param('id'), 'user', st('사용자가 재개')); return c.json({ ok: true }); });
+  // 다른 팀 기다림 하나 취소(남은 것이 없으면 이어서 진행). 전부 풀고 진행은 resume
+  app.delete('/api/teams/:id/waits/:wid', (c) => { team(c.req.param('id')); return c.json({ ok: (orch.waits?.cancel(c.req.param('id'), c.req.param('wid'), '사용자') ?? 0) > 0 }); });
   app.post('/api/teams/:id/pin', async (c) => { const b = await body(c, z.object({ on: z.boolean() })); team(c.req.param('id')); orch.pin(c.req.param('id'), b.on); return c.json({ ok: true }); });
   app.post('/api/teams/:id/priority', async (c) => { const b = await body(c, z.object({ priority: priorityZ })); team(c.req.param('id')); orch.setPriority(c.req.param('id'), b.priority as Priority); return c.json({ ok: true }); });
   app.post('/api/teams/:id/answer', async (c) => { const b = await body(c, sayZ); team(c.req.param('id')); return c.json({ ok: true, result: orch.answer(c.req.param('id'), b.text, '사용자', { when: b.when }) }); });

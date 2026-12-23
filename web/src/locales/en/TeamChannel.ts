@@ -41,4 +41,7 @@ export default {
   '닫기': 'Close',
   '작업 중 변경 {n}개': '{n} uncommitted changes',
   '커밋 전 변경(1분마다 잼) — 「바뀐 파일」은 팀원 턴이 끝날 때 모입니다': 'Uncommitted changes (measured every minute) — “Changed files” is collected when a member’s turn ends',
+  '기다림을 모두 풀고 바로 이어서 진행합니다': 'Drop all waits and continue now',
+  '기다리지 않고 이어서 진행합니다': 'Continuing without waiting',
+  '기다리지 않고 진행': 'Continue without waiting',
 } as Record<string, string>;

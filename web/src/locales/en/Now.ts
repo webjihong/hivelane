@@ -51,4 +51,5 @@ export default {
   '{stage} 단계': '{stage} stage',
   '지금 일하는 팀이 없습니다. 총괄에게 지시하거나 팀 채널에서 바로 시키세요.': 'No teams are working right now. Instruct the Lead or give a task directly in a team channel.',
   '작업 중 변경 {n}개': '{n} uncommitted changes',
+  '다른 팀 기다림: {what}': 'Waiting for another team: {what}',
 } as Record<string, string>;

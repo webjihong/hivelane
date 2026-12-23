@@ -22,6 +22,8 @@ import { GitCleanWatcher } from './projects/cleanwatch.ts';
 import { OllamaManager } from './search/ollama.ts';
 import { bus } from './bus.ts';
 import { OpHours } from './opHours.ts';
+import { ghLookup, TeamWaits } from './teams/waits.ts';
+import type { PrView } from '../shared/types.ts';
 import { SERVER_TEMP, sweepTemp } from './tmpSweep.ts';
 import { Engine, realSampler } from './po/engine.ts';
 import { PoHub } from './po/hub.ts';
@@ -140,7 +142,10 @@ const orch = new Orchestrator({ cfg, store, runner, slots, notifier, accounts, i
 const search = new Search(store);
 // 조직 운영 시간: 시간 밖 팀을 깨우지 않는 문지기(orch.hours) + 엔진 틱마다 시각에 맞추기
 const hours = new OpHours({ store, orch, notifier });
-const engine = new Engine({ store, orch, slots, sampler: realSampler(), notifier, hours });
+// 팀 사이 선행 조건(다른 팀 기다림) — PR 목록은 아래에서 만드는 감시자가 채운다
+let prList: () => PrView[] = () => [];
+const waits = new TeamWaits({ store, orch, prs: () => prList(), lookup: ghLookup(store) });
+const engine = new Engine({ store, orch, slots, sampler: realSampler(), notifier, hours, waits });
 const gitClean = new GitCleanWatcher({ cfg, store, orch, onChange: () => bus.emitEvent({ type: 'state', reason: 'git-clean' }) });
 // 재시작을 기다리던 조직 간 회신에 「반영됨」 보내기
 try { flushPendingDeploys(store, runningSha); } catch (e) { log.warn('반영됨 회신 실패', e); }
@@ -164,6 +169,7 @@ orch.recover();
 engine.start();
 
 const prs = new PrWatcher({ store, notifier });
+prList = () => prs.prs;
 void prs.refresh();
 const prTimer = setInterval(() => void prs.refresh(), 120_000);
 prTimer.unref();

@@ -11,7 +11,7 @@ import {
   DEFAULT_SETTINGS,
   type AgentDetail, type AgentState, type KnowledgeView, type AgentView, type ChatView, type Model, type Priority, type Project,
   type MemberPick, type ProposalView, type RunMode, type Settings, type TeamDetail, type OrgView, type ImageGenRecord, type TeamState, type TeamTemplate, type TeamView, type TemplateRole,
-  type CleanupLogView, type FinishedTeamView, type TurnActivity,
+  type CleanupLogView, type FinishedTeamView, type TurnActivity, type TeamWaitView,
 } from '../shared/types.ts';
 
 /* ---------- 행 타입 ---------- */
@@ -35,7 +35,7 @@ export interface TaskRow {
   template_id: string | null; budget_usd: number | null; created_at: string; updated_at: string; finished_at: string | null;
 }
 interface ProjectRow { org_id: string | null; id: string; name: string; path: string; base_ref: string; deps_strategy: string; heavy_patterns: string; blocked_patterns: string; memory_paths: string; default_template_id: string | null; git_mode: string | null; protected_branches: string | null }
-interface ProposalRow { org_id: string | null; id: string; project_id: string | null; title: string; instruction: string; brief: string; template_id: string | null; roles: string; priority: Priority; budget_usd: number | null; note: string; status: 'pending' | 'approved' | 'rejected'; task_id: string | null; created_at: string; decided_at: string | null; size?: string | null; reason?: string | null; work_type?: string | null; expand_team_id?: string | null }
+interface ProposalRow { org_id: string | null; id: string; project_id: string | null; title: string; instruction: string; brief: string; template_id: string | null; roles: string; priority: Priority; budget_usd: number | null; note: string; status: 'pending' | 'approved' | 'rejected'; task_id: string | null; created_at: string; decided_at: string | null; size?: string | null; reason?: string | null; work_type?: string | null; expand_team_id?: string | null; after_teams?: string | null }
 
 /** 조직 기능 전부터 있던 모든 것이 들어가는 조직(이관 뒤엔 조직 A). 지우거나 보관할 수 없다 */
 /**
@@ -286,8 +286,8 @@ export class Store {
   /* ---------- proposals ---------- */
   insertProposal(p: Omit<ProposalView, 'id' | 'status' | 'task_id' | 'project_name' | 'template_name' | 'org_id' | 'risk'> & { org_id?: string | null }): ProposalView {
     const id = newId('pr');
-    this.db.prepare(`INSERT INTO proposals (id, project_id, title, instruction, brief, template_id, roles, priority, budget_usd, note, status, created_at, size, reason, work_type, expand_team_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`)
-      .run(id, p.project_id, p.title, p.instruction, p.brief, p.template_id, JSON.stringify(p.roles), p.priority, p.budget_usd, p.note, nowIso(), p.size ?? null, p.reason ?? null, p.work_type ?? null, p.expand_team_id ?? null);
+    this.db.prepare(`INSERT INTO proposals (id, project_id, title, instruction, brief, template_id, roles, priority, budget_usd, note, status, created_at, size, reason, work_type, expand_team_id, after_teams) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`)
+      .run(id, p.project_id, p.title, p.instruction, p.brief, p.template_id, JSON.stringify(p.roles), p.priority, p.budget_usd, p.note, nowIso(), p.size ?? null, p.reason ?? null, p.work_type ?? null, p.expand_team_id ?? null, p.after?.length ? JSON.stringify(p.after) : null);
     if (p.org_id && !p.project_id) this.db.prepare('UPDATE proposals SET org_id = ? WHERE id = ?').run(p.org_id, id);
     bus.changed('proposal');
     return this.getProposal(id)!;
@@ -317,7 +317,7 @@ export class Store {
       template_id: r.template_id, template_name: this.getTemplate(r.template_id)?.name ?? null, roles: parseJson<TemplateRole[]>(r.roles, []),
       priority: r.priority, budget_usd: r.budget_usd, note: r.note, status: r.status, task_id: r.task_id,
       size: (r.size as ProposalView['size']) ?? null, reason: r.reason ?? null, risk: riskAreas(`${r.title}\n${r.instruction}\n${r.brief}`),
-      work_type: (r.work_type as ProposalView['work_type']) ?? null, expand_team_id: r.expand_team_id ?? null,
+      work_type: (r.work_type as ProposalView['work_type']) ?? null, expand_team_id: r.expand_team_id ?? null, after: parseJson<ProposalView['after']>(r.after_teams ?? null, null),
     };
   }
 
@@ -755,6 +755,12 @@ export class Store {
     return { items };
   }
 
+  /** 아직 안 풀린 선행 조건(다른 팀 기다림) */
+  teamWaits(teamId: string): TeamWaitView[] {
+    const rows = this.db.prepare("SELECT w.*, t.name AS tname, p.title AS ptitle, j.name AS jname FROM team_waits w LEFT JOIN teams t ON t.id = w.dep_team_id LEFT JOIN proposals p ON p.id = w.dep_proposal_id LEFT JOIN projects j ON j.id = w.project_id WHERE w.team_id = ? AND w.status IN ('waiting','blocked') ORDER BY w.created_at, w.id").all(teamId) as { id: string; dep_team_id: string | null; cond: TeamWaitView['cond']; pr_number: number | null; status: string; why: string; tname: string | null; ptitle: string | null; jname: string | null }[];
+    return rows.map((r) => ({ id: r.id, team_id: r.dep_team_id, name: r.tname ?? r.ptitle ?? r.jname ?? '-', cond: r.cond, pr: r.pr_number, blocked: r.status === 'blocked', why: r.why }));
+  }
+
   teamView(t: TeamRow): TeamView {
     const task = this.getTask(t.task_id);
     const agents = this.teamAgents(t.id).map((a) => this.agentView(a));
@@ -775,6 +781,7 @@ export class Store {
       busy_note: busy ? `${busy.role_name}: ${busy.current_step}` : null,
       busy_phase: (() => { const pm = agents.find((a) => a.role_key === 'pm'); return pm ? agentPhase(pm.id) : null; })(),
       wip: this.getWip(t.id),
+      waiting_on: this.teamWaits(t.id),
       compose_reason: this.getKv<{ reason?: string | null } | null>(`compose:${t.id}`, null)?.reason ?? null,
       work_type: (this.getKv<{ work_type?: string | null } | null>(`compose:${t.id}`, null)?.work_type as TeamView['work_type']) ?? null,
       unread: this.teamUnread(t.id),

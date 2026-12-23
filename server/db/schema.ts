@@ -657,4 +657,31 @@ ALTER TABLE proposals ADD COLUMN expand_team_id TEXT;
 ALTER TABLE work_runs ADD COLUMN work_type TEXT;
 `,
   },
+  {
+    // 팀 사이 선행 조건(다른 팀 기다림) · 제안 카드의 선행 조건
+    id: 20,
+    name: 'team_waits',
+    sql: `
+CREATE TABLE team_waits (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  dep_team_id TEXT,
+  dep_proposal_id TEXT,
+  project_id TEXT,
+  cond TEXT NOT NULL,
+  pr_number INTEGER,
+  pr_after INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  why TEXT NOT NULL DEFAULT '',
+  by TEXT NOT NULL,
+  told INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  settled_at TEXT
+);
+CREATE INDEX idx_team_waits_team ON team_waits(team_id, status);
+CREATE INDEX idx_team_waits_dep ON team_waits(dep_team_id, status);
+ALTER TABLE proposals ADD COLUMN after_teams TEXT;
+`,
+  },
 ];

@@ -1,3 +1,4 @@
+import { waitOne } from './chan.ts';
 import { useEffect, useRef, useState } from 'react';
 import { PurgeBar, PurgeButton, PurgeScope } from './Purge.tsx';
 import { MsgActions, QuoteButton, QuoteKey, QuoteSelect, QuotedText, makeQuote, qAttrs } from './Quote.tsx';
@@ -85,6 +86,7 @@ function ProposalCard({ p, snap }: { p: ProposalView; snap: StateSnapshot }) {
             <span className="muted"> → {solo ? t('1인') : t('다인')}</span>
           </div>
         )}
+        {!!p.after?.length && <div className="small"><span className="muted">{t('선행 조건')}:</span> <b>{p.after.map(waitOne).join(', ')}</b> <span className="muted">{t('이 풀린 뒤 시작')}</span></div>}
         <span className="muted">{t('구성')}:</span> {roles.map((r) => <span key={r.key} className="chip">{r.name}</span>)}
         <span className="muted small"> {solo ? t('PM 없이 바로 실행') : t('{n}명', { n: roles.length })}</span>
         {p.reason && <div className="muted small">{t('이유')}: {p.reason}</div>}

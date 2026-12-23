@@ -15,4 +15,6 @@ export default {
   '가장 늦은 팀': 'Furthest behind',
   '임시 예상': 'provisional',
   '계획에 예상이 빠진 단계를 과거 실측(없으면 단계당 5분)으로 채운 값': 'Steps without an estimate are filled from past measurements (or 5 min per step)',
+  '막힘: {why} · 총괄에게 알렸습니다': 'blocked: {why} · the lead was notified',
+  '풀리면 자동으로 이어서 합니다': 'continues automatically when ready',
 } as Record<string, string>;

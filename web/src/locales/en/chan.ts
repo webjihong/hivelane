@@ -15,4 +15,7 @@ export default {
   '일시정지': 'Paused',
   '일하는 중': 'Working',
   '장애': 'Down',
+  '다른 팀 기다림': 'Waiting for another team',
+  'PR #{n} 병합': 'PR #{n} merged',
+  'PR 병합': 'PR merged',
 } as Record<string, string>;

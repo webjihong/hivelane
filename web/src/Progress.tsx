@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { computeProgress, type ProgPhase } from '../../shared/progress.ts';
 import type { TeamProgressView, TeamView } from '../../shared/types.ts';
+import { onWait, waitOne } from './chan.ts';
 import { t } from './i18n.ts';
 import { clock, useBox } from './store.ts';
 import { costShown } from './ui.tsx';
@@ -29,7 +30,7 @@ const PHASE: Record<ProgPhase, { label: string; icon: string }> = {
   queued: { label: '대기열', icon: '…' },
   done: { label: '완료', icon: '✓' },
 };
-const phaseLabel = (p: ProgPhase) => t(PHASE[p].label);
+const phaseLabel = (p: ProgPhase, tm?: TeamView) => (p === 'paused' && tm && onWait(tm) ? t('다른 팀 기다림') : t(PHASE[p].label));
 
 export function Bar({ pct, phase, size = 'm' }: { pct: number; phase: ProgPhase; size?: 's' | 'm' | 'l' }) {
   return (
@@ -53,11 +54,11 @@ export function TeamProgress({ tm }: { tm: TeamView }) {
   return (
     <div className={`pg-team ${l.phase}`}>
       <button type="button" className="pg-team-h" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        <span className="pg-ph" title={phaseLabel(l.phase)}>{PHASE[l.phase].icon}</span>
+        <span className="pg-ph" title={phaseLabel(l.phase, tm)}>{PHASE[l.phase].icon}</span>
         <b className="pg-pct">{l.pct}%</b>
         <Bar pct={l.pct} phase={l.phase} size="l" />
         <span className="pg-meta">
-          {l.phase === 'done' ? t('완료') : <>{phaseLabel(l.phase)}{l.remaining != null && <> · {remainText(l.remaining)}</>}</>}
+          {l.phase === 'done' ? t('완료') : <>{phaseLabel(l.phase, tm)}{l.remaining != null && <> · {remainText(l.remaining)}</>}</>}
         </span>
         <span className="pg-caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
       </button>
@@ -105,9 +106,9 @@ export function ProgressStrip({ teams }: { teams: TeamView[] }) {
         <div className="pg-rows">
           {shown.map(({ tm, l }) => (
             <a key={tm.id} className={`pg-row ${l.phase}`} href={`#team-${tm.id}`} title={tm.title || tm.name}>
-              <span className="pg-ph" title={phaseLabel(l.phase)}>{PHASE[l.phase].icon}</span>
+              <span className="pg-ph" title={phaseLabel(l.phase, tm)}>{PHASE[l.phase].icon}</span>
               <span className="pg-name">{tm.title || tm.name}</span>
-              <span className="pg-step muted">{l.phase === 'wait' ? phaseLabel(l.phase) : l.step ?? phaseLabel(l.phase)}</span>
+              <span className="pg-step muted">{l.phase === 'wait' || onWait(tm) ? phaseLabel(l.phase, tm) : l.step ?? phaseLabel(l.phase, tm)}</span>
               <Bar pct={l.pct} phase={l.phase} />
               <b className="pg-pct">{l.pct}%</b>
               <span className="pg-left muted">{l.remaining != null ? t('{n}분', { n: l.remaining }) : ''}</span>
@@ -133,4 +134,19 @@ export function slowest(teams: TeamView[], now: number): { tm: TeamView; l: Live
   const rows = teams.filter(inProgress).map((tm) => ({ tm, l: live(tm.progress!, now) }));
   if (!rows.length) return null;
   return rows.sort((a, b) => a.l.pct - b.l.pct)[0]!;
+}
+
+/** 다른 팀 기다림: 무엇을 기다리는지 · 막혔으면 이유(총괄이 정함) */
+export function WaitLines({ tm }: { tm: TeamView }) {
+  return (
+    <>{(tm.waiting_on ?? []).map((w) => {
+      const what = waitOne(w);
+      return (
+        <div key={w.id} className={`tc-sys${w.blocked ? ' warn' : ''}`}>
+          ⏳ {w.team_id ? <a href={`#team-${w.team_id}`}>{t('다른 팀 기다림: {what}', { what })}</a> : t('다른 팀 기다림: {what}', { what })}
+          {w.blocked ? ` — ${t('막힘: {why} · 총괄에게 알렸습니다', { why: w.why })}` : ` — ${t('풀리면 자동으로 이어서 합니다')}`}
+        </div>
+      );
+    })}</>
+  );
 }

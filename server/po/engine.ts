@@ -13,6 +13,7 @@ import { flushFallbacks, leadNotify } from '../notify/route.ts';
 import { expireSupers } from '../teams/superPerm.ts';
 import { wipCount } from '../projects/git.ts';
 import type { OpHours } from '../opHours.ts';
+import type { TeamWaits } from '../teams/waits.ts';
 import type { Zone } from '../../shared/types.ts';
 
 const log = logger('engine');
@@ -40,7 +41,7 @@ export class Engine {
   teamUsage: Record<string, { cpu: number; rss: number }> = {};
   last: ResourceSnapshot = { cpu: 0, mem: 0, zone: 'green', heavyRunning: 0, heavyWaiting: 0, takenAt: nowIso() };
 
-  constructor(private deps: { store: Store; orch: Orchestrator; slots: HeavySlots; sampler: Sampler; intervalMs?: number; notifier?: Notifier; hours?: OpHours }) {
+  constructor(private deps: { store: Store; orch: Orchestrator; slots: HeavySlots; sampler: Sampler; intervalMs?: number; notifier?: Notifier; hours?: OpHours; waits?: TeamWaits }) {
     deps.slots.onChange = () => { const s = deps.slots.stats; this.last = { ...this.last, heavyRunning: s.running, heavyWaiting: s.waiting }; bus.emitEvent({ type: 'resource', sample: this.last }); };
   }
 
@@ -68,6 +69,8 @@ export class Engine {
 
     // 조직 운영 시간을 먼저 맞춘다(시간 밖 조직의 팀을 아래에서 시작·재개하지 않게)
     await this.deps.hours?.tick(now, procs);
+    // 선행 조건이 풀린 팀을 대기열로(아래 정책이 자리에 맞춰 시작)
+    this.deps.waits?.tick(now);
     const teams = store.listTeams("state IN ('queued','running','paused','waiting_human','idle','down','reviving')");
     const perTeam: Record<string, { cpu: number; rss: number }> = {};
     const orgs = new Map(store.listOrgs(true).map((o) => [o.id, o]));

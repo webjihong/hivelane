@@ -219,7 +219,16 @@ export interface TeamProgressView {
   provisional?: boolean;
 }
 
+/** 선행 조건: done 완료 보고 · pr_merged PR 병합 */
+export type WaitCond = 'done' | 'pr_merged';
+/** 다른 팀 기다림(사람 기다림과 다름) · blocked = 선행 팀 실패·보관·PR 닫힘(총괄이 정함) */
+export interface TeamWaitView { id: string; team_id: string | null; name: string; cond: WaitCond; pr: number | null; blocked: boolean; why: string }
+/** 제안 카드의 선행 조건(승인되면 이것이 풀린 뒤 시작) */
+export interface ProposalWait { team_id?: string | null; proposal_id?: string | null; cond: WaitCond; pr?: number | null; note?: string; name: string }
+
 export interface TeamView {
+  /** 다른 팀 기다림(새 서버 · API 17+) */
+  waiting_on?: TeamWaitView[];
   /** 조직(워크스페이스) id · 기억은 null 이면 공통 메모 */
   org_id?: string | null;
   id: string;
@@ -237,7 +246,7 @@ export interface TeamView {
   priority: Priority;
   pinned: boolean;
   paused_reason: string | null;
-  /** engine-soft | engine-hard | user | null */
+  /** engine-soft | engine-hard | user | hours | deps(다른 팀 기다림) | null */
   pause_kind: string | null;
   /** 사람이 재개해서 자동 멈춤에서 보호되는 시각(이때까지) */
   resume_grace_until?: string | null;
@@ -328,6 +337,8 @@ export interface ProposalView {
   size?: 'small' | 'normal' | 'large' | null;
   reason?: string | null;
   risk?: string[];
+  /** 선행 조건(다른 팀이 끝난 뒤 시작) */
+  after?: ProposalWait[] | null;
   /** 작업 종류(ui·simple·modify → 1인 / major·new → 다인) */
   work_type?: import('./roles.ts').WorkType | null;
   /** 도중 확장 카드: 이 팀에 역할을 더한다(새 팀을 만들지 않음) */

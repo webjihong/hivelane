@@ -99,4 +99,6 @@ export default {
   '응답이 오래 걸립니다': 'the response is taking long',
   '눌러서 펼치기': 'Click to expand',
   '행동': 'Actions',
+  '선행 조건': 'Prerequisite',
+  '이 풀린 뒤 시작': 'must be ready before this team starts',
 } as Record<string, string>;
