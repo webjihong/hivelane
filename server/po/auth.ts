@@ -45,22 +45,31 @@ export class AuthLogin {
   view: AuthLoginView = { phase: 'idle', url: null, output: '', startedAt: null, error: null };
   private child: ChildProcess | null = null;
   private timer: NodeJS.Timeout | null = null;
+  /** 넘긴 코드(출력에서 가리려고 이번 로그인 동안만 메모리에 둔다) */
+  private sent: string[] = [];
 
   constructor(private opts: { onDone: () => void; bin?: string; /** 계정별 로그인 폴더(CLAUDE_CONFIG_DIR) */ env?: Record<string, string> }) {}
 
-  start(): AuthLoginView {
+  /** quiet: 맥 브라우저를 띄우지 않는다(휴대폰에서 시작했을 때 — 아무도 없는 맥에 로그인 창이 뜨지 않게) */
+  start(o: { quiet?: boolean } = {}): AuthLoginView {
     if (this.child) return this.view;
-    const child = spawn(this.opts.bin ?? claudeBin(), ['auth', 'login', '--claudeai'], { cwd: tmpdir(), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...this.opts.env, NO_COLOR: '1' } });
+    const child = spawn(this.opts.bin ?? claudeBin(), ['auth', 'login', '--claudeai'], { cwd: tmpdir(), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...this.opts.env, NO_COLOR: '1', ...(o.quiet ? { BROWSER: '/usr/bin/true' } : {}) } });
     this.child = child;
-    this.view = { phase: 'waiting', url: null, output: '', startedAt: new Date().toISOString(), error: null };
+    this.sent = [];
+    this.view = { phase: 'waiting', url: null, output: '', startedAt: new Date().toISOString(), error: null, codeError: null };
     const add = (b: Buffer) => {
-      this.view.output = (this.view.output + stripAnsi(b.toString())).slice(-4000);
+      if (this.child !== child) return;
+      const text = stripAnsi(b.toString());
+      // CLI 가 코드를 되풀이해 찍어도 화면·API 에 남지 않게 가린다
+      this.view.output = this.sent.reduce((s, x) => s.split(x).join('••••'), this.view.output + text).slice(-4000);
       this.view.url ??= findUrl(this.view.output);
+      if (this.sent.length && /full code|invalid|try again/i.test(text)) this.view.codeError = st('코드가 맞지 않습니다. 페이지의 코드를 처음부터 끝까지(가운데 # 포함) 복사해 다시 붙여 넣으세요.');
     };
     child.stdout?.on('data', add);
     child.stderr?.on('data', add);
-    child.on('error', (e) => { this.finish('failed', e.message); });
-    child.on('exit', (code) => { this.finish(code === 0 ? 'done' : 'failed', code === 0 ? null : st('로그인이 끝나지 않았습니다(종료 코드 {code})', { code: code ?? st('신호') })); });
+    child.stdin?.on('error', () => { /* 이미 끝난 명령에 코드를 씀 */ });
+    child.on('error', (e) => { this.finish(child, 'failed', e.message); });
+    child.on('exit', (code) => { this.finish(child, code === 0 ? 'done' : 'failed', code === 0 ? null : this.sent.length ? st('코드가 맞지 않거나 시간이 지났습니다. 다시 시작해 새 코드를 받으세요') : st('로그인이 끝나지 않았습니다(종료 코드 {code})', { code: code ?? st('신호') })); });
     this.timer = setTimeout(() => { this.cancel(st('10분 안에 끝나지 않아 멈췄습니다')); }, 600_000);
     return this.view;
   }
@@ -68,21 +77,27 @@ export class AuthLogin {
   /** 브라우저가 보여 준 인증 코드를 붙여 넣기 */
   code(code: string): AuthLoginView {
     if (!this.child?.stdin?.writable) throw new Error(st('진행 중인 로그인이 없습니다'));
-    this.child.stdin.write(`${code.trim()}\n`);
+    // 휴대폰에서 복사하면 줄바꿈·빈칸이 섞일 수 있다
+    const clean = code.replace(/\s+/g, '');
+    this.sent = [clean, ...clean.split('#')].filter((x) => x.length >= 4);
+    this.view.codeError = null;
+    this.child.stdin.write(`${clean}\n`);
     return this.view;
   }
 
   cancel(reason = st('취소했습니다')): AuthLoginView {
-    if (this.child) { this.child.kill('SIGTERM'); this.finish('failed', reason); }
+    if (this.child) { const c = this.child; c.kill('SIGTERM'); this.finish(c, 'failed', reason); }
     return this.view;
   }
 
-  private finish(phase: 'done' | 'failed', error: string | null): void {
-    if (!this.child) return;
+  /** 이미 취소한 명령이 늦게 끝나도 새로 시작한 로그인을 건드리지 않는다 */
+  private finish(child: ChildProcess, phase: 'done' | 'failed', error: string | null): void {
+    if (this.child !== child) return;
     this.child = null;
+    this.sent = [];
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.view = { ...this.view, phase, error };
+    this.view = { ...this.view, phase, error, codeError: null };
     if (phase === 'done') log.info('Claude 재로그인 완료'); else log.warn('Claude 재로그인 실패', error);
     this.opts.onDone();
   }

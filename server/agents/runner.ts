@@ -214,6 +214,8 @@ export interface RunnerDeps {
   pathToClaude?: string;
   /** 스트림에 플랜 한도 이벤트가 오면(사용량 갱신 신호) */
   onRateLimit?: () => void;
+  /** 인증 거절(로그인 만료 등) — 어느 계정 폴더로 돌던 세션인지 넘긴다 */
+  onAuthRefused?: (configDir: string | undefined) => void;
   /** 시험용: 살려 둔 세션을 닫기까지 기다리는 시간(작업이 모두 끝난 뒤) */
   idleCloseMs?: number;
   /** 시험용: 최종 답 뒤 result 대기 시간 */
@@ -720,6 +722,7 @@ export class AgentRunner {
       return;
     }
     if (m.type === 'assistant') {
+      if (m.error === 'authentication_failed') this.deps.onAuthRefused?.(spec.env?.CLAUDE_CONFIG_DIR);
       const parent = m.parent_tool_use_id;
       const subType = parent ? c.agentTaskUse.get(parent) : undefined;
       const owner = (subType && c.subByType.get(subType)) || spec.agent.id;

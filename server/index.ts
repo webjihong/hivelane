@@ -16,7 +16,6 @@ import { RepoWatcher } from './projects/repos.ts';
 import { ScriptRunner } from './scripts.ts';
 import { AgentRunner } from './agents/runner.ts';
 import { PlanUsage } from './po/usage.ts';
-import { AuthLogin } from './po/auth.ts';
 import { AccountManager } from './accounts.ts';
 import { GitCleanWatcher } from './projects/cleanwatch.ts';
 import { OllamaManager } from './search/ollama.ts';
@@ -99,13 +98,12 @@ seedTemplates(store);
 const notifier = new AppNotifier(store, cfg.home);
 store.initSeenBaseline();
 const slots = new HeavySlots(store.getSettings().engine.slotsGreen);
-const usage = new PlanUsage({ onChange: (u) => bus.emitEvent({ type: 'usage', usage: u }) });
+const usage: PlanUsage = new PlanUsage({ onChange: (u) => { accounts.watchLogin('default'); bus.emitEvent({ type: 'usage', usage: u }); } });
 void usage.refresh();
 const usageTimer = setInterval(() => void usage.refresh(), 300_000);
 setCostShown(() => store.getSettings().showCost === true);
 usageTimer.unref();
-const auth = new AuthLogin({ onDone: () => { void usage.refresh(); bus.emitEvent({ type: 'state', reason: 'auth' }); } });
-const accounts = new AccountManager({ cfg, store, defaultUsage: usage, defaultLogin: auth, onChange: () => bus.emitEvent({ type: 'state', reason: 'accounts' }), notify: (title, body) => void notifier.send({ title, body, level: 'warn', url: '/#settings/accounts', tag: 'acct-switch' }) });
+const accounts: AccountManager = new AccountManager({ cfg, store, defaultUsage: usage, onChange: () => bus.emitEvent({ type: 'state', reason: 'accounts' }), notify: (title, body, to) => void notifier.send({ title, body, level: 'warn', url: to?.url ?? '/#settings/accounts', tag: to?.tag ?? 'acct-switch' }) });
 // 비용 표시 기본값을 처음 한 번 정한다: API 키 계정이 하나라도 있으면 켬, 모두 구독 로그인이면 끔(이후엔 사용자 선택 유지)
 {
   let tries = 0;
@@ -125,7 +123,7 @@ const accountsTimer = setInterval(() => { for (const a of accounts.list()) if (a
 accountsTimer.unref();
 // 시작하자마자 한 번(예전엔 15초 뒤라 그동안 화면이 「사용량 모름」)
 for (const a of accounts.list()) if (a.id !== 'default') void accounts.usage(a.id).refresh();
-const runner = new AgentRunner({ store, slots, onRateLimit: () => usage.poke() });
+const runner = new AgentRunner({ store, slots, onRateLimit: () => usage.poke(), onAuthRefused: (dir) => accounts.authRefused(dir) });
 const imageGen = new ImageGen({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'image' }) });
 // Codex 는 이미지 생성을 켰는데 쓸 codex 가 없을 때만(첫 실행엔 받지 않음 · 버전이 바뀌면 다시)
 if (imageGen.config().enabled && !imageGen.codexPath() && binaries.needsDownload('codex')) void binaries.ensure('codex').catch(() => undefined);
@@ -237,7 +235,7 @@ const termRun = new TermRun({ store, host: () => terminals.termHost(), watch: (o
 po.termRun = termRun;
 po.terminals = terminals; // 총괄이 터미널을 보고 점검할 수 있게(읽기·읽기 전용 점검·입력만)
 try { terminals.restore(); } catch (e) { log.warn('tmux 터미널 되찾기 실패', e); }
-const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, hours, accounts, backups, updates, terminals, termRun, imageGen, mcp });
+const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, gitClean, ollama, hours, accounts, backups, updates, terminals, termRun, imageGen, mcp });
 const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (info) => {
   log.info(`Hivelane 관제실 http://${cfg.host}:${info.port} · 데이터 ${cfg.home}`);
   void browserHub.begin().catch((e) => log.warn('남은 브라우저 정리 실패', e));

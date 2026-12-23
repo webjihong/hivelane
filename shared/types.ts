@@ -441,17 +441,19 @@ export interface ClaudeAiState {
 }
 /** 상단 토큰 게이지: 계정별 사용량 + 조직 총괄(lead)·팀(team)이 지금 쓰는 계정 id(자동 전환 반영) */
 export interface AcctUsageSnap {
-  accounts: { id: string; name: string; provider: Provider; plan: string | null; windows: UsageWindow[]; takenAt: string | null; available: boolean; /** 조회 실패 이유(있으면) */ error?: string | null; /** 로그인 상태(모르면 null) */ loggedIn?: boolean | null; /** 로그인 방식(claude.ai · API 키 등) */ method?: string | null }[];
+  accounts: { id: string; name: string; provider: Provider; plan: string | null; windows: UsageWindow[]; takenAt: string | null; available: boolean; /** 조회 실패 이유(있으면) */ error?: string | null; /** 로그인 상태(모르면 null) */ loggedIn?: boolean | null; /** 로그인 방식(claude.ai · API 키 등) */ method?: string | null; /** 로그인 만료 시각 */ expiresAt?: string | null; /** 화면에서 로그인하는 중 */ loginWaiting?: boolean }[];
   lead: Record<string, string>;
   team: Record<string, string>;
 }
-export interface AiAccountView extends AiAccount { usage: UsageView | null; loginFlow: AuthLoginView; isDefault: boolean; usedBy: string[]; /** 가장 많이 쓴 한도 창의 % (없으면 null) */ peakPct: number | null }
+export interface AiAccountView extends AiAccount { usage: UsageView | null; loginFlow: AuthLoginView; isDefault: boolean; usedBy: string[]; /** 가장 많이 쓴 한도 창의 % (없으면 null) */ peakPct: number | null; /** Hivelane 화면에서 마지막으로 로그인한 기록 */ lastLogin: AcctLoginRecord | null }
 /** 사용량 기준 전환 상태: 지금 다른 계정으로 돌려 쓰는 중인 것 · 전환을 권하는 것 */
 export interface AccountSwitchView { overrides: { from: string; to: string; at: string; auto: boolean }[]; suggestions: { from: string; to: string; pct: number }[] }
 /** claude auth status 요약 */
 export interface LoginInfo { loggedIn: boolean; method: string | null; expiresAt: string | null; email: string | null; error?: string }
 /** 화면에서 띄운 claude auth login 진행 */
-export interface AuthLoginView { phase: 'idle' | 'waiting' | 'done' | 'failed'; url: string | null; output: string; startedAt: string | null; error: string | null; /** Codex 기기 로그인: 브라우저에 넣을 일회용 코드 */ userCode?: string | null }
+export interface AuthLoginView { phase: 'idle' | 'waiting' | 'done' | 'failed'; url: string | null; output: string; startedAt: string | null; error: string | null; /** Codex 기기 로그인: 브라우저에 넣을 일회용 코드 */ userCode?: string | null; /** 넘긴 코드를 CLI 가 거절함(아직 기다리는 중이라 다시 넣을 수 있음) */ codeError?: string | null }
+/** AI 계정 로그인 기록: 언제 · 어느 접속에서 · 어느 계정에. 코드·토큰은 담지 않는다 */
+export interface AcctLoginRecord { at: string; account_id: string; name: string; from: 'mac' | 'remote'; device: string | null; login: string | null; email: string | null; prev_email: string | null; /** 전과 다른 계정으로 로그인함 */ changed: boolean }
 
 /** PO 가 배운 것. skill = 절차(필요할 때 꺼내 씀), note = 늘 기억할 사실·선호 */
 export interface KnowledgeView {

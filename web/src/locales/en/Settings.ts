@@ -415,4 +415,5 @@ export default {
   '끄면(기본) 총괄이 맡긴 일의 완료·답은 총괄 알림 하나로만 옵니다 · 켜면 팀 알림도 받습니다': 'Off (default): work the Lead assigned arrives as one Lead alert · On: also get the team alert',
   '총괄 대신 알림': 'Fallback alert',
   '총괄이 이 시간(분) 안에 결과를 전하지 않으면 팀 알림을 대신 보냅니다': 'If the Lead does not pass on the result within this many minutes, the team alert is sent instead',
+  '원격에서는 로그인, 계정 고르기, 전환 방식·순서를 바꿀 수 있습니다. 계정 추가·이름·지우기는 맥에서 하세요.': 'Remotely you can log in, choose accounts, and change the switching mode and order. Add, rename or delete accounts on the Mac.',
 } as Record<string, string>;

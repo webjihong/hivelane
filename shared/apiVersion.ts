@@ -22,5 +22,6 @@
  * 17 = 다른 팀 기다림(TeamView.waiting_on · ProposalView.after · pause_kind deps)
  * 18 = 나누기 정책(StateSnapshot.splitByOrg · ProposalView.split · TeamView.split)
  * 19 = 뒤에서 도는 작업(poByOrg.background · TeamView.background)
+ * 20 = 휴대폰 AI 계정(acctUsage.loginWaiting/expiresAt · 원격 로그인·계정 순서)
  */
-export const API_VERSION = 19;
+export const API_VERSION = 20;

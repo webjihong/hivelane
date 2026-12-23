@@ -14,6 +14,7 @@ import { Templates } from './Templates.tsx';
 import { lastTerminalHash, TermMain, TermSidebar } from './Terminals.tsx';
 import { api, conn, currentOrg, openAgent, route, scopeSnap, setOrg, snapshot, toasts, useBox, type Route } from './store.ts';
 import { BinariesBanner, RestartBanner } from './RestartBanner.tsx';
+import { LoginBanner } from './Accounts.tsx';
 import { ShortcutHost, ShortcutSettings } from './Shortcuts.tsx';
 import { RunPanel } from './RunPanel.tsx';
 import { TermFloats } from './TermFloat.tsx';
@@ -152,7 +153,7 @@ export function App() {
   let main: ReactElement;
   if (r.name === 'settings' && r.tab === 'keys') main = <div className="page"><SettingsLayout cur="keys"><ShortcutSettings ro={snap.access === 'remote'} /></SettingsLayout></div>;
   else if (r.name === 'settings' && r.tab === 'orgs') main = <div className="page"><SettingsLayout cur="orgs"><OrgSettings snap={snap} full={full} ro={snap.access === 'remote'} /></SettingsLayout></div>;
-  else if (r.name === 'settings') { const tab = (['projects', 'standing', 'notify', 'remote', 'search', 'storage', 'display', 'accounts', 'backup', 'images', 'connections'].includes(r.tab ?? '') ? r.tab : 'engine') as SettingsTab; main = <div className="page"><SettingsLayout cur={tab}><Settings snap={snap} tab={tab} /></SettingsLayout></div>; }
+  else if (r.name === 'settings') { const top = r.tab?.split('/')[0] ?? ''; const tab = (['projects', 'standing', 'notify', 'remote', 'search', 'storage', 'display', 'accounts', 'backup', 'images', 'connections'].includes(top) ? top : 'engine') as SettingsTab; main = <div className="page"><SettingsLayout cur={tab}><Settings snap={snap} tab={tab} /></SettingsLayout></div>; }
   else if (r.name === 'orgs') main = <div className="page"><OrgsOverview full={full} /></div>;
   else if (r.name === 'templates') main = <div className="page"><SettingsLayout cur="templates"><Templates snap={snap} /></SettingsLayout></div>;
   else if (r.name === 'scripts') main = <div className="page"><Scripts snap={snap} /></div>;
@@ -171,7 +172,7 @@ export function App() {
         <RunPanel snap={snap} />
         {!mobile && <TermFloats snap={full} />}
         {(!mobile || showList) && (term ? <TermSidebar snap={snap} cur={r.id} /> : <Sidebar snap={snap} />)}
-        {!showList && <main className="app-main"><RestartBanner snap={full} /><BinariesBanner snap={full} /><SuperBanner full={full} org={org} /><HoursBar full={full} org={org} />{mobile && r.name !== 'po' && r.name !== 'team' && !term && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
+        {!showList && <main className="app-main"><RestartBanner snap={full} /><BinariesBanner snap={full} /><LoginBanner snap={full} r={r} /><SuperBanner full={full} org={org} /><HoursBar full={full} org={org} />{mobile && r.name !== 'po' && r.name !== 'team' && !term && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
       </div>
       {mobile && <BottomNav snap={snap} r={r} />}
       {agent && <AgentDrawer key={agent} id={agent} snap={snap} />}

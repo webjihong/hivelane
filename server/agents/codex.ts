@@ -8,9 +8,10 @@
 import { VERSION } from '../version.ts';
 import { st } from '../i18n.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { AuthLoginView, LoginInfo, ToolPreset, UsageView, UsageWindow } from '../../shared/types.ts';
 import { logger } from '../log.ts';
 import { binPath, bins, ensureBin } from '../binaries.ts';
@@ -116,6 +117,8 @@ export class CodexUsage {
         const acct = r['account/read']?.result as AcctRead | undefined;
         const rl = r['account/rateLimits/read']?.result as RlRead | undefined;
         this.last = codexUsageView(rl, acct, null);
+        // 계정 정보를 못 읽은 것은 로그아웃이 아니다
+        if (!acct && this.last.login) this.last.login.error = r['account/read']?.error?.message ?? st('Codex 응답이 없습니다');
       } catch (e) {
         this.last = { ...this.last, takenAt: new Date().toISOString(), error: e instanceof Error ? e.message : String(e), login: this.last.login ?? { loggedIn: false, method: null, expiresAt: null, email: null } };
       } finally {
@@ -133,18 +136,45 @@ export function findDeviceCode(out: string): string | null {
   return m ? m[1]! : null;
 }
 
+/**
+ * 로그인을 임시 폴더에서 하고, 성공했을 때만 auth.json 을 옮긴다.
+ * codex login 은 시작하자마자 있던 auth.json 을 지워서, 취소·시간 초과만 해도 기존 로그인이 풀린다(실측 0.172).
+ * 키체인에 저장하게 설정한 경우는 파일을 옮겨도 소용없어 원래 폴더에서 바로 한다(null).
+ */
+export function stageCodexLogin(env?: Record<string, string>): { env: Record<string, string>; commit: () => boolean; clean: () => void } | null {
+  const home = env?.CODEX_HOME ?? process.env.CODEX_HOME ?? join(homedir(), '.codex');
+  mkdirSync(home, { recursive: true });
+  const conf = join(home, 'config.toml');
+  if (existsSync(conf) && /^\s*cli_auth_credentials_store\s*=\s*["'](keyring|auto)["']/m.test(readFileSync(conf, 'utf8'))) return null;
+  // 서버가 로그인 중에 꺼져 남은 폴더 정리(같은 계정의 로그인은 한 번에 하나)
+  for (const n of readdirSync(home)) if (n.startsWith('.hl-login-')) rmSync(join(home, n), { recursive: true, force: true });
+  const dir = mkdtempSync(join(home, '.hl-login-'));
+  if (existsSync(conf)) cpSync(conf, join(dir, 'config.toml'));
+  return {
+    env: { ...env, CODEX_HOME: dir },
+    commit: () => {
+      const got = join(dir, 'auth.json');
+      if (!existsSync(got)) return false;
+      const to = join(home, 'auth.json');
+      renameSync(got, existsSync(to) ? realpathSync(to) : to);
+      return true;
+    },
+    clean: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
 /** `codex login --device-auth` 을 대신 띄워 링크와 일회용 코드를 보여 준다(AuthLogin 과 같은 모양). */
 export class CodexLogin {
   view: AuthLoginView = { phase: 'idle', url: null, output: '', startedAt: null, error: null };
   private child: ChildProcess | null = null;
   private timer: NodeJS.Timeout | null = null;
-  constructor(private opts: { env?: Record<string, string>; onDone: () => void }) {}
+  constructor(private opts: { env?: Record<string, string>; onDone: () => void; /** 시험용 실행 파일 */ bin?: string }) {}
 
   private fetching = false;
-  start(): AuthLoginView {
+  start(_o: { quiet?: boolean } = {}): AuthLoginView {
     if (this.child || this.fetching) return this.view;
     // 맥 앱: codex 를 아직 안 받았으면 먼저 받고(진행은 상단 표시) 이어서 로그인
-    if (!codexExe() && bins()) {
+    if (!this.opts.bin && !codexExe() && bins()) {
       this.fetching = true;
       this.view = { phase: 'waiting', url: null, output: st('Codex 실행 파일을 내려받는 중입니다…'), startedAt: new Date().toISOString(), error: null, userCode: null };
       void needCodex().then(
@@ -153,45 +183,56 @@ export class CodexLogin {
       );
       return this.view;
     }
-    const child = spawnCodex(['login', '--device-auth'], this.opts.env);
+    const stage = stageCodexLogin(this.opts.env);
+    const child = spawnCodex(['login', '--device-auth'], stage?.env ?? this.opts.env, this.opts.bin ?? codexExe());
     this.child = child;
     this.view = { phase: 'waiting', url: null, output: '', startedAt: new Date().toISOString(), error: null, userCode: null };
     const add = (b: Buffer) => {
+      if (this.child !== child) return;
       this.view.output = (this.view.output + stripAnsi(b.toString())).slice(-4000);
       this.view.url ??= stripAnsi(this.view.output).match(/https:\/\/\S+/)?.[0] ?? null;
       this.view.userCode ??= findDeviceCode(this.view.output);
     };
     child.stdout?.on('data', add);
     child.stderr?.on('data', add);
-    child.on('error', (e) => this.finish('failed', e.message));
-    child.on('exit', (code) => this.finish(code === 0 ? 'done' : 'failed', code === 0 ? null : st('로그인이 끝나지 않았습니다(종료 코드 {code})', { code: code ?? st('신호') })));
+    child.on('error', (e) => { stage?.clean(); this.finish(child, 'failed', e.message); });
+    child.on('exit', (code) => {
+      let err = code === 0 ? null : st('로그인이 끝나지 않았습니다(종료 코드 {code})', { code: code ?? st('신호') });
+      // 취소한 뒤 늦게 끝난 것은 옮기지 않는다
+      try { if (!err && this.child === child && stage && !stage.commit()) err = st('로그인 정보를 찾지 못했습니다'); } catch (e) { err = e instanceof Error ? e.message : String(e); }
+      stage?.clean();
+      this.finish(child, err ? 'failed' : 'done', err);
+    });
     this.timer = setTimeout(() => this.cancel(st('15분 안에 끝나지 않아 멈췄습니다')), 900_000);
     return this.view;
   }
 
   /** Codex 는 코드를 붙여 넣지 않는다(브라우저에 일회용 코드를 넣음). API 키 로그인은 apiKey() */
-  code(): AuthLoginView { throw new Error(st('Codex 로그인은 브라우저에 일회용 코드를 넣습니다. API 키는 「API 키로 로그인」을 쓰세요')); }
+  code(_code?: string): AuthLoginView { throw new Error(st('Codex 로그인은 브라우저에 일회용 코드를 넣습니다. API 키는 「API 키로 로그인」을 쓰세요')); }
 
   async apiKey(key: string): Promise<AuthLoginView> {
     this.cancel(st('API 키로 로그인합니다'));
-    const p = spawnCodex(['login', '--with-api-key'], this.opts.env, await needCodex());
+    const exe = this.opts.bin ?? await needCodex();
+    const stage = stageCodexLogin(this.opts.env);
+    const p = spawnCodex(['login', '--with-api-key'], stage?.env ?? this.opts.env, exe);
     const out: string[] = [];
     p.stdout?.on('data', (b: Buffer) => out.push(b.toString()));
     p.stderr?.on('data', (b: Buffer) => out.push(b.toString()));
     p.stdin!.end(`${key.trim()}\n`);
-    const code = await new Promise<number | null>((r) => { p.on('exit', r); p.on('error', () => r(-1)); });
-    this.view = { phase: code === 0 ? 'done' : 'failed', url: null, output: truncate(stripAnsi(out.join('')), 2000), startedAt: new Date().toISOString(), error: code === 0 ? null : st('API 키 로그인에 실패했습니다') };
+    let code = await new Promise<number | null>((r) => { p.on('exit', r); p.on('error', () => r(-1)); });
+    try { if (code === 0 && stage && !stage.commit()) code = -1; } finally { stage?.clean(); }
+    this.view = { phase: code === 0 ? 'done' : 'failed', url: null, output: truncate(stripAnsi(out.join('')).split(key.trim()).join('••••'), 2000), startedAt: new Date().toISOString(), error: code === 0 ? null : st('API 키 로그인에 실패했습니다') };
     this.opts.onDone();
     return this.view;
   }
 
   cancel(reason = st('취소했습니다')): AuthLoginView {
-    if (this.child) { this.child.kill('SIGTERM'); this.finish('failed', reason); }
+    if (this.child) { const c = this.child; c.kill('SIGTERM'); this.finish(c, 'failed', reason); }
     return this.view;
   }
 
-  private finish(phase: 'done' | 'failed', error: string | null): void {
-    if (!this.child) return;
+  private finish(child: ChildProcess, phase: 'done' | 'failed', error: string | null): void {
+    if (this.child !== child) return;
     this.child = null;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MiniProgress } from './Progress.tsx';
 import { createPortal } from 'react-dom';
-import type { AuthLoginView, PrView, RepoView, StateSnapshot, TeamView } from '../../shared/types.ts';
+import type { PrView, RepoView, StateSnapshot, TeamView } from '../../shared/types.ts';
 import { GitCleanPanel } from './GitClean.tsx';
 import { DOT_LABEL, dotOf, isActiveTask, isDoneTask, isStandingCh, nowCount, sideNote } from './chan.ts';
 import { act, api, clock, conn, currentOrg, refreshState, route, useBox, type Route } from './store.ts';
@@ -37,50 +37,6 @@ function resetLabel(iso: string): string {
   if (diff === 1) return t('내일');
   if (diff < 7) return d.toLocaleDateString(locale(), { weekday: 'long' });
   return `${d.getMonth() + 1}/${d.getDate()}`;
-}
-
-/** claude auth login 대행: 서버가 로그인 명령을 띄우고, 여기서 링크를 열어 로그인 → 코드가 보이면 붙여 넣기 */
-function AuthModal({ onClose }: { onClose: () => void }) {
-  const [v, setV] = useState<AuthLoginView | null>(null);
-  const [code, setCode] = useState('');
-  const [sending, setSending] = useState(false);
-  useEffect(() => { void api<AuthLoginView>('/api/auth/login').then(setV).catch(() => {}); }, []);
-  useEffect(() => {
-    if (v?.phase !== 'waiting') return;
-    const iv = setInterval(() => { void api<AuthLoginView>('/api/auth/login').then((n) => { setV(n); if (n.phase === 'done') void refreshState(); }).catch(() => {}); }, 1000);
-    return () => clearInterval(iv);
-  }, [v?.phase]);
-  useEffect(() => { const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; addEventListener('keydown', h); return () => removeEventListener('keydown', h); }, [onClose]);
-  const start = () => act(async () => setV(await api<AuthLoginView>('/api/auth/login', 'POST', {})));
-  const send = async () => { setSending(true); await act(async () => { setV(await api<AuthLoginView>('/api/auth/login/code', 'POST', { code })); setCode(''); }, t('코드를 보냈습니다')); setSending(false); };
-  const cancel = () => act(async () => setV(await api<AuthLoginView>('/api/auth/login/cancel', 'POST', {})));
-  const waiting = v?.phase === 'waiting';
-  return createPortal(
-    <>
-      <div className="scrim" onClick={onClose} />
-      <aside className="drawer" aria-label={t('Claude 재인증')}>
-        <div className="drawer-h"><div><h2>{t('Claude 재인증')}</h2><div className="drawer-sub muted">{t('터미널의 claude auth login 과 같습니다 · 팀·총괄이 쓰는 로그인이 바뀝니다')}</div></div><div className="row"><button className="btn" type="button" onClick={onClose}>{t('닫기')}</button></div></div>
-        <div className="drawer-b au">
-          {v?.phase === 'done' && <p className="au-ok">{t('다시 로그인했습니다. 사용량·인증 표시가 곧 새로 고쳐집니다.')}</p>}
-          {v?.phase === 'failed' && <p className="crit-t">{t('끝나지 않았습니다: {error}', { error: v.error ?? '' })}</p>}
-          {!waiting && <p><button className="btn primary" type="button" onClick={() => void start()}>{v?.phase === 'done' ? t('한 번 더 로그인') : t('로그인 시작')}</button></p>}
-          {waiting && (
-            <ol className="au-steps">
-              <li>{v.url ? <a className="btn primary" href={v.url} target="_blank" rel="noreferrer">{t('로그인 페이지 열기')}</a> : <span className="muted">{t('로그인 주소 받는 중…')}</span>} <span className="muted small">{t('맥에서는 브라우저가 저절로 열릴 수도 있습니다')}</span></li>
-              <li>{t('열린 페이지에서 Claude 계정으로 로그인하고 「승인」을 누릅니다.')}</li>
-              <li>
-                {tn('맥 브라우저면 그대로 끝납니다. 휴대폰처럼 {b}가 화면에 보이면 복사해 여기에 붙여 넣으세요.', { b: <b>{t('인증 코드')}</b> })}
-                <div className="au-code"><input value={code} onChange={(e) => setCode(e.target.value)} placeholder={t('인증 코드 붙여 넣기')} aria-label={t('인증 코드')} autoComplete="off" /><button className="btn" type="button" disabled={code.trim().length < 4 || sending} onClick={() => void send()}>{t('보내기')}</button></div>
-              </li>
-              <li className="muted small">{t('10분 안에 끝내지 않으면 저절로 멈춥니다')} · <button type="button" className="link-btn" onClick={() => void cancel()}>{t('취소')}</button></li>
-            </ol>
-          )}
-          {v?.output && <details className="au-log"><summary className="muted small">{t('명령 출력')}</summary><pre>{v.output}</pre></details>}
-        </div>
-      </aside>
-    </>,
-    document.body,
-  );
 }
 
 type DiagData = {
@@ -229,7 +185,6 @@ export function Sidebar({ snap }: { snap: StateSnapshot }) {
   const c = useBox(conn);
   const [showDone, setShowDone] = useState(() => { try { return localStorage.getItem('hl.done') === '1'; } catch { return false; } });
   const [diag, setDiag] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
   const [cleanOpen, setCleanOpen] = useState(false);
   const gcN = snap.gitClean.remove + snap.gitClean.ask;
   const finTotal = snap.finishedCount.done + snap.finishedCount.failed + snap.finishedCount.archived;
@@ -247,6 +202,9 @@ export function Sidebar({ snap }: { snap: StateSnapshot }) {
   const usage = pick ? { ...snap.usage, available: pick.acc.available, plan: pick.acc.plan, windows: pick.acc.windows, takenAt: pick.acc.takenAt } : snap.usage;
   const stale = staleMinutes(usage.takenAt, now);
   const whenOf = (iso: string) => new Date(iso).toLocaleString(locale(), { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+  // 토큰 게이지와 같은 계정(지금 보는 곳이 쓰는 계정)의 로그인 · 로그인 중인 계정이 있으면 그리로 이어 간다
+  const login = pick ? (pick.acc.loggedIn == null ? null : { loggedIn: pick.acc.loggedIn, expiresAt: pick.acc.expiresAt ?? null }) : snap.usage.login ?? null;
+  const logging = snap.acctUsage?.accounts.find((x) => x.loginWaiting);
   const winText = (ws: typeof usage.windows) => ws.map((w) => `${w.label} ${Math.round(w.pct)}%${w.resets_at ? ` (${t('{when} 초기화', { when: whenOf(w.resets_at) })})` : ''}`).join(' / ');
   const usageTip = (() => {
     const u = snap.acctUsage;
@@ -359,16 +317,15 @@ export function Sidebar({ snap }: { snap: StateSnapshot }) {
           ))
         )}
       </button>
-      {usage.login && (
+      {(login || logging) && (
         <div className="sb-auth">
-          <span className={`sb-zone ${usage.login.loggedIn ? 'tok' : 'red'}`}>{t('인증')}</span>
-          <span className="sb-k" title={usage.login.expiresAt ? t('{when} 로그인 만료 · 그 전에 재인증하면 연장', { when: new Date(usage.login.expiresAt).toLocaleString(locale()) }) : undefined}>
-            {usage.login.loggedIn ? (usage.login.expiresAt ? t('로그인 {date} 만료', { date: `${new Date(usage.login.expiresAt).getMonth() + 1}/${new Date(usage.login.expiresAt).getDate()}` }) : t('로그인됨')) : t('로그인 필요')}
+          <span className={`sb-zone ${login?.loggedIn ? 'tok' : 'red'}`}>{t('인증')}</span>
+          <span className="sb-k" title={login?.expiresAt ? t('{when} 로그인 만료 · 그 전에 재인증하면 연장', { when: new Date(login.expiresAt).toLocaleString(locale()) }) : undefined}>
+            {logging ? t('로그인 진행 중') : login?.loggedIn ? (login.expiresAt ? t('로그인 {date} 만료', { date: `${new Date(login.expiresAt).getMonth() + 1}/${new Date(login.expiresAt).getDate()}` }) : t('로그인됨')) : t('로그인 필요')}
           </span>
-          <button type="button" className="sb-authbtn" onClick={() => setAuthOpen(true)}>{t('재인증')}</button>
+          <a className={`sb-authbtn${logging ? ' on' : ''}`} href={`#settings/accounts/${logging?.id ?? pick?.acc.id ?? 'default'}`}>{logging ? t('이어서 하기') : t('재인증')}</a>
         </div>
       )}
-      {authOpen && <AuthModal onClose={() => setAuthOpen(false)} />}
       {cleanOpen && <GitCleanPanel local={snap.access === 'local'} onClose={() => setCleanOpen(false)} />}
       {diag && <ResourceModal onClose={() => setDiag(false)} />}
     </nav>

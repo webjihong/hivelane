@@ -7,6 +7,7 @@ import { VersionRow } from './Update.tsx';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { EngineSettings, Model, OllamaView, Project, SearchStatusView, StorageView, Settings as SettingsT, StateSnapshot, TeamView } from '../../shared/types.ts';
 import { act, api, isDesktopApp, refreshState, toast } from './store.ts';
+import { apiAtLeast } from './compat.ts';
 import { BackupSection } from './Backup.tsx';
 import { ImageGenSection } from './ImageGen.tsx';
 import { AccountsSection } from './Accounts.tsx';
@@ -815,7 +816,7 @@ export function Settings({ snap, tab = 'engine' }: { snap: StateSnapshot; tab?: 
 
   return (
     <>
-      {ro && <div className="ro-note">{t('원격 접속에서는 보기만 할 수 있습니다. 설정·프로젝트·직속 팀은 맥에서 바꾸세요.')}</div>}
+      {ro && <div className="ro-note">{tab === 'accounts' && apiAtLeast(snap, 20) ? t('원격에서는 로그인, 계정 고르기, 전환 방식·순서를 바꿀 수 있습니다. 계정 추가·이름·지우기는 맥에서 하세요.') : t('원격 접속에서는 보기만 할 수 있습니다. 설정·프로젝트·직속 팀은 맥에서 바꾸세요.')}</div>}
       {tab === 'engine' && <Section title={t('총괄·엔진')} sub={t('바꾸면 사이드바 게이지 기준선과 총괄 엔진 판단에 바로 반영')}>
         <div className="set-grid">
           <div className="panel"><h3>{t('총괄 엔진 · 구간 기준')}</h3>

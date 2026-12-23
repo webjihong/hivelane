@@ -352,14 +352,23 @@ Remote requests are checked on the server: anything that changes setup is refuse
 
 | Works from the phone (owner) | Mac only |
 | --- | --- |
-| Lead chat: instructions, questions, ↩ follow-ups, deleting your messages | **Settings** (all tabs: engine, notifications, accounts, connections, backups, search, image generation, remote access …) |
+| Lead chat: instructions, questions, ↩ follow-ups, deleting your messages | **Settings** (all except parts of AI accounts: engine, notifications, connections, backups, search, image generation, remote access …) |
 | Team channels: messages, answers, approval and permission cards, connection approval cards | **Templates** (create, edit, delete) |
 | Approve or reject team proposals | **Projects** (add, edit, delete, git init, remote link) |
 | Pause, resume, priority, retry, interrupt, **End task team**, reopen | **Organizations**: create, edit, split, merge, archive, move teams or projects between them, **super permission** on/off |
 | Switching organizations and the overview | **Standing teams**: create and edit |
 | PRs (view, merge) and running script buttons | Script buttons: add, edit, delete |
 | Terminals (owner account only) | Closing or archiving teams, git cleanup, worktree cleanup |
-| Turning on notifications on that phone | AI account sign-in, connection sign-in and setup, browser setup |
+| Turning on notifications on that phone | Connection sign-in and setup, browser setup |
+| **AI accounts**: log in, log in again or cancel for existing accounts; default and Lead account; switching mode, threshold and order | AI accounts: add, rename, delete, OpenAI API key login |
+
+#### Logging in to an AI account from the phone
+
+1. In **Settings › AI accounts**, open the account (or tap "Re-authenticate" in the sidebar, or the "AI account login needed" notification) and tap **Log in again**.
+2. **Claude:** **Open login page** → log in and tap "Authorize" → copy the code, come back, **Paste** → **Send**. **Codex:** copy the one-time code → enter it on the login page and approve; it finishes by itself.
+3. You can switch apps or reload and continue (Claude 10 minutes, Codex 15 minutes). If you cancel, fail or run out of time, the existing login stays.
+
+If you log in with a different account than before, the account page and a notification say so. Only when, from where and to which account is recorded, never codes or tokens. Logging in remotely also notifies the Mac.
 
 #### Security
 
@@ -379,7 +388,7 @@ Remote requests are checked on the server: anything that changes setup is refuse
 | The home-screen icon opens an old or broken address | The Mac's Tailscale name changed. Fix serve ([13.2](#the-macs-tailscale-name-changed)), then add the new address to the home screen again. |
 | No notifications | Settings › Notifications on **that phone** › **Check notifications on this device**. iPhone: notifications only work in the home-screen app (iOS 16.4+). Check that the phone allows notifications for the app or browser. |
 | The phone keeps asking to sign in to Tailscale | The device key expired. Sign in again in the Tailscale app. For the always-on Mac, use **Disable key expiry** in the admin console so phone access doesn't stop one day. |
-| Settings are greyed out on the phone | By design: settings change only on the Mac. |
+| Settings are greyed out on the phone | By design: except for AI accounts, settings change only on the Mac. |
 
 ### 13.2 Tailscale features around it
 

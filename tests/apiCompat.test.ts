@@ -36,6 +36,12 @@ describe('새 화면 × 옛 서버 데이터', () => {
     expect(renderToString(createElement(TA.ActivitySummary, { act: { count: 2, ms: 72000, steps: [] } }))).toContain('ta-sum');
     expect(renderToString(createElement(TA.ActivitySummary, { act: null }))).toBe('');
   });
+  it('로그인 진행 띠: 옛 서버(loginWaiting 없음·acctUsage 없음)면 그리지 않는다', async () => {
+    const A = await import('../web/src/Accounts.tsx');
+    const draw = (acctUsage: unknown) => renderToString(createElement(A.LoginBanner, { snap: { acctUsage } as never, r: { name: 'home' } }));
+    for (const u of [undefined, {}, { accounts: [{ id: 'a', name: '가' }], lead: {}, team: {} }]) expect(draw(u)).toBe('');
+    expect(draw({ accounts: [{ id: 'a', name: '가', loginWaiting: true }], lead: {}, team: {} })).toContain('#settings/accounts/a');
+  });
   it('다른 팀 기다림: 옛 서버(waiting_on 없음)·엉뚱한 값에도 던지지 않는다', async () => {
     const W = await import('../web/src/chan.ts');
     const { WaitLines } = await import('../web/src/Progress.tsx');

@@ -22,8 +22,7 @@ import type { PrWatcher } from '../projects/prs.ts';
 import type { RepoWatcher } from '../projects/repos.ts';
 import type { ScriptRunner } from '../scripts.ts';
 import type { PlanUsage } from '../po/usage.ts';
-import type { AuthLogin } from '../po/auth.ts';
-import type { AccountManager } from '../accounts.ts';
+import type { AccountManager, LoginBy } from '../accounts.ts';
 import type { BackupManager } from '../backup/index.ts';
 import type { UpdateChecker } from '../updates.ts';
 import type { ImageGen } from '../imagegen.ts';
@@ -61,7 +60,7 @@ import type { ClaudeAiState, Priority, StateSnapshot, TemplateRole } from '../..
 
 const log = logger('http');
 
-export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; auth?: AuthLogin; gitClean?: GitCleanWatcher; ollama?: OllamaManager; hours?: OpHours; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; termRun?: import('../termRun.ts').TermRun; imageGen?: ImageGen; mcp?: { reg: McpRegistry; approvals: McpApprovals; browser?: BrowserHub } }
+export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; gitClean?: GitCleanWatcher; ollama?: OllamaManager; hours?: OpHours; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; termRun?: import('../termRun.ts').TermRun; imageGen?: ImageGen; mcp?: { reg: McpRegistry; approvals: McpApprovals; browser?: BrowserHub } }
 type Env = { Bindings: HttpBindings; Variables: { access: 'local' | 'remote'; login: string | null } };
 
 /** 지시·답·총괄 대화 한 번에 보낼 수 있는 글자 수(긴 로그·명세 붙여넣기도 되게) · 상시 지시서 */
@@ -85,6 +84,12 @@ export function snapshotTeams<T extends { lifetime: string; state: string; finis
 }
 
 const httpLog = logger('http');
+
+/** 로그인 기록에 남길 기기 종류(User-Agent 전체는 남기지 않는다) */
+export function deviceOf(ua: string | undefined): string | null {
+  // 안드로이드 UA 에는 Linux 도 들어 있어 순서대로 본다
+  return ['iPhone', 'iPad', 'Android', 'Macintosh', 'Windows', 'Linux'].find((k) => ua?.includes(k))?.replace('Macintosh', 'Mac') ?? null;
+}
 
 /** 지금 서버가 내보내는 화면 빌드(index.html 이 부르는 /assets 스크립트 이름). 화면이 자기 것과 다르면 새로 불러온다. */
 export function webBuild(dir: string): string | null {
@@ -335,16 +340,12 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.patch('/api/accounts/:id', async (c) => { localOnly(c); const b = await body(c, z.object({ name: z.string().min(1).max(40) })); try { return c.json({ account: accts().rename(c.req.param('id'), b.name) }); } catch (e) { throw new HttpError(409, e instanceof Error ? e.message : String(e)); } });
   app.delete('/api/accounts/:id', (c) => { localOnly(c); try { accts().remove(c.req.param('id')); return c.json({ ok: true }); } catch (e) { throw new HttpError(409, e instanceof Error ? e.message : String(e)); } });
   app.post('/api/accounts/:id/refresh', async (c) => { await accts().usage(c.req.param('id')).refresh(); return c.json({ accounts: accts().views(usedBy) }); });
-  app.post('/api/accounts/:id/login', (c) => { localOnly(c); try { return c.json(accts().login(c.req.param('id')).start()); } catch (e) { throw new HttpError(404, e instanceof Error ? e.message : String(e)); } });
-  app.post('/api/accounts/:id/login/code', async (c) => { localOnly(c); const b = await body(c, z.object({ code: z.string().min(4).max(2000) })); try { return c.json(accts().login(c.req.param('id')).code(b.code)); } catch (e) { throw new HttpError(409, e instanceof Error ? e.message : String(e)); } });
-  app.post('/api/accounts/:id/login/cancel', (c) => { localOnly(c); return c.json(accts().login(c.req.param('id')).cancel()); });
-
-  /* ---------- Claude 재로그인(claude auth login 대행: 링크 보여 주고 코드 받기) ---------- */
-  const auth = () => { if (!d.auth) throw new HttpError(404, st('재로그인을 쓸 수 없습니다')); return d.auth; };
-  app.get('/api/auth/login', (c) => c.json(auth().view));
-  app.post('/api/auth/login', (c) => c.json(auth().start()));
-  app.post('/api/auth/login/code', async (c) => { const b = await body(c, z.object({ code: z.string().min(4).max(2000) })); try { return c.json(auth().code(b.code)); } catch (e) { throw new HttpError(409, e instanceof Error ? e.message : String(e)); } });
-  app.post('/api/auth/login/cancel', (c) => c.json(auth().cancel()));
+  // 이미 있는 계정의 로그인·코드·취소는 원격에서도 된다(원격은 위 gate 가 주인 계정만 통과시킨다). 추가·이름·지우기·API 키는 맥에서만.
+  const loginBy = (c: Context<Env>): LoginBy => ({ from: c.get('access') === 'remote' ? 'remote' : 'mac', device: deviceOf(c.req.header('user-agent')), login: c.get('access') === 'remote' ? c.get('login') : null });
+  const acctDo = <T,>(status: 404 | 409, f: () => T): T => { try { return f(); } catch (e) { throw new HttpError(status, e instanceof Error ? e.message : String(e)); } };
+  app.post('/api/accounts/:id/login', (c) => c.json(acctDo(404, () => accts().startLogin(c.req.param('id'), loginBy(c)))));
+  app.post('/api/accounts/:id/login/code', async (c) => { const b = await body(c, z.object({ code: z.string().min(4).max(2000) })); return c.json(acctDo(409, () => accts().sendCode(c.req.param('id'), b.code, loginBy(c)))); });
+  app.post('/api/accounts/:id/login/cancel', (c) => c.json(acctDo(404, () => accts().login(c.req.param('id')).cancel())));
   app.post('/api/scripts', async (c) => { localOnly(c); const b = await body(c, scriptZ); return c.json(scripts().save(b)); });
   app.patch('/api/scripts/:id', async (c) => { localOnly(c); const b = await body(c, scriptZ); if (!scripts().get(c.req.param('id'))) throw new HttpError(404, st('없는 스크립트입니다')); return c.json(scripts().save({ ...b, id: c.req.param('id') })); });
   app.delete('/api/scripts/:id', (c) => { localOnly(c); try { return c.json({ ok: scripts().remove(c.req.param('id')) }); } catch (e) { throw new HttpError(409, e instanceof Error ? e.message : String(e)); } });
@@ -886,8 +887,11 @@ export function createApp(d: AppDeps): Hono<Env> {
     defaultAccount: z.string().max(40), poAccount: z.string().max(40).nullable(), lang: z.enum(['ko', 'en']),
     accountSwitch: z.object({ mode: z.enum(['off', 'ask', 'auto']), thresholdPct: z.number().int().min(10).max(100), order: z.array(z.string().max(40)).max(20) }).partial(),
   }).partial();
+  /** 원격(주인)에서도 바꿀 수 있는 설정: AI 계정 고르기·사용량 기준 전환뿐. 다른 항목이 하나라도 섞이면 통째로 거절 */
+  const REMOTE_SETTINGS = new Set(['defaultAccount', 'poAccount', 'accountSwitch']);
   app.put('/api/settings', async (c) => {
-    localOnly(c);
+    const raw: unknown = await c.req.json().catch(() => ({}));
+    if (!raw || typeof raw !== 'object' || Object.keys(raw).some((k) => !REMOTE_SETTINGS.has(k))) localOnly(c);
     const b = await body(c, settingsZ);
     const before = store.getSettings().embedding;
     const saved = store.saveSettings(b as Parameters<Store['saveSettings']>[0]);

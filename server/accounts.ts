@@ -7,7 +7,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { AccountSwitchView, AcctUsageSnap, AiAccount, AiAccountView, AuthLoginView, Provider, UsageView } from '../shared/types.ts';
+import type { AccountSwitchView, AcctLoginRecord, AcctUsageSnap, AiAccount, AiAccountView, AuthLoginView, Provider, UsageView } from '../shared/types.ts';
 import type { AppConfig } from './config.ts';
 import { AuthLogin } from './po/auth.ts';
 import { CodexLogin, CodexUsage } from './agents/codex.ts';
@@ -18,6 +18,12 @@ import { st } from './i18n.ts';
 
 const KEY = 'ai_accounts';
 const OVERRIDE_KEY = 'acct_override';
+const LOGIN_LOG = 'acct_login_log';
+const LOGIN_STATE = 'acct_login_state';
+/** 어느 접속에서 로그인을 눌렀나 */
+export interface LoginBy { from: 'mac' | 'remote'; device: string | null; login: string | null }
+/** 계정마다: 마지막으로 본 로그인 이메일 · 풀렸다고 알렸는지 · 인증 거절을 알린 시각 */
+type LoginState = { email: string | null; lost: boolean; refusedAt?: number };
 type Override = { to: string; at: string; auto: boolean };
 export const DEFAULT_ACCOUNT: AiAccount = { id: 'default', provider: 'claude', get name() { return st('이 맥 기본 계정'); }, configDir: null, created_at: '1970-01-01T00:00:00.000Z' };
 /** 이 맥의 기본 Codex 로그인(~/.codex) */
@@ -29,10 +35,10 @@ type UsageSource = { last: UsageView; refresh(): Promise<void> };
 export class AccountManager {
   private usages = new Map<string, UsageSource>();
   private logins = new Map<string, AuthLogin | CodexLogin>();
+  private by = new Map<string, LoginBy>();
 
-  constructor(private deps: { cfg: AppConfig; store: Store; onChange: () => void; defaultUsage?: PlanUsage; defaultLogin?: AuthLogin; makeUsage?: (env: Record<string, string>, provider: Provider) => UsageSource; /** 전환을 권하거나 자동으로 바꿨을 때 알림 */ notify?: (title: string, body: string) => void }) {
+  constructor(private deps: { cfg: AppConfig; store: Store; onChange: () => void; defaultUsage?: PlanUsage; makeUsage?: (env: Record<string, string>, provider: Provider) => UsageSource; /** 전환을 권하거나 자동으로 바꿨을 때 알림 */ notify?: (title: string, body: string, to?: { url: string; tag: string }) => void; /** 시험용 로그인 명령 */ loginBin?: Partial<Record<Provider, string>> }) {
     if (deps.defaultUsage) this.usages.set('default', deps.defaultUsage);
-    if (deps.defaultLogin) this.logins.set('default', deps.defaultLogin);
   }
 
   private saved(): AiAccount[] {
@@ -116,8 +122,8 @@ export class AccountManager {
     if (!u) {
       const acc = this.get(id) ?? (id === 'default' ? DEFAULT_ACCOUNT : this.resolve(id));
       u = this.deps.makeUsage ? this.deps.makeUsage(this.env(acc), acc.provider)
-        : acc.provider === 'codex' ? new CodexUsage({ env: this.env(acc), onChange: () => this.deps.onChange() })
-        : new PlanUsage({ env: this.env(acc), onChange: () => this.deps.onChange() });
+        : acc.provider === 'codex' ? new CodexUsage({ env: this.env(acc), onChange: () => { this.watchLogin(id); this.deps.onChange(); } })
+        : new PlanUsage({ env: this.env(acc), onChange: () => { this.watchLogin(id); this.deps.onChange(); } });
       this.usages.set(id, u);
     }
     return u;
@@ -128,11 +134,88 @@ export class AccountManager {
     if (!l) {
       const acc = this.get(id);
       if (!acc) throw new Error(st('없는 계정입니다'));
-      const onDone = () => { void this.usage(id).refresh(); this.deps.onChange(); };
-      l = acc.provider === 'codex' ? new CodexLogin({ env: this.env(acc), onDone }) : new AuthLogin({ env: this.env(acc), onDone });
+      const onDone = () => void this.loginEnded(id);
+      const bin = this.deps.loginBin?.[acc.provider];
+      l = acc.provider === 'codex' ? new CodexLogin({ env: this.env(acc), onDone, bin }) : new AuthLogin({ env: this.env(acc), onDone, bin });
       this.logins.set(id, l);
     }
     return l;
+  }
+
+  startLogin(id: string, by: LoginBy): AuthLoginView {
+    const l = this.login(id);
+    this.watchLogin(id);
+    this.by.set(id, by);
+    const v = l.start({ quiet: by.from === 'remote' });
+    this.deps.onChange();
+    return v;
+  }
+
+  sendCode(id: string, code: string, by: LoginBy): AuthLoginView {
+    const v = this.login(id).code(code);
+    this.by.set(id, by);
+    return v;
+  }
+
+  private loginStates(): Record<string, LoginState> { return this.deps.store.getKv<Record<string, LoginState>>(LOGIN_STATE, {}); }
+  private setLoginState(id: string, s: LoginState): void { this.deps.store.setKv(LOGIN_STATE, { ...this.loginStates(), [id]: s }); }
+  private lastLogin(id: string): AcctLoginRecord | null { return this.deps.store.getKv<AcctLoginRecord[]>(LOGIN_LOG, []).find((r) => r.account_id === id) ?? null; }
+
+  /** 로그인 명령이 끝남. 성공이면 어느 계정이 됐는지 확인해 기록하고, 원격에서 했거나 다른 계정이면 알린다 */
+  private async loginEnded(id: string): Promise<void> {
+    const ok = this.logins.get(id)?.view.phase === 'done';
+    const prev = this.loginStates()[id]?.email ?? null;
+    const by = this.by.get(id) ?? { from: 'mac', device: null, login: null };
+    this.deps.onChange();
+    const u = this.usage(id);
+    // 로그인 전에 시작한 조회가 돌고 있으면 그 결과를 돌려받으므로 한 번 더 읽는다
+    await u.refresh().catch(() => {});
+    if (ok) {
+      await u.refresh().catch(() => {});
+      const acc = this.get(id);
+      if (!acc) return; // 그 사이 지운 계정
+      const email = u.last?.login?.email ?? null;
+      const changed = !!prev && !!email && prev.toLowerCase() !== email.toLowerCase();
+      const rec: AcctLoginRecord = { at: nowIso(), account_id: id, name: acc.name, ...by, email, prev_email: changed ? prev : null, changed };
+      this.deps.store.setKv(LOGIN_LOG, [rec, ...this.deps.store.getKv<AcctLoginRecord[]>(LOGIN_LOG, [])].slice(0, 200));
+      this.setLoginState(id, { email: email ?? prev, lost: false });
+      this.watchLogin(id);
+      const where = by.from === 'remote' ? st('원격({device})', { device: by.device ?? '?' }) : st('맥');
+      const to = { url: `/#settings/accounts/${id}`, tag: `acct-login-${id}` };
+      if (changed) this.deps.notify?.(st('다른 계정으로 로그인됨'), st('「{name}」에 {where}에서 전과 다른 계정으로 로그인했습니다. 설정 › AI 계정에서 확인하세요.', { name: acc.name, where }), to);
+      else if (by.from === 'remote') this.deps.notify?.(st('AI 계정 로그인'), st('「{name}」에 {where}에서 로그인했습니다.', { name: acc.name, where }), to);
+    }
+    this.deps.onChange();
+  }
+
+  /** 사용량을 읽을 때마다: 로그인돼 있던 계정이 풀렸으면 한 번 알린다 */
+  watchLogin(id: string): void {
+    const login = this.usages.get(id)?.last?.login;
+    if (login?.loggedIn) this.pruneOverrides(id);
+    if (!login || login.error || this.logins.get(id)?.view.phase === 'waiting') return;
+    const s = this.loginStates()[id];
+    if (login.loggedIn) {
+      const email = login.email ?? s?.email ?? null;
+      if (!s || s.lost || s.email !== email) this.setLoginState(id, { ...s, email, lost: false });
+    } else if (s && !s.lost) {
+      this.setLoginState(id, { ...s, lost: true });
+      this.askLogin(id);
+    }
+  }
+
+  /** 일하던 세션이 인증 거절을 받음(로그인 상태는 남아 있어도 서버가 받아 주지 않는 경우) · 6시간에 한 번만 알린다 */
+  authRefused(configDir: string | undefined): void {
+    const id = configDir ? this.saved().find((a) => a.configDir === configDir)?.id : 'default';
+    if (!id) return;
+    const s = this.loginStates()[id] ?? { email: null, lost: false };
+    if (s.lost || Date.now() - (s.refusedAt ?? 0) < 6 * 3600_000) return;
+    this.setLoginState(id, { ...s, refusedAt: Date.now() });
+    this.askLogin(id);
+  }
+
+  private askLogin(id: string): void {
+    const acc = this.get(id); // 숨긴 이 맥 기본 계정은 알리지 않는다
+    if (acc) this.deps.notify?.(st('AI 계정 로그인 필요'), st('「{name}」 로그인이 풀렸습니다. 눌러서 다시 로그인하세요(휴대폰에서도 됩니다).', { name: acc.name }), { url: `/#settings/accounts/${id}`, tag: `acct-login-${id}` });
   }
 
   /** 계정 사용량을 모두 새로 읽는다(기본 계정은 서버가 따로 주기적으로 읽음) */
@@ -150,6 +233,7 @@ export class AccountManager {
       isDefault: a.id === def,
       usedBy: usedBy(a.id),
       peakPct: this.peak(a.id),
+      lastLogin: this.lastLogin(a.id),
     }));
   }
 
@@ -248,7 +332,7 @@ export class AccountManager {
     return {
       accounts: this.list().map((a) => {
         const u = this.usages.get(a.id)?.last as UsageView | undefined;
-        return { id: a.id, name: a.name, provider: a.provider, plan: u?.plan ?? null, windows: u?.windows ?? [], takenAt: u?.takenAt ?? null, available: !!u?.available, error: u?.error ?? null, loggedIn: u?.login ? u.login.loggedIn : null, method: u?.login?.method ?? null };
+        return { id: a.id, name: a.name, provider: a.provider, plan: u?.plan ?? null, windows: u?.windows ?? [], takenAt: u?.takenAt ?? null, available: !!u?.available, error: u?.error ?? null, loggedIn: u?.login ? u.login.loggedIn : null, method: u?.login?.method ?? null, expiresAt: u?.login?.expiresAt ?? null, loginWaiting: this.logins.get(a.id)?.view.phase === 'waiting' };
       }),
       lead: Object.fromEntries(orgs.map((o) => [o.id, this.current(o.po_account ?? poDefault).id])),
       team: Object.fromEntries(teams.map((t) => [t.id, this.current(t.account).id])),
@@ -338,6 +422,18 @@ export class AccountManager {
   revert(from: string): void {
     const o = this.overrides(); delete o[from]; this.setOverrides(o);
     this.deps.onChange();
+  }
+
+  /**
+   * 풀 때가 된 돌려쓰기 정리 — 예전엔 그 계정을 쓰는 곳이 다음에 일할 때만 풀려서, 아무도 안 쓰는 계정 것은 계속 남았다.
+   * 로그인이 풀려 사용량을 모르는 계정 것은 남긴다(풀면 로그인 안 된 계정으로 돌아가 일이 멈춘다).
+   */
+  private pruneOverrides(id: string): void {
+    const o = this.overrides();
+    const gone = Object.keys(o).filter((from) => !this.get(from) || !this.get(o[from]!.to));
+    if (gone.length) { for (const g of gone) delete o[g]; this.setOverrides(o); }
+    const acc = o[id] && this.loggedIn(id) ? this.get(id) : null;
+    if (acc) this.effective(acc);
   }
 
   switchView(): AccountSwitchView {
