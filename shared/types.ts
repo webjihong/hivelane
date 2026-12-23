@@ -288,6 +288,8 @@ export interface TeamView {
   busy_note: string | null;
   /** PM 의 지금 상태(새 서버 · API 14+) */
   busy_phase?: AgentPhase | null;
+  /** 팀 세션이 뒤에서 돌리는 작업(없으면 옛 서버) */
+  background?: BgTaskView[];
   /** 팀 구성 이유(총괄이 역할을 조립할 때 쓴 것) */
   compose_reason?: string | null;
   /** 나눔 판단(조직 나누기 정책을 켰을 때만) */
@@ -660,6 +662,8 @@ export interface PoQueueView {
  */
 /** finishing = 메인 세션이 최종 답(end_turn)을 냈고 Claude Code 의 턴 끝(result)을 기다리는 중 */
 export interface AgentPhase { kind: 'tool' | 'model' | 'heavy' | 'background' | 'gate' | 'finishing'; since: string; detail?: string | null; n?: number | null }
+/** AI 가 뒤에서 돌리는 작업(명령은 비밀값을 가린 것) */
+export interface BgTaskView { id: string; description: string; command: string | null; since: string }
 export interface PoActivity {
   since: string;
   /** 지금 상태(새 서버 · API 14+) */
@@ -678,7 +682,7 @@ export interface StateSnapshot {
   /** 조직 목록(보관 제외) · 화면은 고른 조직의 것만 보여 준다 */
   orgs?: OrgView[];
   /** 조직별 안 읽은 총괄 답 · 일하는 중 여부 */
-  poByOrg?: Record<string, { unread: number; busy: boolean; /** 일하는 중이면 지금 상태 */ activity?: PoActivity | null; /** 총괄이 생각 중일 때 보낸 메시지 대기열(없으면 옛 서버) */ queue?: PoQueueView; /** 엔진이 지켜보는 CI·배포·터미널 명령 */ watches?: WatchView[] }>;
+  poByOrg?: Record<string, { unread: number; busy: boolean; /** 일하는 중이면 지금 상태 */ activity?: PoActivity | null; /** 총괄이 생각 중일 때 보낸 메시지 대기열(없으면 옛 서버) */ queue?: PoQueueView; /** 총괄 세션이 뒤에서 돌리는 작업 */ background?: BgTaskView[]; /** 엔진이 지켜보는 CI·배포·터미널 명령 */ watches?: WatchView[] }>;
   /** 조직별 팀 CPU(%)·메모리(MB) 합계 */
   orgUsage?: Record<string, { cpu: number; rss: number }>;
   /** 조직별 끝난 팀 수 · 정리 거리 */

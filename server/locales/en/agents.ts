@@ -48,4 +48,11 @@ export default {
   '백그라운드 작업 {n}개 끝나기를 기다림': 'Waiting for {n} background task(s) to finish',
   '최종 답 뒤 턴 끝 신호가 오지 않아 받은 답으로 마무리함': 'No end-of-turn signal after the final answer — closed the turn with the received answer',
   '백그라운드 작업 {n}개 끝나기를 기다림 — 끝나면 이어서 진행': 'Waiting for {n} background task(s) to finish — will continue when done',
+  '사용자가 뒤에서 돌던 작업을 끔: {cmd}': 'User stopped a background task: {cmd}',
+  '뒤에서 돌던 작업을 끄지 못함: {cmd}': 'Could not stop the background task: {cmd}',
+  '답변 완료 · 뒤에서 도는 작업 {n}개': 'Answered · {n} background task(s) running',
+  '뒤에서 돌던 작업을 끔 · {cmd}': 'Stopped a background task · {cmd}',
+  '서버가 다시 시작돼 뒤에서 돌던 작업이 꺼짐 · {what}': 'Background tasks ended because the server restarted · {what}',
+  '뒤에서 도는 작업이 {n}분 넘게 돌고 있습니다. 필요 없으면 「끄기」를 누르세요 · {what}': 'A background task has been running for over {n} minutes. Press Off if it is not needed · {what}',
+  '이미 끝났거나 끄지 못했습니다': 'It already ended or could not be stopped',
 } as Record<string, string>;

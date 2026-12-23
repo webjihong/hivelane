@@ -16,6 +16,7 @@ import { QueueBar, WatchList } from './QueueBar.tsx';
 import { act, api, clock, useBox } from './store.ts';
 import { dur, stepName, Timeline } from './TurnActivity.tsx';
 import { statusOf, type Status } from './phase.ts';
+import { BgTasks, bgList } from './Background.tsx';
 
 export type DockStyle = 'a' | 'b';
 export const dockStyle = (): DockStyle => { try { return localStorage.getItem('hl.dock.style') === 'b' ? 'b' : 'a'; } catch { return 'a'; } };
@@ -52,7 +53,7 @@ export function StatusLine({ s, now }: { s: Status; now: number }) {
   return <span className={`dk-st dk-st-${s.kind}`}><span aria-hidden="true">{s.icon}</span> {body}</span>;
 }
 
-export function PoDock({ busy, activity, queue, watches, approvals }: { busy: boolean; activity: unknown; queue?: PoQueueView; watches?: WatchView[]; approvals?: McpApprovalView[] }) {
+export function PoDock({ busy, activity, queue, watches, approvals, background }: { busy: boolean; activity: unknown; queue?: PoQueueView; watches?: WatchView[]; background?: unknown; approvals?: McpApprovalView[] }) {
   const now = useBox(clock);
   const [open, setOpenS] = useState(readOpen);
   const setOpen = (v: boolean) => { setOpenS(v); saveOpen(v); };
@@ -61,7 +62,8 @@ export function PoDock({ busy, activity, queue, watches, approvals }: { busy: bo
   const queued = queue?.items.filter((i) => i.state === 'queued') ?? [];
   const resume = queue?.resume ?? null;
   const runW = (watches ?? []).filter((w) => w.status === 'running');
-  if (!busy && !queued.length && !resume && !runW.length) return null;
+  const bg = bgList(background);
+  if (!busy && !queued.length && !resume && !runW.length && !bg.length) return null;
   const p = a?.progress ?? null;
   const left = p?.eta_min != null && Number.isFinite(Date.parse(p.at)) ? p.eta_min - (now - Date.parse(p.at)) / 60_000 : null;
   const since = a && Number.isFinite(Date.parse(a.since)) ? dur(now - Date.parse(a.since)) : null;
@@ -69,7 +71,7 @@ export function PoDock({ busy, activity, queue, watches, approvals }: { busy: bo
 
   const head = busy
     ? <>{t('생각 중')}<Dots />{since && <span className="dk-time">· {since}</span>}</>
-    : resume ? <><i className="dk-dot pause" aria-hidden="true" />{t('일시 멈춤')}</> : <><i className="dk-dot watch" aria-hidden="true" />{t('감시 {n}개', { n: runW.length })}</>;
+    : resume ? <><i className="dk-dot pause" aria-hidden="true" />{t('일시 멈춤')}</> : bg.length ? <><span aria-hidden="true">✅</span> {t('답변 완료 · 뒤에서 도는 작업 {n}개', { n: bg.length })}</> : <><i className="dk-dot watch" aria-hidden="true" />{t('감시 {n}개', { n: runW.length })}</>;
   // 위 줄: 총괄이 알린 글(있으면) · 아래 줄: 지금 상태
   const subs = busy
     ? [
@@ -78,7 +80,7 @@ export function PoDock({ busy, activity, queue, watches, approvals }: { busy: bo
     ]
     : resume ? [<div key="r" className="dk-sub"><span className="dk-pause">{t('이어서 할 일: {what}', { what: first(resume.doing || resume.text) })} · <button type="button" className="ta-link" onClick={() => void act(() => api('/api/po/queue-resume/skip', 'POST', {}), t('멈췄던 일은 이어서 하지 않습니다'))}>{t('이어서 하지 않기')}</button></span></div>] : [];
   const steps = a?.steps.length ?? 0;
-  const parts = [steps > 0 && t('행동 {n}', { n: a!.total }), queued.length > 0 && t('대기 {n}', { n: queued.length }), runW.length > 0 && t('감시 {n}', { n: runW.length })].filter(Boolean) as string[];
+  const parts = [steps > 0 && t('행동 {n}', { n: a!.total }), queued.length > 0 && t('대기 {n}', { n: queued.length }), runW.length > 0 && t('감시 {n}', { n: runW.length }), bg.length > 0 && t('뒤에서 {n}', { n: bg.length })].filter(Boolean) as string[];
   const linkRow = parts.length > 0 && (
     <span className="dk-links">
       <button type="button" className={`ta-link dk-link${open ? ' on' : ''}`} aria-expanded={open} title={open ? t('눌러서 접기') : t('눌러서 펼치기')} onClick={() => setOpen(!open)}>
@@ -87,8 +89,9 @@ export function PoDock({ busy, activity, queue, watches, approvals }: { busy: bo
     </span>
   );
   // 카드 하나: 왼쪽 행동 · 오른쪽 감시·대기(없는 쪽은 그리지 않음 → 있는 쪽이 전체 폭)
-  const side = (queued.length > 0 || runW.length > 0) && (
+  const side = (queued.length > 0 || runW.length > 0 || bg.length > 0) && (
     <div className="dk-col dk-side">
+      {bg.length > 0 && <section><div className="dk-ct">{t('뒤에서 도는 작업')}</div><BgTasks tasks={bg} now={now} stopUrl={(id) => `/api/po/background/${encodeURIComponent(id)}/stop`} /></section>}
       {runW.length > 0 && <section><div className="dk-ct">{t('감시')}</div><WatchList ws={watches} /></section>}
       {queued.length > 0 && <section><div className="dk-ct">{t('대기')}</div><QueueBar q={queue} busy={busy} bare /></section>}
     </div>
@@ -139,4 +142,12 @@ export function TeamDock({ note, phase, approvals }: { note: string | null | und
       {sub}
     </div>
   );
+}
+
+/** 팀 화면: 뒤에서 도는 작업(일하는 중이면 끝나기를 기다리고, 보고를 마쳤으면 그대로 돈다) */
+export function TeamBackground({ id, tasks }: { id: string; tasks: unknown }) {
+  const now = useBox(clock);
+  const n = bgList(tasks).length;
+  if (!n) return null;
+  return <div className="panel dk-card"><div className="dk-ct">{t('뒤에서 도는 작업')} {n}</div><BgTasks tasks={tasks} now={now} stopUrl={(x) => `/api/teams/${encodeURIComponent(id)}/background/${encodeURIComponent(x)}/stop`} /></div>;
 }

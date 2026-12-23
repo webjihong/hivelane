@@ -17,6 +17,9 @@ import { forAgent } from '../uploads.ts';
 import { poPrompt } from '../agents/prompts.ts';
 import { TurnHandle } from '../agents/runner.ts';
 import { agentPhase } from '../agents/phase.ts';
+import { bgTasks, stopBgTask } from '../agents/background.ts';
+import type { TurnResult } from '../agents/runner.ts';
+import type { BgTaskView } from '../../shared/types.ts';
 import type { MemberPick, Priority, ProposalWait, TemplateRole, WaitCond } from '../../shared/types.ts';
 import { cpus, loadavg } from 'node:os';
 import { CpuMeter, cwdsOf, diagnose, listProcDetails, memPercent } from './resources.ts';
@@ -140,6 +143,45 @@ export class PoAgent {
     const agent = this.deps.store.poAgent(this.orgId);
     const steps = agent ? turnSteps(this.deps.store, agent.id, this.busySince) : [];
     return { since: this.busySince, phase: agent ? agentPhase(agent.id) : null, progress: this.progress, step: agent?.current_step ?? null, steps: steps.slice(-20), total: steps.length };
+  }
+
+  /** 총괄 세션이 뒤에서 돌리는 작업 */
+  background(): BgTaskView[] { return bgTasks(this.deps.store.poAgent(this.orgId)?.id); }
+  /** 그 작업 하나만 끈다(자식 프로세스까지) */
+  async stopBackground(id: string): Promise<boolean> {
+    const t = this.background().find((x) => x.id === id);
+    const ok = !!t && await stopBgTask(this.deps.store.poAgent(this.orgId)?.id, id);
+    if (ok) this.chat({ role: 'event', body: st('뒤에서 돌던 작업을 끔 · {cmd}', { cmd: truncate(t.command ?? t.description, 160) }), tone: 'info' });
+    return ok;
+  }
+
+  /**
+   * 답을 마친 뒤 뒤에서 돌던 작업(테스트·빌드)이 끝나 세션이 스스로 이어서 일한다 — 「생각 중」으로 보이고, 끝나면 답을 대화에 남긴다.
+   * 그동안 온 메시지·사건은 대기열에서 기다렸다가 이어서 처리된다.
+   */
+  private async wakeTurn(handle: TurnHandle, done: Promise<TurnResult>): Promise<void> {
+    const own = !this.busy;
+    const lock = !this.running;
+    if (own) { this.busy = true; this.busySince = new Date().toISOString(); this.progress = null; this.handle = handle; this.turnEvents = []; }
+    if (lock) this.running = true;
+    bus.changed('po');
+    try {
+      const res = await done;
+      const say = res.text.trim();
+      if (own && this.cancelled) { this.cancelled = false; if (!res.answered) { this.chat({ role: 'event', body: st('사용자가 총괄 응답을 취소함'), tone: 'info' }); return; } }
+      if (own && this.firstInterrupt) { this.firstInterrupt = false; return; }
+      if (say && say !== '-' && (res.ok || res.answered)) this.sayBackground(say, own);
+      else if (!res.ok && !res.interrupted) this.chat({ role: 'event', body: st('총괄 응답 실패: {err}', { err: res.error ?? res.subtype }), tone: 'warn' });
+    } catch (e) { log.error('백그라운드 알림 차례 처리 실패', e); } finally {
+      if (own) { this.busy = false; this.busySince = null; this.progress = null; this.handle = null; }
+      if (lock) this.running = false;
+      bus.changed('po');
+      if (lock) void this.pump();
+    }
+  }
+  private sayBackground(say: string, own: boolean): void {
+    this.chat({ role: 'po', body: say, activity: own ? this.turnSummary() : undefined });
+    void this.deps.notifier.send({ title: this.titled(st('총괄 답변')), body: truncate(say, 300), level: 'info', url: `/?org=${this.orgId}#po`, tag: `po-answer-${this.orgId}`, scope: 'po' });
   }
 
   /** 끝난 턴의 행동 요약(도구를 하나도 안 썼으면 없음) */
@@ -342,6 +384,10 @@ export class PoAgent {
         allowedTools: ['Read', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', ...PO_TOOL_NAMES, ...(splitCfg(store, this.orgId).on ? ['mcp__hivelane__check_overlap'] : []), ...(ext?.allowed ?? [])], additionalDirectories: [...projects.map((p) => p.path), cfg.uploadsDir], writableRoots: [this.workDir()],
         blockedPatterns: [...PO_GIT_BLOCKED, ...PO_BLOCKED], heavyPatterns: DEFAULT_HEAVY,
         mcpServers: { hivelane: poMcpServer(impl, { split: splitCfg(store, this.orgId).on }), ...(ext?.servers ?? {}) }, toolsImpl: impl, settingSources: [], resume, env: bound?.env, label: 'PO', priority: 'urgent', standing: true,
+        // 답이 끝났으면 뒤에서 도는 작업(서버·테스트)을 기다리지 않는다 — 끝나면 스스로 이어서 답한다
+        linger: () => true,
+        onWake: (h, done) => void this.wakeTurn(h, done),
+        onAside: (t) => this.sayBackground(t, false),
         // 「지금 작업에 반영」: 다음 도구 경계에 사용자 직접 지시로 끼워 전달
         injectContext: () => {
           const xs = this.queue.takeInject();
@@ -365,7 +411,8 @@ export class PoAgent {
         return;
       }
       if (res.ok) store.markPoEventsHandled(events.map((e) => e.id));
-      if (res.contextTokens > store.getSettings().contextLimitTokens) {
+      // 뒤에서 도는 작업이 있으면 그 세션을 계속 쓴다(새 세션으로 바꾸면 작업이 꺼진다)
+      if (res.contextTokens > store.getSettings().contextLimitTokens && !this.background().length) {
         store.updateAgent(agent.id, { session_id: null });
         log.info(`총괄 맥락 ${Math.round(res.contextTokens / 1000)}k → 다음 턴 새 세션`);
       }
@@ -467,7 +514,7 @@ export class PoAgent {
   }
 
   /** 세션을 끝내 다음 턴을 새 세션으로 */
-  resetSession(): void { const a = this.deps.store.poAgent(this.orgId); if (a) this.deps.store.updateAgent(a.id, { session_id: null }); }
+  resetSession(): void { const a = this.deps.store.poAgent(this.orgId); if (a) { this.deps.store.updateAgent(a.id, { session_id: null }); void this.deps.runner.closeLive?.(a.id); } }
 
   /** DB 로 만드는 현황 요약(대화 요약을 못 받았을 때) */
   dbDigest(): string { return this.bootstrap(); }

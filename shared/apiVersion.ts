@@ -21,5 +21,6 @@
  * 16 = 직속 팀 구성 바꾸기(TeamView.members/members_pending · TeamDetail.former)
  * 17 = 다른 팀 기다림(TeamView.waiting_on · ProposalView.after · pause_kind deps)
  * 18 = 나누기 정책(StateSnapshot.splitByOrg · ProposalView.split · TeamView.split)
+ * 19 = 뒤에서 도는 작업(poByOrg.background · TeamView.background)
  */
-export const API_VERSION = 18;
+export const API_VERSION = 19;

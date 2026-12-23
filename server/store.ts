@@ -1,5 +1,6 @@
 import { systemLang } from './i18n.ts';
 import { agentPhase } from './agents/phase.ts';
+import { bgTasks } from './agents/background.ts';
 import { leadOwned } from './notify/route.ts';
 import { jobSpent, progressView } from './progress.ts';
 import { riskAreas, seedRoles } from './teams/roles.ts';
@@ -779,6 +780,7 @@ export class Store {
         members_pending: this.getKv<{ picks: MemberPick[]; by: string; at: string } | null>(`members_req:${t.id}`, null),
       } : {}),
       busy_note: busy ? `${busy.role_name}: ${busy.current_step}` : null,
+      background: agents.flatMap((a) => bgTasks(a.id)),
       busy_phase: (() => { const pm = agents.find((a) => a.role_key === 'pm'); return pm ? agentPhase(pm.id) : null; })(),
       wip: this.getWip(t.id),
       waiting_on: this.teamWaits(t.id),

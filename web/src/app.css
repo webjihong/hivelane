@@ -1729,6 +1729,13 @@ body.tf-moving, body.tf-moving * { cursor: grabbing !important; user-select: non
 .dk-split.two .dk-side { border-left: 1px solid var(--line); padding-left: 16px; }
 .dk-ct { font-size: 11px; color: var(--muted); }
 .dk-side section { display: flex; flex-direction: column; gap: 4px; }
+/* 뒤에서 도는 작업: 설명·명령·돈 시간 + 끄기 */
+.bg-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.bg-list li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bg-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bg-desc, .bg-main code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bg-main code { font-size: 11px; color: var(--muted); }
+.bg-list .btn { flex: none; }
 /* B: 총괄 말풍선과 같은 「입력 중」 말풍선 */
 .dock-b { align-items: flex-start; }
 .dk-bubble { display: flex; flex-direction: column; gap: 2px; }

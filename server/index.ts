@@ -21,7 +21,9 @@ import { AccountManager } from './accounts.ts';
 import { GitCleanWatcher } from './projects/cleanwatch.ts';
 import { OllamaManager } from './search/ollama.ts';
 import { bus } from './bus.ts';
+import { truncate } from './util.ts';
 import { OpHours } from './opHours.ts';
+import { bgCount, bgHooks, stopAllBg, sweepBackground } from './agents/background.ts';
 import { ghLookup, TeamWaits } from './teams/waits.ts';
 import type { PrView } from '../shared/types.ts';
 import { SERVER_TEMP, sweepTemp } from './tmpSweep.ts';
@@ -165,6 +167,18 @@ setInterval(() => {
   } catch (e) { log.warn('세션 비우기 실패', e); }
 }, 15_000).unref();
 
+// 지난 서버가 뒤에서 돌리던 작업: 남은 프로세스를 정리하고 꺼진 것을 알린다(팀이 이어서 일하기 전에)
+for (const x of await sweepBackground(store).catch((e) => { log.warn('뒤에서 돌던 작업 정리 실패', e); return []; })) {
+  const what = x.tasks.map((t) => truncate(t.command ?? t.description, 100)).join(' · ');
+  if (x.teamId) store.addMessage({ team_id: x.teamId, from_label: 'PO 엔진', kind: 'engine', body: st('서버가 다시 시작돼 뒤에서 돌던 작업이 꺼짐 · {what}', { what }) });
+  else store.addChat({ org_id: orgOfAgent(x.agentId), role: 'event', tone: 'warn', body: st('서버가 다시 시작돼 뒤에서 돌던 작업이 꺼짐 · {what}', { what }) });
+}
+// 오래 도는 작업은 한 번 알리기만 한다(끄지 않음)
+bgHooks.long = (s, t) => {
+  const body = st('뒤에서 도는 작업이 {n}분 넘게 돌고 있습니다. 필요 없으면 「끄기」를 누르세요 · {what}', { n: Math.round(bgHooks.longMs / 60_000), what: truncate(t.command ?? t.description, 160) });
+  if (s.teamId) store.addMessage({ team_id: s.teamId, from_label: 'PO 엔진', kind: 'engine', body });
+  else store.addChat({ org_id: orgOfAgent(s.agentId), role: 'event', tone: 'info', body });
+};
 orch.recover();
 { const n = sweepTemp(SERVER_TEMP).length; if (n) log.info(`강제 종료로 남은 임시 폴더 ${n}개 정리`); }
 engine.start();
@@ -254,6 +268,8 @@ if (underLaunchd) {
   updTimer.unref();
 }
 
+function orgOfAgent(id: string): string { return (store.db.prepare('SELECT org_id FROM agents WHERE id = ?').get(id) as { org_id: string | null } | undefined)?.org_id ?? 'o-default'; }
+
 async function shutdown(sig: string) {
   void browserHub.stopAll().catch(() => {});
   if (closing) return;
@@ -267,7 +283,10 @@ async function shutdown(sig: string) {
   caffeinate?.kill();
   server.close();
   remoteServer.close();
-  setTimeout(() => process.exit(0), 1500).unref();
+  // 뒤에서 도는 작업이 있으면 끄고 끝낸다(남겨 두면 주인 없는 프로세스가 된다)
+  const bgOn = bgCount() > 0;
+  if (bgOn) void stopAllBg().finally(() => process.exit(0));
+  setTimeout(() => process.exit(0), bgOn ? 6000 : 1500).unref();
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
 process.on('SIGINT', () => void shutdown('SIGINT'));

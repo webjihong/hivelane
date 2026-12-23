@@ -49,6 +49,17 @@ describe('새 화면 × 옛 서버 데이터', () => {
     for (const v of [undefined, null, 'x', {}]) expect(renderToString(createElement(SplitLine, { s: v as never }))).toBe('');
     expect(renderToString(createElement(SplitCard, { o: { id: 'o' } as never, v: undefined, ro: false }))).toBe('');
   });
+  it('뒤에서 도는 작업: 옛 서버(background 없음)·엉뚱한 값이면 그리지 않는다 · 있으면 「답변 완료」와 끄기', async () => {
+    const { PoDock, TeamBackground } = await import('../web/src/Dock.tsx');
+    for (const v of [undefined, null, 'x', {}, [null, 1, {}]]) {
+      expect(renderToString(createElement(PoDock, { busy: false, activity: null, background: v } as never))).toBe('');
+      expect(renderToString(createElement(TeamBackground, { id: 't', tasks: v }))).toBe('');
+    }
+    const one = [{ id: 'b1', description: '확인용 서버', command: 'python3 -m http.server', since: '2026-12-23T00:00:00.000Z' }];
+    const h = renderToString(createElement(PoDock, { busy: false, activity: null, background: one } as never));
+    expect(h).toMatch(/답변 완료 · 뒤에서 도는 작업 1개|Answered · 1 background/);
+    expect(renderToString(createElement(TeamBackground, { id: 't', tasks: one }))).toContain('http.server');
+  });
   it('정규화: 옛 모양 → 빈 steps, 서버 버전이 없으면 재시작 필요', () => {
     expect(C.normActivity(OLD_PO_ACTIVITY)).toMatchObject({ steps: [], total: 0, step: 'hivelane: archive_team' });
     expect(C.normSteps([{ tool: 'Bash', at: 'x' }, { tool: 1 }])).toHaveLength(1);

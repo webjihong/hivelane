@@ -10,13 +10,14 @@ import { matchesAny, truncate } from '../util.ts';
 import { checkBash, checkWritePath, describeTool, isHeavy, writeTarget, WRITE_TOOLS } from './guard.ts';
 import type { HeavySlots } from '../po/slots.ts';
 import type { Priority, Provider, ToolPreset } from '../../shared/types.ts';
-import { agentPhase, setPhase } from './phase.ts';
+import { setPhase } from './phase.ts';
 import { runCodexTurn } from './codex.ts';
 
 import { localClaudeBin } from '../mcp/claudeai.ts';
 import { ensureBin } from '../binaries.ts';
 import { isReadCall } from './readOnly.ts';
-import { stepDetail } from '../../shared/stepTitle.ts';
+import { redactSecrets, stepDetail } from '../../shared/stepTitle.ts';
+import { stopWithChildren, syncBg, type BgSession, type BgTask } from './background.ts';
 import { handoffNote } from '../teams/handoff.ts';
 
 const log = logger('runner');
@@ -43,16 +44,21 @@ export function permissionFor(spec: { claudeArtifacts?: boolean }, cleared: Set<
   };
 }
 
-/** 열어 둔 입력(첫 메시지 하나 + close 할 때까지 대기) — 문자열 프롬프트와 달리 첫 결과 뒤에도 훅·권한 응답이 오간다 */
-export function openPrompt(text: string): { iter: AsyncIterable<SDKUserMessage>; close: () => void } {
+/** 열어 둔 입력(첫 메시지 + push 로 이어 넣기 + close 할 때까지 대기) — 문자열 프롬프트와 달리 첫 결과 뒤에도 훅·권한 응답이 오간다 */
+export function openPrompt(text: string): { iter: AsyncIterable<SDKUserMessage>; close: () => void; push: (text: string) => void } {
   let done = false;
   let wake: (() => void) | null = null;
+  const box = [text];
   const close = () => { done = true; wake?.(); };
+  const push = (x: string) => { box.push(x); wake?.(); };
   const iter = (async function* () {
-    yield { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: '' } as SDKUserMessage;
-    if (!done) await new Promise<void>((r) => { wake = r; });
+    for (;;) {
+      while (box.length) yield { type: 'user', message: { role: 'user', content: box.shift()! }, parent_tool_use_id: null, session_id: '' } as SDKUserMessage;
+      if (done) return;
+      await new Promise<void>((r) => { wake = r; });
+    }
   })();
-  return { iter, close };
+  return { iter, close, push };
 }
 
 export function mcpIsolation(spec: { envMine?: boolean; userMcp?: boolean; claudeArtifacts?: boolean }): { options: { strictMcpConfig: boolean }; env: Record<string, string> } {
@@ -100,6 +106,15 @@ export interface TurnSpec {
   standing?: boolean;
   /** PreToolUse 마다 불려 사용자 지시처럼 끼워 넣을 문장을 돌려준다. */
   injectContext?: () => string | null;
+  /**
+   * 답이 끝났는데 뒤에서 도는 작업만 남았을 때 — 참이면 답을 바로 돌려주고 세션은 뒤에서 살려 둔다(다음 턴은 그 세션에 이어 넣음).
+   * 거짓이면(기본 · 팀이 결과를 기다려 이어서 일하는 경우) 작업이 끝날 때까지 턴이 이어진다.
+   */
+  linger?: () => boolean;
+  /** 살려 둔 세션이 작업 완료 알림으로 스스로 일을 시작했다. 없으면 그 차례의 도구를 막는다(이미 보고를 마친 팀) */
+  onWake?: (handle: TurnHandle, done: Promise<TurnResult>) => void;
+  /** 이번 메시지보다 먼저 끝난 알림 차례의 답(잃지 않게 따로 전한다) */
+  onAside?: (text: string) => void;
   label?: string;
   /** MCP 서버 뒤의 실제 구현. 가짜 러너(테스트)가 직접 부른다. */
   toolsImpl?: unknown;
@@ -123,6 +138,25 @@ export interface TurnResult {
 
 /** 최종 답(end_turn) 뒤 Claude Code 의 턴 끝(result)을 이만큼 기다린다. 넘으면 그 답으로 턴을 마무리한다 */
 export const FINISH_GRACE_MS = 60_000;
+
+/** 알림 차례의 결과 뒤 이만큼 새 차례가 시작되지 않으면, 넣은 메시지가 그 차례에 합쳐져 답까지 끝난 것이다(실측: 새 차례는 0.1초 안에 init 을 보냄) */
+const ABSORB_MS = 1500;
+/** 완료 알림이 왔으면 모델이 이어서 답할 때까지 세션을 닫지 않고 기다리는 시간 */
+const WAKE_MS = 120_000;
+
+/** 답을 마친 뒤 살려 둔 세션(뒤에서 도는 작업이 남음) */
+interface LiveSession {
+  key: string;
+  sessionId: () => string | null;
+  /** 지금 도는 차례(스스로 시작한 알림 차례)가 끝날 때까지 */
+  settled: () => Promise<unknown> | null;
+  turn: (spec: TurnSpec, handle: TurnHandle) => Promise<TurnResult>;
+  /** 닫는 중(할 일이 없어 입력을 닫았거나 끄는 중)이면 이어 넣을 수 없다 */
+  closing: () => boolean;
+  close: () => Promise<void>;
+}
+/** 살려 둔 세션에 이어 넣어도 되는지 — 모델·계정·폴더·팀원이 바뀌면 새로 열어야 한다 */
+const liveKey = (s: TurnSpec) => JSON.stringify([s.agent.model, s.cwd, s.env ?? {}, !!s.claudeArtifacts, Object.keys(s.subagents ?? {})]);
 
 /** 기다려야 할 백그라운드 작업 수 — ambient(아티팩트 게시 뒤 자동으로 켜지는 실시간 갱신 감시 monitor_ws 등)는 끝나지 않으므로 세지 않는다 */
 export function pendingBackground(tasks: unknown): number {
@@ -152,6 +186,8 @@ export class TurnHandle {
   closeInput: (() => void) | null = null;
   /** 최종 답 뒤 마무리 안전장치 끄기(멈춤·취소 때) */
   clearFinish: (() => void) | null = null;
+  /** 백그라운드 작업을 기다리는 중이면 쌓인 지시를 바로 넣는다(실행기가 채움) */
+  flush: (() => void) | null = null;
 
   async interrupt(): Promise<void> {
     this.pauseRequested = true;
@@ -178,6 +214,8 @@ export interface RunnerDeps {
   pathToClaude?: string;
   /** 스트림에 플랜 한도 이벤트가 오면(사용량 갱신 신호) */
   onRateLimit?: () => void;
+  /** 시험용: 살려 둔 세션을 닫기까지 기다리는 시간(작업이 모두 끝난 뒤) */
+  idleCloseMs?: number;
   /** 시험용: 최종 답 뒤 result 대기 시간 */
   finishGraceMs?: number;
 }
@@ -192,16 +230,37 @@ export function presetTools(p: keyof typeof PRESET_TOOLS): string[] { return [..
 
 /** Agent SDK 한 턴(=query 하나)을 실행하고 모든 진행을 DB·버스에 남긴다. */
 export class AgentRunner {
+  private lives = new Map<string, LiveSession>();
   constructor(private deps: RunnerDeps) {}
 
+  /** 살려 둔 세션을 닫는다(뒤에서 돌던 작업도 끔). 서버 종료·세션 초기화·팀 정리 때 */
+  async closeLive(agentId?: string): Promise<void> {
+    await Promise.all([...this.lives].filter(([id]) => !agentId || id === agentId).map(([, l]) => l.close()));
+  }
+
   async runTurn(spec: TurnSpec, handle: TurnHandle = new TurnHandle()): Promise<TurnResult> {
+    if (spec.provider === 'codex') return runCodexTurn(this.deps.store, { ...spec, toolPreset: spec.toolPreset ?? 'read' }, handle);
+    // 뒤에서 도는 작업 때문에 살려 둔 세션이 있으면 거기에 이어 넣는다. 새로 이어 열면(resume) 두 프로세스가 한 대화에 쓰고,
+    // 돌고 있는 작업을 「끝나지 않고 멈춤」으로 잘못 알린다(실측)
+    for (let l = this.lives.get(spec.agent.id); l; l = this.lives.get(spec.agent.id)) {
+      const busy = l.settled();
+      if (busy) { await busy; continue; }
+      if (!l.closing() && spec.resume && spec.resume === l.sessionId() && l.key === liveKey(spec)) return l.turn(spec, handle);
+      await l.close();
+    }
+    return this.open(spec, handle);
+  }
+
+  private open(spec: TurnSpec, handle: TurnHandle): Promise<TurnResult> {
     const { store } = this.deps;
-    if (spec.provider === 'codex') return runCodexTurn(store, { ...spec, toolPreset: spec.toolPreset ?? 'read' }, handle);
     const team = spec.team;
+    const ac = new AbortController();
+    let childPid: number | null = null;
+    let cur: { handle: TurnHandle; result: TurnResult; auto: boolean; /** 살려 둔 세션에 이어 넣은 차례 */ pushed: boolean; promise: Promise<TurnResult>; resolve: (r: TurnResult) => void } | null = null;
     const teamId = team?.id ?? null;
     const writable = spec.writableRoots ?? [spec.cwd];
     const toolOwner = new Map<string, string>(); // tool_use_id → agent id (서브에이전트 귀속)
-    const turnStarted = new Date().toISOString();
+    let turnStarted = new Date().toISOString();
     const subByType = new Map<string, string>(); // subagent_type → role agent id
     const subLabel = new Map<string, string>();
     for (const [k, d] of Object.entries(spec.subagents ?? {})) { subByType.set(k, d.roleAgentId); subLabel.set(k, d.roleName); }
@@ -231,6 +290,7 @@ export class AgentRunner {
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
       };
       if (handle.pauseRequested) return deny('팀이 일시정지되었습니다. 지금 하던 일을 멈추고 기다려라.');
+      if (cur?.auto && !spec.onWake) return deny('이미 보고를 마친 일이다(또는 답을 기다리는 중이다). 도구를 쓰지 말고 「-」 라고만 답해라. 결과는 다음 지시 때 참고한다.');
       // 내장 Artifact 도구는 승인 카드를 거치지 않는다 → 늘 거절(아티팩트 읽기·고치기·게시는 mcp__claude-artifacts__* 로 · 쓰기는 승인 카드).
       // 도구 목록·거절 규칙에서 빼면 CLI 가 claude-artifacts 연결까지 붙이지 않아(artifact_tool_denied) 여기서 막는다.
       if (tool === 'Artifact') return deny('내장 Artifact 도구는 쓰지 않는다. 아티팩트는 mcp__claude-artifacts__* 도구로 읽고 고친다(고치기·게시는 사람 승인 카드를 거친다).');
@@ -371,12 +431,13 @@ export class AgentRunner {
       resume: spec.resume ?? undefined,
       maxBudgetUsd: spec.maxBudgetUsd ?? undefined,
       hooks,
-      abortController: handle.abort,
+      abortController: ac,
       env: { ...process.env, ...spec.env, MCP_TOOL_TIMEOUT: String(24 * 3600 * 1000), CLAUDE_AGENT_SDK_CLIENT_APP: 'hivelane/0.1', ...mcpIsolation(spec).env },
       stderr: (d: string) => { if (d.trim()) log.debug(`claude stderr (${spec.agent.role_key})`, truncate(d.trim(), 400)); },
       spawnClaudeCodeProcess: (o: SpawnOptions): SpawnedProcess => {
         const child = spawn(o.command, o.args, { cwd: o.cwd, env: o.env as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'] });
-        handle.pid = child.pid ?? null;
+        childPid = child.pid ?? null;
+        handle.pid = childPid;
         child.stderr?.on('data', (b: Buffer) => { const s = b.toString().trim(); if (s) log.debug(`claude(${spec.agent.role_key})`, truncate(s, 300)); });
         return child as unknown as SpawnedProcess;
       },
@@ -385,87 +446,250 @@ export class AgentRunner {
     // claude-artifacts: SDK 에 든 CLI 는 이 연결이 404 → 맥에 설치된 claude 로
     if (spec.claudeArtifacts) { const bin = localClaudeBin(); if (bin) options.pathToClaudeCodeExecutable = bin; }
 
-    store.updateAgent(spec.agent.id, { state: 'busy', current_step: st('생각 중') });
-    setPhase(spec.agent.id, 'model');
-    const result: TurnResult = { ok: false, subtype: 'unknown', text: '', costUsd: 0, sessionId: spec.resume ?? null, interrupted: false, error: null, contextTokens: 0 };
+    const agentId = spec.agent.id;
+    const key = liveKey(spec);
+    const input = openPrompt(spec.prompt);
+    let q: Query | null = null;
+    let sessionId = spec.resume ?? null;
+    let ended = false;
+    let endedDone: () => void = () => {};
+    const endedP = new Promise<void>((r) => { endedDone = r; });
+
+    /* ----- 뒤에서 도는 작업 ----- */
+    const tasks = new Map<string, BgTask>();
+    const cmds = new Map<string, string>(); // tool_use_id → 명령
+    const taskUse = new Map<string, string>(); // task_id → tool_use_id
+    let quietIds = new Set<string>(); // 우리가 끄는 중인 작업
+    const bg: BgSession = { agentId, teamId, pid: () => childPid, tasks: () => [...tasks.values()].map((t) => ({ ...t, command: t.command ?? cmds.get(taskUse.get(t.id) ?? '') ?? null })), stop: (id) => stopByUser(id) };
+    const killTasks = async (ids: string[]) => {
+      if (!ids.length || !q) return;
+      const others = [...tasks.keys()].filter((x) => !ids.includes(x));
+      quietIds = new Set([...quietIds, ...ids]);
+      const limit = (p: Promise<unknown>) => Promise.race([p.catch((e: unknown) => log.warn('작업 끄기 실패', e)), new Promise((r) => setTimeout(r, 3000).unref?.())]);
+      await stopWithChildren(childPid, async () => { await Promise.all(ids.map((id) => limit(q!.stopTask(id)))); }, () => ended || ids.every((id) => !tasks.has(id)), () => others.every((id) => tasks.has(id)));
+    };
+    const stopByUser = async (id: string): Promise<boolean> => {
+      const t = bg.tasks().find((x) => x.id === id);
+      if (!t) return false;
+      await killTasks([id]);
+      const ok = ended || !tasks.has(id);
+      const what = truncate(redactSecrets(t.command ?? t.description), 200);
+      store.addAgentEvent({ agent_id: agentId, team_id: teamId, kind: 'note', body: ok ? st('사용자가 뒤에서 돌던 작업을 끔: {cmd}', { cmd: what }) : st('뒤에서 돌던 작업을 끄지 못함: {cmd}', { cmd: what }) });
+      // 작업을 기다리던 턴: 끈 작업은 알림 차례가 오지 않으므로(실측) 알려서 이어 가게 한다
+      if (ok && waiting) say(`[플랫폼] 뒤에서 돌던 작업을 사용자가 껐다: ${what}\n다시 켜지 말고 이어서 진행해라. 끝났으면 마무리한다.`);
+      return ok;
+    };
+    let shutting: Promise<void> | null = null;
+    let idleClosed = false;
+    /** 작업을 끄고 입력을 닫는다. 입력만 닫으면 작업이 끝날 때까지 프로세스가 남고, 그 알림 차례에서 도구가 모두 거절된다(실측) */
+    const shut = () => (shutting ??= killTasks([...tasks.keys()]).catch(() => undefined).then(() => input.close()));
+
+    /* ----- 차례 ----- */
+    const fresh = (): TurnResult => ({ ok: false, subtype: 'unknown', text: '', costUsd: 0, sessionId, interrupted: false, error: null, contextTokens: 0 });
     let lastText = '';
     let forcedFinish = false;
-    try {
-      // 맥 앱: SDK 패키지에 실행 파일이 없으니 받아 둔 것을 쓴다(아직이면 받기가 끝날 때까지 이 턴만 기다림 · 화면·기록은 그대로)
-      if (!options.pathToClaudeCodeExecutable) {
-        const exe = await ensureBin('claude', () => store.updateAgent(spec.agent.id, { current_step: st('AI 실행 파일 내려받는 중') }));
-        if (exe) options.pathToClaudeCodeExecutable = exe;
-      }
-      // 입력을 열어 둔 채로 시작한다: 문자열 프롬프트면 SDK 가 첫 결과 뒤 입력을 닫아, 백그라운드 작업(run_in_background) 알림으로
-      // 이어진 차례에서 훅(권한 판단)이 답하지 못하고 Claude Code 가 모든 도구를 「The user doesn't want to take this action right now」로
-      // 거절했다(실측). 결과가 와도 백그라운드 작업이 남아 있으면 닫지 않고, 다 끝난 뒤의 결과(또는 멈춤·중단)에서 닫는다.
-      const input = openPrompt(spec.prompt);
-      let background = 0;
-      const q = query({ prompt: input.iter, options });
-      handle.q = q;
-      handle.closeInput = input.close;
-      // 안전장치: 최종 답(end_turn) 뒤 result 가 오지 않으면(CLI 버전 차이·끝나지 않는 작업 등) 그 답으로 턴을 마무리한다.
-      // 입력을 닫고, 그래도 프로세스가 끝나지 않으면 2초 뒤 강제 종료(턴이 끝났는데 프로세스가 남지 않게).
-      let finishTimer: ReturnType<typeof setTimeout> | null = null;
-      const clearFinish = () => { if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; } };
-      handle.clearFinish = clearFinish;
-      const armFinish = () => {
-        clearFinish();
-        finishTimer = setTimeout(() => {
-          finishTimer = null;
-          if (handle.done || background > 0) return;
-          forcedFinish = true;
-          log.warn(`최종 답 뒤 ${FINISH_GRACE_MS / 1000}초 동안 result 없음 → 답으로 턴 마무리 (${spec.agent.role_key}${teamId ? ' · ' + teamId : ''})`);
-          store.addAgentEvent({ agent_id: spec.agent.id, team_id: teamId, kind: 'wait', body: st('최종 답 뒤 턴 끝 신호가 오지 않아 받은 답으로 마무리함') });
-          input.close();
-          // SDK 는 첫 result 전엔 CLI 입력을 닫지 않아(훅·MCP 가 있으면) 프로세스가 스스로 끝나지 않는다 → 잠깐 뒤 강제 종료
-          setTimeout(() => { if (!handle.done) handle.abort.abort(); }, 2000).unref?.();
-        }, this.deps.finishGraceMs ?? FINISH_GRACE_MS);
-        finishTimer.unref?.();
-      };
-      for await (const m of q) {
-        if (m.type === 'system' && (m as { subtype?: string }).subtype === 'background_tasks_changed') {
-          background = pendingBackground((m as { tasks?: unknown[] }).tasks);
-          if (agentPhase(spec.agent.id)?.kind === 'background') setPhase(spec.agent.id, background > 0 ? 'background' : 'model', null, background || null);
-        }
-        if (m.type === 'assistant' && !m.parent_tool_use_id) {
-          if (isFinalAnswer(m)) { result.answered = true; setPhase(spec.agent.id, 'finishing'); armFinish(); }
-          else { result.answered = false; clearFinish(); }
-        } else if (m.type === 'user' && !m.parent_tool_use_id) { result.answered = false; clearFinish(); }
-        this.onMessage(m, spec, { toolOwner, agentTaskUse, subByType, subLabel, teamId, result, setLastText: (t) => { lastText = t; } });
-        if (m.type === 'result') {
-          clearFinish();
-          if (background > 0 && !handle.interrupted && !handle.pauseRequested && !handle.abort.signal.aborted) {
-            store.updateAgent(spec.agent.id, { state: 'busy', current_step: st('백그라운드 작업 {n}개 끝나기를 기다림', { n: background }) });
-            setPhase(spec.agent.id, 'background', null, background);
-            store.addAgentEvent({ agent_id: spec.agent.id, team_id: teamId, kind: 'wait', body: st('백그라운드 작업 {n}개 끝나기를 기다림 — 끝나면 이어서 진행', { n: background }) });
-          } else input.close();
-        }
-      }
+    let waiting = false; // 결과를 받았지만 작업이 끝나기를 기다리는 중
+    let wakeSoon = false; // 완료 알림이 와서 곧 스스로 이어서 답한다
+    let absorb: ReturnType<typeof setTimeout> | null = null;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    let nudge: ReturnType<typeof setTimeout> | null = null;
+    let finishTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearFinish = () => { if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; } };
+    const lingering = () => tasks.size > 0 && !ended && !shutting && !!spec.linger?.();
+    const say = (text: string) => { waiting = false; setPhase(agentId, 'model'); store.updateAgent(agentId, { state: 'busy', current_step: st('생각 중') }); input.push(text); };
+
+    const begin = (s: TurnSpec, h: TurnHandle, o: { auto?: boolean; pushed?: boolean } = {}): Promise<TurnResult> => {
+      spec = s; handle = h;
+      turnStarted = new Date().toISOString();
+      lastText = ''; forcedFinish = false; waiting = false;
+      if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+      h.q = q; h.pid = childPid;
+      // 살려 둘 세션이면 멈춰도 입력을 닫지 않는다(지금 답만 멈추고 뒤에서 도는 작업은 그대로)
+      h.closeInput = () => { if (!lingering()) void shut(); };
+      h.clearFinish = clearFinish;
+      h.flush = () => { if (!waiting) return; const x = spec.injectContext?.(); if (x) say(x); };
+      const onAbort = () => { if (cur?.handle === h) ac.abort(); };
+      if (h.abort.signal.aborted) ac.abort(); else h.abort.signal.addEventListener('abort', onAbort, { once: true });
+      store.updateAgent(agentId, { state: 'busy', current_step: st('생각 중') });
+      setPhase(agentId, 'model');
+      let resolve!: (r: TurnResult) => void;
+      const promise = new Promise<TurnResult>((r) => { resolve = r; });
+      cur = { handle: h, result: fresh(), auto: !!o.auto, pushed: !!o.pushed, promise, resolve };
+      return promise;
+    };
+    /** 차례를 끝내고 결과를 돌려준다 */
+    const settle = () => {
+      const c = cur;
+      if (!c) return;
+      cur = null; waiting = false;
+      if (absorb) { clearTimeout(absorb); absorb = null; }
       clearFinish();
-      input.close();
-    } catch (e) {
-      if (!forcedFinish) {
-        result.error = e instanceof Error ? e.message : String(e);
-        result.subtype = handle.interrupted ? 'interrupted' : 'exception';
-        log.warn(`턴 예외 (${spec.agent.role_key}${teamId ? ' · ' + teamId : ''})`, result.error);
-      }
-    } finally {
-      handle.clearFinish?.();
-      handle.clearFinish = null;
+      const { handle: h, result } = c;
+      h.clearFinish = null; h.flush = null; h.closeInput = null;
       // 안전장치로 마무리: 받은 최종 답을 결과로(result 가 늦게라도 왔으면 그대로)
       if (forcedFinish && result.subtype !== 'success') { result.ok = true; result.subtype = 'success'; result.error = null; result.text = result.text || lastText; }
-      setPhase(spec.agent.id, null);
-      handle.done = true;
-      handle.releaseAll();
-      handle.q = null;
-      handle.pid = null;
-    }
-    result.interrupted = handle.interrupted;
-    if (!result.text) result.text = lastText;
-    for (const id of new Set([spec.agent.id, ...subByType.values()])) store.updateAgent(id, { state: handle.pauseRequested ? 'stop' : 'idle', current_step: handle.pauseRequested ? st('일시정지') : result.ok ? st('턴 완료') : st('대기') });
-    if (result.sessionId) store.updateAgent(spec.agent.id, { session_id: result.sessionId });
-    return result;
+      setPhase(agentId, null);
+      h.done = true;
+      h.releaseAll();
+      h.q = null;
+      h.pid = null;
+      result.interrupted = h.interrupted;
+      if (!result.text) result.text = lastText;
+      for (const id of new Set([agentId, ...subByType.values()])) store.updateAgent(id, { state: h.pauseRequested ? 'stop' : 'idle', current_step: h.pauseRequested ? st('일시정지') : result.ok ? st('턴 완료') : st('대기') });
+      if (result.sessionId) store.updateAgent(agentId, { session_id: result.sessionId });
+      c.resolve(result);
+      if (!ended) armIdle();
+    };
+    /** 차례 없이 작업도 모두 끝났으면 세션을 닫는다 */
+    const armIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = null;
+      if (cur || tasks.size || ended) return;
+      idleTimer = setTimeout(() => { idleTimer = null; if (cur || tasks.size || ended) return; idleClosed = true; input.close(); setTimeout(() => { if (!ended && !cur) ac.abort(); }, 5000).unref?.(); }, wakeSoon ? WAKE_MS : this.deps.idleCloseMs ?? 3000);
+      idleTimer.unref?.();
+    };
+    /** 메시지에 대한 결과까지 다 왔다 */
+    const turnOver = () => {
+      if (!cur) return;
+      if (!tasks.size) { input.close(); return; } // 프로세스가 끝난 뒤 돌려준다(다음 턴이 안전하게 이어 열게)
+      if (lingering()) {
+        this.lives.set(agentId, live);
+        store.addAgentEvent({ agent_id: agentId, team_id: teamId, kind: 'wait', body: st('답변 완료 · 뒤에서 도는 작업 {n}개', { n: tasks.size }) });
+        settle();
+        return;
+      }
+      waiting = true;
+      store.updateAgent(agentId, { state: 'busy', current_step: st('백그라운드 작업 {n}개 끝나기를 기다림', { n: tasks.size }) });
+      setPhase(agentId, 'background', null, tasks.size);
+      store.addAgentEvent({ agent_id: agentId, team_id: teamId, kind: 'wait', body: st('백그라운드 작업 {n}개 끝나기를 기다림 — 끝나면 이어서 진행', { n: tasks.size }) });
+      handle.flush?.();
+    };
+    const wake = () => {
+      wakeSoon = false;
+      const h = new TurnHandle();
+      const p = begin(spec, h, { auto: true });
+      spec.onWake?.(h, p);
+    };
+    const live: LiveSession = {
+      key, closing: () => ended || !!shutting || idleClosed, sessionId: () => sessionId, settled: () => cur?.promise ?? null,
+      turn: (s, h) => {
+        // 이미 떠 있는 세션의 지시문은 바꿀 수 없다 → 바뀌었으면 메시지로 전한다
+        const changed = s.systemAppend !== append ? `[플랫폼] 지시문이 바뀌었다. 지금부터 아래를 따른다(앞의 것을 대신한다):\n${s.systemAppend}\n\n---\n` : '';
+        append = s.systemAppend;
+        const p = begin(s, h, { pushed: true });
+        input.push(changed + s.prompt);
+        return p;
+      },
+      close: async () => {
+        await Promise.race([shut().then(() => endedP), new Promise((r) => setTimeout(r, 8000))]);
+        if (!ended) { ac.abort(); await Promise.race([endedP, new Promise((r) => setTimeout(r, 3000))]); }
+      },
+    };
+    let append = spec.systemAppend;
+
+    // 안전장치: 최종 답(end_turn) 뒤 result 가 오지 않으면(CLI 버전 차이·끝나지 않는 작업 등) 그 답으로 턴을 마무리한다.
+    // 입력을 닫고, 그래도 프로세스가 끝나지 않으면 2초 뒤 강제 종료(턴이 끝났는데 프로세스가 남지 않게).
+    const armFinish = () => {
+      clearFinish();
+      const h = handle;
+      finishTimer = setTimeout(() => {
+        finishTimer = null;
+        if (h.done || tasks.size > 0) return;
+        forcedFinish = true;
+        log.warn(`최종 답 뒤 ${FINISH_GRACE_MS / 1000}초 동안 result 없음 → 답으로 턴 마무리 (${spec.agent.role_key}${teamId ? ' · ' + teamId : ''})`);
+        store.addAgentEvent({ agent_id: agentId, team_id: teamId, kind: 'wait', body: st('최종 답 뒤 턴 끝 신호가 오지 않아 받은 답으로 마무리함') });
+        input.close();
+        // SDK 는 첫 result 전엔 CLI 입력을 닫지 않아(훅·MCP 가 있으면) 프로세스가 스스로 끝나지 않는다 → 잠깐 뒤 강제 종료
+        setTimeout(() => { if (!h.done) h.abort.abort(); }, 2000).unref?.();
+      }, this.deps.finishGraceMs ?? FINISH_GRACE_MS);
+      finishTimer.unref?.();
+    };
+
+    const onSystem = (m: SDKMessage) => {
+      const x = m as unknown as { subtype?: string; tasks?: { task_id: string; description?: string; ambient?: boolean }[]; task_id?: string; tool_use_id?: string; status?: string; ambient?: boolean };
+      if (x.subtype === 'init') {
+        // 넣은 메시지의 차례가 따로 시작됐다 → 먼저 끝난 알림 차례의 답은 따로 전한다
+        if (absorb && cur) { clearTimeout(absorb); absorb = null; const t = (cur.result.text || lastText).trim(); if (t && t !== '-') spec.onAside?.(t); cur.result.text = ''; lastText = ''; cur.result.subtype = 'unknown'; }
+        if (waiting) { waiting = false; setPhase(agentId, 'model'); }
+        if (!cur) wake();
+      } else if (x.subtype === 'task_started' && x.task_id) {
+        if (x.tool_use_id) taskUse.set(x.task_id, x.tool_use_id);
+        if (tasks.has(x.task_id)) syncBg(store, agentId, bg);
+      } else if (x.subtype === 'task_notification') {
+        if (!cur && !x.ambient && x.status !== 'stopped' && x.task_id && !quietIds.has(x.task_id)) { wakeSoon = true; armIdle(); }
+      } else if (x.subtype === 'background_tasks_changed') {
+        const now = (x.tasks ?? []).filter((t) => t && !t.ambient);
+        const had = tasks.size;
+        for (const id of [...tasks.keys()]) if (!now.some((t) => t.task_id === id)) tasks.delete(id);
+        for (const t of now) tasks.set(t.task_id, { id: t.task_id, description: t.description ?? '', command: null, since: tasks.get(t.task_id)?.since ?? new Date().toISOString() });
+        if (had || tasks.size) syncBg(store, agentId, bg);
+        if (waiting) setPhase(agentId, 'background', null, tasks.size || null);
+        if (!tasks.size && had) {
+          armIdle();
+          // 기다리던 작업이 알림 없이 사라졌으면(밖에서 꺼짐 등) 멈춰 있지 않게 이어 가게 한다
+          if (nudge) clearTimeout(nudge);
+          nudge = setTimeout(() => { nudge = null; if (waiting && !tasks.size && !ended) say('[플랫폼] 뒤에서 돌던 작업이 모두 끝났거나 멈췄다. 결과를 확인하고 이어서 진행해라.'); }, 10_000);
+          nudge.unref?.();
+        }
+      }
+    };
+
+    const turn = () => cur; // 콜백에서 바뀌므로 읽을 때마다 새로 본다
+    const first = begin(spec, handle);
+    void (async () => {
+      try {
+        // 맥 앱: SDK 패키지에 실행 파일이 없으니 받아 둔 것을 쓴다(아직이면 받기가 끝날 때까지 이 턴만 기다림 · 화면·기록은 그대로)
+        if (!options.pathToClaudeCodeExecutable) {
+          const exe = await ensureBin('claude', () => store.updateAgent(agentId, { current_step: st('AI 실행 파일 내려받는 중') }));
+          if (exe) options.pathToClaudeCodeExecutable = exe;
+        }
+        // 입력을 열어 둔 채로 시작한다: 문자열 프롬프트면 SDK 가 첫 결과 뒤 입력을 닫아, 백그라운드 작업(run_in_background) 알림으로
+        // 이어진 차례에서 훅(권한 판단)이 답하지 못하고 Claude Code 가 모든 도구를 「The user doesn't want to take this action right now」로
+        // 거절했다(실측). 결과가 와도 백그라운드 작업이 남아 있으면 닫지 않고, 다 끝난 뒤의 결과(또는 멈춤·중단)에서 닫는다.
+        q = query({ prompt: input.iter, options });
+        handle.q = q;
+        for await (const m of q) {
+          if (m.type === 'system') onSystem(m);
+          if (!cur && m.type === 'assistant' && !m.parent_tool_use_id) wake();
+          const c = turn();
+          if (!c) continue;
+          const result = c.result;
+          if (m.type === 'assistant' && !m.parent_tool_use_id) {
+            for (const b of m.message.content) if (b.type === 'tool_use' && b.name === 'Bash') cmds.set(b.id, String((b.input as { command?: unknown }).command ?? ''));
+            if (isFinalAnswer(m)) { result.answered = true; setPhase(agentId, 'finishing'); armFinish(); }
+            else { result.answered = false; clearFinish(); }
+          } else if (m.type === 'user' && !m.parent_tool_use_id) { result.answered = false; clearFinish(); }
+          this.onMessage(m, spec, { toolOwner, agentTaskUse, subByType, subLabel, teamId, result, setLastText: (t) => { lastText = t; } });
+          if (result.sessionId) sessionId = result.sessionId;
+          if (m.type === 'result') {
+            clearFinish();
+            if (handle.interrupted || handle.pauseRequested || ac.signal.aborted) {
+              if (lingering()) { this.lives.set(agentId, live); settle(); } else void shut();
+            } else if (c.pushed && (m as { origin?: { kind?: string } }).origin?.kind === 'task-notification') {
+              // 넣은 메시지와 완료 알림이 겹쳤다: 메시지 차례가 따로 오면 기다리고, 안 오면 이 답에 합쳐진 것이다
+              absorb = setTimeout(() => { absorb = null; turnOver(); }, ABSORB_MS);
+            } else turnOver();
+          }
+        }
+      } catch (e) {
+        const c = turn();
+        if (c && !forcedFinish) {
+          c.result.error = e instanceof Error ? e.message : String(e);
+          c.result.subtype = handle.interrupted ? 'interrupted' : 'exception';
+          log.warn(`턴 예외 (${spec.agent.role_key}${teamId ? ' · ' + teamId : ''})`, c.result.error);
+        } else if (!c && !shutting) log.warn(`살려 둔 세션이 끊김 (${spec.agent.role_key})`, e instanceof Error ? e.message : String(e));
+      } finally {
+        ended = true;
+        input.close();
+        for (const t of [idleTimer, nudge]) if (t) clearTimeout(t);
+        tasks.clear();
+        syncBg(store, agentId, null);
+        if (this.lives.get(agentId) === live) this.lives.delete(agentId);
+        settle();
+        endedDone();
+      }
+    })();
+    return first;
   }
 
   private onMessage(m: SDKMessage, spec: TurnSpec, c: {

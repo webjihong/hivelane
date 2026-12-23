@@ -44,6 +44,7 @@ export class PoHub {
   /** 어느 총괄이든 일하는 중인가(서버 재시작 판단용) */
   get busy(): boolean { return [...this.agents.values()].some((a) => a.busy); }
   busyOf(orgId: string): boolean { return this.agents.get(orgId)?.busy ?? false; }
+  backgroundOf(orgId: string) { return this.agents.get(orgId)?.background() ?? []; }
   activityOf(orgId: string): PoActivity | null { return this.agents.get(orgId)?.activity() ?? null; }
 
   set terminals(t: TerminalManager | null) { this.term = t; for (const a of this.agents.values()) a.terminals = t; }

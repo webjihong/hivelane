@@ -14,7 +14,7 @@ import { CLOSABLE, TeamCleanButton } from './GitClean.tsx';
 import { FinishTeamButton, ReopenButton } from './Reopen.tsx';
 import { t, tn } from './i18n.ts';
 import { Cost, RichText, hhmm, money, whoLabel } from './ui.tsx';
-import { dockStyle, TeamDock } from './Dock.tsx';
+import { dockStyle, TeamBackground, TeamDock } from './Dock.tsx';
 
 type Msg = TeamDetail['messages'][number];
 
@@ -159,6 +159,7 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
         </div>
         <NewBelow show={sb.newBelow} onClick={sb.jump} />
         </div>
+        <TeamBackground id={tm.id} tasks={tm.background} />
         {tm.state === 'running' && <TeamDock note={tm.busy_note} phase={tm.busy_phase} approvals={(snap.mcpApprovals ?? []).filter((x) => x.team_id === tm.id)} />}
         {asking && (
           <div className={`tc-ask${approval ? ' approval' : ''}`}>
