@@ -7,6 +7,7 @@ import { ChatInput } from './ChatInput.tsx';
 import { PrRow } from './Prs.tsx';
 import { WaitLines } from './Progress.tsx';
 import { onWait } from './chan.ts';
+import { MembersEditor } from './Members.tsx';
 import { act, api, clock, debounce, go, onLive, openAgent, refreshState, toast, useBox } from './store.ts';
 import { t } from './i18n.ts';
 import { WORK_TYPE_LABEL } from '../../shared/roles.ts';
@@ -304,6 +305,11 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
       )}
 
       <Agents tm={tm} former={detail?.former} />
+      {!standing && !finished && !remote && !!tm.members?.length && (
+        <details className="panel" open={!!tm.members_pending}><summary><b>{t('구성 바꾸기')}</b> {tm.members_pending && <span className="chip">{t('구성 변경 예약됨')}</span>}</summary>
+          <MembersEditor key={JSON.stringify(tm.members)} tm={tm} snap={snap} />
+        </details>
+      )}
 
       <div className="team-grid">
         <div className="stack">

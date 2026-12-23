@@ -4,7 +4,7 @@ import type { MemberPick, StateSnapshot, TeamView } from '../../shared/types.ts'
 import { t } from './i18n.ts';
 import { act, api, refreshState } from './store.ts';
 
-/** 설정 › 직속 팀 › 수정: 구성(역할·인원) 바꾸기 — 대화·작업 폴더를 이어 간다(템플릿 변경과 다름) */
+/** 설정 › 직속 팀 › 수정 · 업무 팀 상세: 구성(역할·인원) 바꾸기 — 대화·작업 폴더를 이어 간다(템플릿 변경과 다름) */
 export function MembersEditor({ tm, snap }: { tm: TeamView; snap: StateSnapshot }) {
   const cur = tm.members ?? [];
   const catalog = snap.roleCatalog ?? [];
@@ -24,18 +24,20 @@ export function MembersEditor({ tm, snap }: { tm: TeamView; snap: StateSnapshot 
   const dirty = !('error' in plan) && planChanges(plan);
   const working = tm.state === 'running' || tm.state === 'reviving';
   const pending = tm.members_pending;
+  const task = tm.lifetime === 'task';
+  const url = `/api/${task ? 'teams' : 'standing'}/${encodeURIComponent(tm.id)}/members`;
   const save = async () => {
     setBusy(true);
-    const r = await act(() => api<{ status: string }>(`/api/standing/${encodeURIComponent(tm.id)}/members`, 'PUT', { members: body }), working ? t('구성 변경을 예약했습니다') : t('구성을 바꿨습니다'));
+    const r = await act(() => api<{ status: string }>(url, 'PUT', { members: body }), working ? t('구성 변경을 예약했습니다') : t('구성을 바꿨습니다'));
     setBusy(false);
     if (r !== undefined) await refreshState();
   };
-  const cancel = async () => { const r = await act(() => api(`/api/standing/${encodeURIComponent(tm.id)}/members`, 'DELETE'), t('예약을 취소했습니다')); if (r !== undefined) await refreshState(); };
+  const cancel = async () => { const r = await act(() => api(url, 'DELETE'), t('예약을 취소했습니다')); if (r !== undefined) await refreshState(); };
   const names = (l: { name: string }[]) => l.map((r) => r.name).join(', ');
   return (
     <div className="wide mb-box">
       <div><b>{t('팀 구성')}</b> <span className="muted small">{t('지금 {n}명 · 상한 {max}명(PM 포함) · 바꿔도 PM 대화·작업 폴더·브랜치와 남는 팀원의 대화는 이어집니다', { n: cur.length, max })}</span></div>
-      {pending && <div className="task-note warn" role="status">{t('예약됨 · 이번 일이 끝나고 대기로 돌아가면 바꿉니다')}: {pending.picks.map((p) => `${nameOf(p.role)}×${p.count ?? 1}`).join(' + ')} <button className="btn" type="button" onClick={() => void cancel()}>{t('예약 취소')}</button></div>}
+      {pending && <div className="task-note warn" role="status">{task ? t('예약됨 · PM 의 지금 턴이 끝나면 바꾸고 이어서 일합니다') : t('예약됨 · 이번 일이 끝나고 대기로 돌아가면 바꿉니다')}: {pending.picks.map((p) => `${nameOf(p.role)}×${p.count ?? 1}`).join(' + ')} <button className="btn" type="button" onClick={() => void cancel()}>{t('예약 취소')}</button></div>}
       {picks.map((p, i) => (
         <div key={i} className="mb-row">
           <b>{nameOf(p.role)}</b>
@@ -66,7 +68,7 @@ export function MembersEditor({ tm, snap }: { tm: TeamView; snap: StateSnapshot 
       <div className="row">
         <button className="btn primary" type="button" disabled={busy || !dirty || !!err} onClick={() => void save()}>{working ? t('구성 바꾸기 예약') : t('구성 바꾸기')}</button>
         {dirty && <button className="btn" type="button" onClick={() => setPicks(picksExact(cur))}>{t('되돌리기@구성')}</button>}
-        {working && <span className="muted small">{t('일하는 중이라 이번 일이 끝나면 바뀝니다')}</span>}
+        {working && <span className="muted small">{task ? t('일하는 중이라 PM 의 지금 턴이 끝나면 바뀝니다') : t('일하는 중이라 이번 일이 끝나면 바뀝니다')}</span>}
       </div>
     </div>
   );

@@ -103,6 +103,7 @@ ${team}${noteOf(opts.roles.find((r) => r.key === 'pm'))}
 ## 규칙
 - ${write ? '위 기준의 작은 일만 직접 고치고, 큰 일은 팀원에게 맡긴다.' : '직접 코드를 고치지 않는다. 읽기·검색으로 상황을 파악하고 팀원에게 맡긴다.'} 맡길 팀원에게도 필요한 도구가 없으면 임시 권한을 요청해 직접 실행한다.
 - 필요한 도구(Bash·파일 수정·웹 조회 등)가 이 팀에 없어 일이 막히면 실패로 보고하지 않는다. mcp__hivelane__request_tools(tools, reason) 로 사람에게 임시 권한을 요청하고 턴을 끝낸다. 승인되면 다음 메시지부터 팀 전체(PM 포함)가 그 도구를 쓸 수 있다.
+- 지금 인원으로 모자라면(필요한 역할이 없거나 따로 할 수 있는 큰 갈래가 남음) mcp__hivelane__request_expand(reason, members=더한 뒤 전체 구성)로 총괄에게 요청하고 하던 일을 계속한다.
 - 사용자가 중간에 보낸 지시는 「사용자 직접 지시」로 들어온다. 할 일 목록에 반영하고 따른다.${COMMON}${gitRule(opts.project)}${memoryHint(opts.project)}${costRule()}${answerLang()}`;
 }
 
@@ -151,7 +152,7 @@ ${projects.map((p) => `- ${p.name} (id: ${p.id}) ${p.path} · 기준 ${p.base_re
 - 예외(그대로): 위험 영역(운영·결제·DB 마이그레이션·인프라·보안)은 종류와 무관하게 검증 역할 필수(1인 금지) — 종류만 주면 PM+개발+QA 로 잡힌다. 결제 테이블처럼 DB 가 걸리면 members 에 DB 검토를 더한다.
 - 종류 판단을 돕는 보조 기준: 고칠 위치가 분명하고 사람이 정할 것이 없으면 수정(ui·simple·modify) 쪽, 여러 모듈·설계 결정·새 화면·새 API 가 필요하면 major·new 쪽.
 - members 를 비우면 종류의 기본 구성이 된다. 직접 고를 때 종류와 크게 어긋나면(new 인데 1명 · modify 인데 여러 명) reason 이 없으면 거절된다.
-- 1인 팀이 일하다 일이 커지면 팀이 request_expand 로 확장을 요청한다(총괄 사건). 그때 expand_team 으로 같은 팀에 PM·QA 등을 더한다(지금까지 작업·맥락은 그 팀 세션이 PM 이 되어 이어 간다).
+- 1인 팀이 일하다 일이 커지면 팀이 request_expand 로 확장을 요청한다(총괄 사건). 그때 expand_team 으로 같은 팀에 PM·QA 등을 더한다(지금까지 작업·맥락은 그 팀 세션이 PM 이 되어 이어 간다). 이미 여러 명인 팀도 인원을 더할 수 있고, 빼거나 바꿀 때는 update_team_members 를 쓴다(새 팀을 만들지 않는다).
 - 예시:
   - 버튼 문구·색 바꾸기 → work_type="ui"
   - 체크리스트 항목 하나 빼기 → work_type="modify"

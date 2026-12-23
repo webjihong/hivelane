@@ -774,7 +774,7 @@ export class Store {
       revived_count: t.revived_count, standing_brief: t.standing_brief, check_command: t.check_command, check_interval_sec: t.check_interval_sec,
       last_check_at: t.last_check_at, last_check_ok: t.last_check_ok == null ? null : !!t.last_check_ok, readable_team_ids: parseJson<string[]>(t.readable_team_ids, []), agents,
       template_id: t.lifetime === 'standing' ? this.getKv<string | null>(`standing_tpl:${t.id}`, null) : task?.template_id ?? null,
-      ...(t.lifetime === 'standing' ? {
+      ...(t.lifetime === 'standing' || !['done', 'failed', 'archived'].includes(t.state) ? {
         members: this.getKv<TemplateRole[]>(`roles:${t.id}`, []).map(({ prompt: _p, ...r }) => r),
         members_pending: this.getKv<{ picks: MemberPick[]; by: string; at: string } | null>(`members_req:${t.id}`, null),
       } : {}),

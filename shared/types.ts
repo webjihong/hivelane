@@ -281,7 +281,7 @@ export interface TeamView {
   /** 팀을 만든 템플릿(직속 팀은 kv standing_tpl:팀id · 업무 팀은 업무의 템플릿 · 모르면 null) */
   template_id: string | null;
   agents: AgentView[];
-  /** 직속 팀만: 지금 구성(프롬프트 뺌) · 예약된 구성 변경(일하는 중이라 다음 대기 때 적용) */
+  /** 지금 구성(프롬프트 뺌 · 끝난 업무 팀은 없음) · 예약된 구성 변경(직속 팀은 다음 대기 때, 업무 팀은 지금 턴이 끝나면) */
   members?: TemplateRole[];
   members_pending?: { picks: MemberPick[]; by: string; at: string } | null;
   busy_note: string | null;

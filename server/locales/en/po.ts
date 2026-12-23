@@ -58,4 +58,5 @@ export default {
   '「{name}」 팀을 넓히자고 제안합니다: {reason}': 'Proposing to expand the "{name}" team: {reason}',
   '총괄 복귀 이유: {reason}': 'Reopened by the Lead: {reason}',
   '「{name}」 업무팀 복귀(총괄) · {reason}': '"{name}" reopened as a task team (Lead) · {reason}',
+  '구성 변경 이유: {reason}': 'Reason for composition change: {reason}',
 } as Record<string, string>;

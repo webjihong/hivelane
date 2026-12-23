@@ -23,4 +23,6 @@ export default {
   '되돌리기@구성': 'Reset',
   '일하는 중이라 이번 일이 끝나면 바뀝니다': 'The team is working; the change applies when it finishes',
   '구성에서 빠진 팀원 {n}명': '{n} former members',
+  '예약됨 · PM 의 지금 턴이 끝나면 바꾸고 이어서 일합니다': 'Scheduled · applied when the PM’s current turn ends, then work continues',
+  '일하는 중이라 PM 의 지금 턴이 끝나면 바뀝니다': 'The team is working; the change applies when the PM’s current turn ends',
 };

@@ -18,7 +18,7 @@ export interface TeamTools {
   requestTools(tools: string[], reason: string): string;
   report(status: 'done' | 'failed', summary: string): string;
   readTeamRecords(teamId: string, query: string): string;
-  /** 1인 팀이 일이 커졌을 때 총괄에게 팀 확장(PM·QA 등)을 요청 — 1인 팀만 */
+  /** 일이 커졌을 때 총괄에게 팀 확장을 요청(1인 팀 → PM·QA 등 · 여러 명인 팀 → 인원 더하기) */
   requestExpand?(reason: string, members: { role: string; count?: number }[]): string;
   /** 다른 팀의 완료·PR 병합을 기다린다(사람을 부르지 않음 · 풀리면 플랫폼이 이어서 깨움) */
   waitForTeam?(a: { team?: string; until?: 'done' | 'pr_merged'; pr?: number; reason?: string; cancel?: boolean }): string;
@@ -64,7 +64,7 @@ export function imageMcpServer(gen: (req: ImageRequest) => Promise<string>) {
 export const EXPAND_TOOL_DESC = '일이 생각보다 커졌을 때(새 기능 규모·여러 영역·설계 결정 필요·검증이 따로 필요) 총괄에게 팀 확장을 요청한다. 승인되면 같은 팀·같은 작업 폴더에 PM·QA 등이 붙고, 지금까지의 작업과 맥락은 PM(지금 이 세션)이 이어받는다. 호출한 뒤 지금 단계를 정리하고 턴을 끝내라.';
 
 /** PM 세션에 붙이는 인프로세스 MCP 서버(이름 hivelane). */
-export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: string; name: string }[]; readableTeams: boolean; approval?: boolean; image?: boolean; solo?: boolean }) {
+export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: string; name: string }[]; readableTeams: boolean; approval?: boolean; image?: boolean }) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- SDK 가 도구 배열을 any 스키마로 받는다
   const tools: SdkMcpToolDefinition<any>[] = [
     T('set_plan', '할 일 목록(완료 기준 포함)과 단계별 AI 예상 분을 정한다. 기존 목록을 바꾼다. 모든 단계에 AI 예상 분이 있어야 한다(est_min 또는 할 일 글의 「~N분」, 없으면 거절). 예상은 사람 작업일이 아니라 AI 가 실제로 일하는 분이다.', {
@@ -106,10 +106,10 @@ export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: stri
     tools.push(T('read_team_records', '허용된 다른 팀의 최근 기록(요약·바뀐 파일·대화)을 읽는다.', { team_id: z.string(), query: z.string().default('') }, async (a) => text(impl.readTeamRecords(a.team_id, a.query))));
   }
   if (opts.image && impl.imageGenerate) tools.push(imageTool((req) => impl.imageGenerate!(req, 'PM')));
-  if (opts.solo && impl.requestExpand) {
+  if (impl.requestExpand) {
     tools.push(T('request_expand', EXPAND_TOOL_DESC, {
       reason: z.string().min(5).max(2000).describe('왜 커졌는지(무엇을 알게 됐는지)와 지금까지 한 일'),
-      members: z.array(z.object({ role: z.string().min(1).max(40), count: z.number().int().min(1).max(5).optional() })).max(8).default([]).describe('제안 구성(역할 키, 예: [{role:"pm"},{role:"dev"},{role:"qa"}]). 비우면 PM+개발+QA'),
+      members: z.array(z.object({ role: z.string().min(1).max(40), count: z.number().int().min(1).max(5).optional() })).max(8).default([]).describe('제안 구성(역할 키, 예: [{role:"pm"},{role:"dev"},{role:"qa"}]). 1인 팀이 비우면 PM+개발+QA, 여러 명인 팀은 더한 뒤의 전체 구성을 적는다'),
     }, async (a) => text(impl.requestExpand!(a.reason, a.members))));
   }
   return createSdkMcpServer({ name: 'hivelane', version: VERSION, tools });
@@ -117,12 +117,11 @@ export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: stri
 
 export const IMAGE_TOOL_NAME = 'mcp__hivelane__image_generate';
 
-export function teamToolNames(sessionRoles: boolean, readable: boolean, approval = false, image = false, solo = false): string[] {
-  const n = ['set_plan', 'report_progress', 'check_item', 'set_stage', 'ask_human', 'request_tools', 'report', 'wait_for_team'];
+export function teamToolNames(sessionRoles: boolean, readable: boolean, approval = false, image = false): string[] {
+  const n = ['set_plan', 'report_progress', 'check_item', 'set_stage', 'ask_human', 'request_tools', 'report', 'wait_for_team', 'request_expand'];
   if (sessionRoles) n.push('delegate');
   if (readable) n.push('read_team_records');
   if (approval) n.push('request_approval');
   if (image) n.push('image_generate');
-  if (solo) n.push('request_expand');
   return n.map((x) => `mcp__hivelane__${x}`);
 }

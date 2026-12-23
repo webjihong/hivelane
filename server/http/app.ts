@@ -445,7 +445,7 @@ export function createApp(d: AppDeps): Hono<Env> {
     // 확장 카드를 거절하면 팀에 알려 지금 구성으로 계속하게 한다
     if (p?.expand_team_id && p.status === 'pending') {
       store.setKv(`expand_req:${p.expand_team_id}`, null);
-      try { orch.message(p.expand_team_id, '[플랫폼] 사용자가 팀 확장을 거절했다. 지금 구성(1인)으로 계속해라.', 'po', 'instruction'); } catch { /* 끝난 팀 */ }
+      try { orch.message(p.expand_team_id, '[플랫폼] 사용자가 팀 확장을 거절했다. 지금 구성으로 계속해라.', 'po', 'instruction'); } catch { /* 끝난 팀 */ }
     }
     return c.json({ ok: true });
   });
@@ -499,6 +499,8 @@ export function createApp(d: AppDeps): Hono<Env> {
   });
   // 구성 바꾸기: 바꾼 뒤의 전체 구성. 대화·작업 폴더 유지(템플릿 변경과 다름) · 일하는 중이면 예약
   const membersZ = z.object({ members: z.array(z.object({ role: z.string().min(1).max(40), count: z.number().int().min(1).max(5).optional(), note: z.string().max(2000).optional() }).strict()).min(1).max(MEMBER_LIMIT_MAX) }).strict();
+  app.put('/api/teams/:id/members', async (c) => { localOnly(c); const b = await body(c, membersZ); const r = orch.setMembers(team(c.req.param('id')).id, b.members, '사용자'); return c.json({ status: r.status }); });
+  app.delete('/api/teams/:id/members', (c) => { localOnly(c); return c.json({ ok: orch.cancelMembers(team(c.req.param('id')).id, '사용자') }); });
   app.put('/api/standing/:id/members', async (c) => { localOnly(c); const b = await body(c, membersZ); const r = orch.setMembers(team(c.req.param('id')).id, b.members, '사용자'); return c.json({ status: r.status }); });
   app.delete('/api/standing/:id/members', (c) => { localOnly(c); return c.json({ ok: orch.cancelMembers(team(c.req.param('id')).id, '사용자') }); });
   app.patch('/api/standing/:id', async (c) => { localOnly(c); const b = await body(c, standingPatchZ); await orch.updateStanding(c.req.param('id'), b, '사용자'); return c.json({ ok: true }); });

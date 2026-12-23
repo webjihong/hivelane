@@ -212,3 +212,69 @@ describe('직속 팀 구성 바꾸기', () => {
     expect(renderToString(createElement(MembersEditor, { tm: { ...tm, members: undefined }, snap }))).toBe('');
   });
 });
+
+describe('업무 팀 구성 바꾸기', () => {
+  const T1: MemberPick[] = [{ role: 'pm' }, { role: 'dev' }, { role: 'qa' }];
+  const T2: MemberPick[] = [{ role: 'pm' }, { role: 'dev', count: 2 }, { role: 'qa' }];
+  /** 업무 팀 하나를 만들어 돌린다. 턴마다 gate 를 기다리고, n 번째 턴에서 report 한다 */
+  function task(instruction = '주문 화면을 고친다', reportAt = 99) {
+    const e = setup();
+    const a = assemble(e.store, T1); if ('error' in a) throw new Error(a.error);
+    const p = e.store.insertProposal({ project_id: e.store.listProjects()[0]!.id, title: '업무', instruction, brief: instruction, template_id: null, roles: a.roles, priority: 'normal', budget_usd: null, note: '' });
+    const id = e.orch.createFromProposal(p.id).id;
+    const run = e.runner.runTurn.bind(e.runner);
+    let n = 0;
+    e.runner.runTurn = async (spec, h) => { const r = await run(spec, h); if (++n >= reportAt) (spec.toolsImpl as unknown as { report(s: string, t: string): string }).report('done', '다 했다'); return r; };
+    const keys = () => e.store.teamAgents(id).map((x) => x.role_key).sort();
+    const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await sleep(10); };
+    return { ...e, id, keys, until };
+  }
+
+  it('일하는 중 예약 → 지금 턴이 끝나면 적용하고 새 구성으로 이어서: id·PM 대화·작업 폴더·브랜치·남는 팀원 유지', async () => {
+    const e = task('주문 화면을 고친다', 2);
+    const free = e.hold();
+    void e.orch.start(e.id);
+    await e.until(() => e.specs.length === 1);
+    const dev = e.store.agentByRole(e.id, 'dev')!; e.store.updateAgent(dev.id, { session_id: 'dev-s' });
+    const t0 = e.store.getTeam(e.id)!;
+    expect(e.orch.setMembers(e.id, T2).status).toBe('queued');
+    expect(e.keys()).toEqual(['dev', 'pm', 'qa']);
+    expect(e.store.teamView(e.store.getTeam(e.id)!)).toMatchObject({ members_pending: { picks: T2 } });
+    free(); await e.orch.idle();
+    expect(e.keys()).toEqual(['dev', 'dev2', 'pm', 'qa']);
+    expect(e.specs).toHaveLength(2); // 예약 알림 때문에 헛도는 턴이 없다
+    expect(e.specs[1]).toMatchObject({ resume: 'pm-s', subs: ['dev', 'dev2', 'qa'] });
+    expect(e.specs[1]!.prompt).toContain('팀 구성이 바뀌었다');
+    expect(e.store.getTeam(e.id)).toMatchObject({ id: t0.id, worktree_path: t0.worktree_path, branch: t0.branch, base_sha: t0.base_sha });
+    expect(e.store.agentByRole(e.id, 'dev')).toMatchObject({ id: dev.id, session_id: 'dev-s' });
+  });
+
+  it('쉬는 팀은 바로 · 재시작에도 예약 유지 · 끝난 팀과 위험 영역 검증 역할 제거는 거절', async () => {
+    const e = task('결제 금액 계산을 고친다');
+    expect(e.orch.setMembers(e.id, T2).status).toBe('applied');
+    expect(() => e.orch.setMembers(e.id, [{ role: 'pm' }, { role: 'dev' }])).toThrow('검증 역할');
+    e.store.updateTeam(e.id, { state: 'running' });
+    expect(e.orch.setMembers(e.id, T1).status).toBe('queued');
+    const o2 = e.make(); o2.recover();
+    expect(e.keys()).toEqual(['dev', 'pm', 'qa']);
+    e.store.updateTeam(e.id, { state: 'done' });
+    expect(() => o2.setMembers(e.id, T2)).toThrow('끝난 팀');
+    expect(e.store.teamView(e.store.getTeam(e.id)!).members).toBeUndefined();
+  });
+
+  it('총괄 도구: 사용자 턴에서만 · 총괄 판단만으로 검증 역할을 모두 빼지 못함 · 여러 명인 팀 확장', () => {
+    const e = task();
+    const po = new PoAgent({ cfg: e.cfg, store: e.store, runner: e.runner, orch: e.orch, search: new Search(e.store), notifier: e.notifier });
+    const tools = (po as unknown as { tools(): ReturnType<PoAgent['tools']> }).tools();
+    expect(tools.updateMembers(e.id, T2)).toContain('거절');
+    const org = e.store.getTeam(e.id)!.org_id ?? 'o-default';
+    e.store.updateOrg(org, { po_permits: true });
+    expect(tools.updateMembers(e.id, [{ role: 'pm' }, { role: 'dev' }])).toContain('검증 역할을 모두 빼는');
+    (po as unknown as { userTurn: boolean }).userTurn = true;
+    expect(tools.updateMembers(e.id, T2)).toContain('구성을 바꿨다');
+    expect(e.keys()).toEqual(['dev', 'dev2', 'pm', 'qa']);
+    e.store.updateTeam(e.id, { state: 'running' });
+    expect(tools.updateMembers(e.id, T1)).toContain('PM 의 지금 턴이 끝나는 대로');
+    expect(tools.updateMembers(e.id, undefined, true)).toContain('취소했다');
+  });
+});

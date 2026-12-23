@@ -26,7 +26,7 @@ import { archiveForCleanup } from '../projects/cleanwatch.ts';
 import { readPatch } from '../projects/archive.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG, pickTemplate, sizeOf } from '../store.ts';
 import { assemble, checkTeam, compositionStats, listRoles, maxMembers, riskAreas, workTypeStats } from '../teams/roles.ts';
-import { compositionLabel, defaultPicks, picksExact, typeMismatch, WORK_TYPE_LABEL, type WorkType } from '../../shared/roles.ts';
+import { compositionLabel, defaultPicks, isVerify, picksExact, typeMismatch, WORK_TYPE_LABEL, type WorkType } from '../../shared/roles.ts';
 import { poPermitsOn } from '../teams/superPerm.ts';
 import { linkProposal, linkTeam, unlinkTeam, type XorgLink } from '../xorg.ts';
 import { clearFallback, leadNotify } from '../notify/route.ts';
@@ -86,6 +86,8 @@ export interface PoTools {
   gitCleanup(p: { project: string; ids: string[]; discard_changes?: boolean; reason: string }): Promise<string>;
   /** 팀이 다른 팀의 완료·PR 병합을 기다리게 한다 / 기다림 취소 */
   waitForTeam(teamId: string, w: { on?: string; until?: WaitCond; pr?: number; note?: string }): string; cancelWait(teamId: string, waitId?: string): string;
+  /** 만든 뒤 팀원 더하기·빼기(직속·업무 팀) */
+  updateMembers(teamId: string, members: MemberPick[] | undefined, cancel?: boolean, reason?: string): string;
   finishTeam(teamId: string): string; setFinishCondition(teamId: string, condition: string, quote: string): string;
   sendToTeam(teamId: string, msg: string, as?: 'answer' | 'instruction' | 'reopen'): Promise<string> | string;
   /** 끝난 업무 팀(작업종료·실패)을 다시 살린다(화면 「업무팀으로 복귀」와 같은 경로) · message 가 있으면 바로 새 지시 */
@@ -282,7 +284,7 @@ export class PoAgent {
         if (e.type === 'super_expired') return `[사건] 슈퍼 권한이 기한(${String(p.until ?? '').slice(0, 16)} UTC)이 지나 꺼졌다. ${p.permits ? '「총괄이 권한 요청 판단」은 조직 설정으로 켜져 있어 팀 권한 요청은 계속 너에게 온다(돈·위험은 사람).' : '슈퍼 권한으로 함께 켜져 있던 「총괄이 권한 요청 판단」도 꺼졌다 → 이제 팀 권한 요청은 사람에게 간다.'}\n→ 사용자에게 한 줄로 알리고, 일하는 팀이 권한 때문에 멈출 수 있으면 「설정 › 조직에서 슈퍼 권한을 다시 켤지」 묻는다(네가 켜지 않는다).`;
         if (e.type === 'expand_request') {
           const ms = (p.members as { role: string; count?: number }[] | undefined) ?? [];
-          return `[사건] 팀 확장 요청(1인 팀이 일이 커졌다고 판단) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})\n이유: ${String(p.reason ?? '')}\n제안 구성: ${ms.length ? ms.map((m) => `${m.role}${m.count && m.count > 1 ? `×${m.count}` : ''}`).join(', ') : '(없음 → PM+개발+QA)'}\n→ 이유가 맞으면(새 기능 규모·여러 영역·설계 결정·검증이 따로 필요) expand_team(근거 필수). 조직이 「총괄이 권한 요청 판단」을 켰으면 바로 넓혀지고, 아니면 사용자에게 확장 카드가 간다. 1인으로 충분하면 send_to_team(as: instruction)으로 이유와 함께 「지금 구성으로 계속」을 전한다.`;
+          return `[사건] 팀 확장 요청(팀이 일이 커졌다고 판단) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})\n이유: ${String(p.reason ?? '')}\n제안 구성: ${ms.length ? ms.map((m) => `${m.role}${m.count && m.count > 1 ? `×${m.count}` : ''}`).join(', ') : '(없음 → PM+개발+QA)'}\n→ 이유가 맞으면(새 기능 규모·여러 영역·설계 결정·검증이 따로 필요) expand_team(근거 필수). 조직이 「총괄이 권한 요청 판단」을 켰으면 바로 넓혀지고, 아니면 사용자에게 확장 카드가 간다. 지금 구성으로 충분하면 send_to_team(as: instruction)으로 이유와 함께 「지금 구성으로 계속」을 전한다.`;
         }
         if (e.type === 'dep_failed') return `[사건] 선행 조건 막힘 · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) 가 기다리던 「${String(p.what ?? '')}」 이(가) 풀릴 수 없게 됐다\n이유: ${String(p.why ?? '')}${p.on ? `\n선행 팀: ${String(p.on_name ?? '')} (${String(p.on)})` : ''}${p.note ? `\n기다린 이유: ${String(p.note)}` : ''}\n기다림 id: ${String(p.wait_id ?? '')}\n→ 팀은 계속 기다린다. 하나를 고른다: 선행 팀을 다시 살리기(reopen_team · 다시 완료되면 저절로 풀림) / 다른 팀·PR 을 기다리게 바꾸기(cancel_wait 뒤 wait_for_team) / 기다리지 않고 진행(cancel_wait) / 기다리던 팀도 정리. 네 판단으로 정할 수 없으면 사용자에게 짧게 묻는다.`;
         if (e.type === 'hours_start') {
@@ -491,6 +493,21 @@ ${recent.map((t) => `- ${t.id} ${t.name} · ${t.state} · ${t.finished_at ?? ''}
 ${chat}
 
 `;
+  }
+
+  /** 구성 바꾸기 실행 + 무엇이 바뀌는지 글(직속·업무 팀 공용) */
+  private applyMembers(teamId: string, members: MemberPick[]): string {
+    const { store, orch } = this.deps;
+    const t = store.getTeam(teamId)!;
+    const { status, plan } = orch.setMembers(teamId, members, '총괄');
+    if (status === 'same') return `이미 그 구성이다: ${memberText(plan.roles)}`;
+    const names = (l: TemplateRole[]) => l.map((r) => `${r.name}(${r.key})`).join(', ') || '없음';
+    const diff = `추가: ${names(plan.added)}\n제거: ${names(plan.removed)}\n유지: ${names(plan.kept)}${plan.changed.length ? `\n덧붙임·역할 바뀜: ${plan.changed.join(', ')}` : ''}\n바꾼 뒤 구성: ${memberText(plan.roles)}`;
+    if (status === 'applied') this.chat({ role: 'event', tone: 'info', team_id: teamId, body: st('「{name}」 팀 구성 변경 · {roles}', { name: t.name, roles: compositionLabel(plan.roles) }) });
+    if (status === 'queued') return t.lifetime === 'task'
+      ? `예약했다: 팀이 일하는 중이라 PM 의 지금 턴이 끝나는 대로 바꾸고 이어서 일한다(취소: update_team_members 에 cancel: true).\n${diff}`
+      : `예약했다: 팀이 일하는 중이라 이번 일을 마치고 대기로 돌아가면 바꾼다(취소: update_standing_team 에 cancel_members: true).\n${diff}`;
+    return `구성을 바꿨다. 같은 팀·PM 대화·작업 폴더·브랜치 그대로이고, PM 에게는 다음 ${t.lifetime === 'task' ? '턴' : '지시'} 때 알린다.\n${diff}`;
   }
 
   tools(): PoTools {
@@ -710,7 +727,7 @@ ${chat}
           if (members && cancel_members) return '거절: members 와 cancel_members 는 함께 쓰지 않는다.';
           if (project !== undefined || p.template_id) return '거절: 구성(members)과 프로젝트·템플릿은 따로 바꾼다. 구성만 바꾸면 대화·작업 폴더가 이어지고, 프로젝트·템플릿을 바꾸면 대화가 새로 시작된다.';
           if (!this.userTurn && !poPermitsOn(store, org)) return '거절: 팀 구성은 사용자가 이번 대화에서 바꾸라고 했을 때만 바꾼다(「총괄이 권한 요청 판단」을 켠 조직은 총괄 판단으로도 가능).';
-          if (members) { try { orch.planStanding(teamId, members); } catch (e) { return `거절: ${e instanceof Error ? e.message : String(e)}\n지금 구성: ${memberText(orch.rolesOf(teamId))}`; } }
+          if (members) { try { orch.planChange(teamId, members); } catch (e) { return `거절: ${e instanceof Error ? e.message : String(e)}\n지금 구성: ${memberText(orch.rolesOf(teamId))}`; } }
         }
         let pid: string | null | undefined;
         if (project !== undefined) {
@@ -721,16 +738,7 @@ ${chat}
         try {
           await orch.updateStanding(teamId, { ...rest, ...(pid !== undefined ? { project_id: pid } : {}), ...(p.check_command ? { check_interval_sec: p.check_interval_sec ?? t.check_interval_sec ?? 300 } : {}) }, '총괄');
           if (cancel_members) return `${others ? '다른 값은 바꿨다. ' : ''}${orch.cancelMembers(teamId, '총괄') ? '예약한 구성 변경을 취소했다' : '예약된 구성 변경이 없다'}. 지금 구성: ${memberText(orch.rolesOf(teamId))}`;
-          if (members) {
-            const { status, plan } = orch.setMembers(teamId, members, '총괄');
-            if (status === 'same') return `이미 그 구성이다: ${memberText(plan.roles)}`;
-            const names = (l: TemplateRole[]) => l.map((r) => `${r.name}(${r.key})`).join(', ') || '없음';
-            const diff = `추가: ${names(plan.added)}\n제거: ${names(plan.removed)}\n유지: ${names(plan.kept)}${plan.changed.length ? `\n덧붙임·역할 바뀜: ${plan.changed.join(', ')}` : ''}\n바꾼 뒤 구성: ${memberText(plan.roles)}`;
-            if (status === 'applied') this.chat({ role: 'event', tone: 'info', team_id: teamId, body: st('「{name}」 팀 구성 변경 · {roles}', { name: t.name, roles: compositionLabel(plan.roles) }) });
-            return status === 'queued'
-              ? `예약했다: 팀이 일하는 중이라 이번 일을 마치고 대기로 돌아가면 바꾼다(취소: update_standing_team 에 cancel_members: true).\n${diff}`
-              : `구성을 바꿨다. 같은 팀·PM 대화·작업 폴더·브랜치 그대로이고, PM 에게는 다음 지시 때 알린다.\n${diff}`;
-          }
+          if (members) return this.applyMembers(teamId, members);
         } catch (e) { return `거절: ${e instanceof Error ? e.message : String(e)}`; }
         return '바꿨다.';
       },
@@ -792,8 +800,10 @@ ${chat}
         const label = compositionLabel(roles);
         // 총괄 권한 판단(슈퍼 권한이면 함께 켜짐)이 켜진 조직: 바로 넓힌다(기록)
         if (poPermitsOn(store, org)) {
+          const multi = orch.rolesOf(teamId).some((r) => r.key !== 'pm');
           try { orch.expandTeam(teamId, members, '총괄', reason); } catch (e) { return `넓히지 않았다: ${e instanceof Error ? e.message : String(e)}`; }
           this.chat({ role: 'event', tone: 'info', body: st('팀 확장 · 「{name}」 → {roles} · {reason}', { name: t.name, roles: label, reason: truncate(reason, 200) }), team_id: teamId });
+          if (multi) return store.getKv(`members_req:${teamId}`, null) ? `예약했다(${label}). PM 의 지금 턴이 끝나는 대로 더하고 이어서 일한다.` : `팀을 넓혔다(${label}). 같은 PM 대화·작업 폴더로 이어서 일한다. 사용자에게 한 줄로 알린다.`;
           return `팀을 넓혔다(${label}). 지금 세션이 PM 이 되어 같은 작업 폴더에서 이어서 일한다. 사용자에게 한 줄로 알린다.`;
         }
         const c = store.getKv<{ work_type?: WorkType | null } | null>(`compose:${teamId}`, null);
@@ -801,6 +811,20 @@ ${chat}
         const pr = store.insertProposal({ org_id: org, project_id: t.project_id, title: t.name, instruction: task?.instruction ?? '', brief: task?.brief ?? t.standing_brief ?? '', template_id: null, roles, priority: t.priority, budget_usd: t.budget_usd, note: reason, size: null, reason, work_type: c?.work_type ?? null, expand_team_id: teamId });
         this.chat({ role: 'po', body: st('「{name}」 팀을 넓히자고 제안합니다: {reason}', { name: t.name, reason: truncate(reason, 300) }), proposal_id: pr.id, team_id: teamId });
         return `확장 카드 ${pr.id} 를 올렸다(${label}). 사용자가 승인하면 같은 팀에 더해진다.`;
+      },
+      updateMembers: (teamId, members, cancel, reason) => {
+        if (!this.own(teamId)) return store.getTeam(teamId) ? OTHER : '없는 팀이다.';
+        if (!this.userTurn && !poPermitsOn(store, org)) return '거절: 팀 구성은 사용자가 이번 대화에서 바꾸라고 했을 때만 바로 바꾼다(「총괄이 권한 요청 판단」을 켠 조직은 총괄 판단으로도 가능). 인원을 더하려면 expand_team 으로 확장 카드를 올린다.';
+        if (cancel) return `${orch.cancelMembers(teamId, '총괄') ? '예약한 구성 변경을 취소했다' : '예약된 구성 변경이 없다'}. 지금 구성: ${memberText(orch.rolesOf(teamId))}`;
+        if (!members?.length) return '거절: members 에 바꾼 뒤의 전체 구성을 적는다.';
+        try {
+          const cat = listRoles(store);
+          const plan = orch.planChange(teamId, members);
+          // 검증 역할은 총괄 판단만으로 빼지 않는다
+          if (!this.userTurn && orch.rolesOf(teamId).some((r) => isVerify(cat, r)) && !plan.roles.some((r) => isVerify(cat, r))) return '거절: 검증 역할을 모두 빼는 것은 사용자가 이번 대화에서 말했을 때만 한다.';
+          if (reason?.trim()) store.addDecision(teamId, 'agent', 'members', st('구성 변경 이유: {reason}', { reason: truncate(reason, 300) }));
+          return this.applyMembers(teamId, members);
+        } catch (e) { return `거절: ${e instanceof Error ? e.message : String(e)}\n지금 구성: ${memberText(orch.rolesOf(teamId))}`; }
       },
       waitForTeam: (teamId, w) => {
         if (!this.own(teamId)) return store.getTeam(teamId) ? OTHER : '없는 팀이다.';
@@ -896,7 +920,7 @@ ${chat}
 /** 지금 구성을 members 형식에 가깝게 — 총괄이 그대로 고쳐 다시 보낼 수 있게 */
 const memberText = (roles: TemplateRole[]) => `${picksExact(roles).map((p) => `${p.role}${(p.count ?? 1) > 1 ? `×${p.count}` : ''}${p.note ? `(덧붙임: ${truncate(p.note, 120)})` : ''}`).join(' + ')} (${roles.length}명)`;
 
-const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_roles', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'reopen_team', 'expand_team', 'wait_for_team', 'cancel_wait', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'terminal_run', 'watch', 'watch_cancel', 'forward_to_org', 'finish_team', 'set_finish_condition'].map((n) => `mcp__hivelane__${n}`);
+const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_roles', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'reopen_team', 'expand_team', 'update_team_members', 'wait_for_team', 'cancel_wait', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'terminal_run', 'watch', 'watch_cancel', 'forward_to_org', 'finish_team', 'set_finish_condition'].map((n) => `mcp__hivelane__${n}`);
 
 /** 총괄의 Bash 는 진단·조회용. 프로세스 종료·시스템 변경은 사람 몫. */
 /** 총괄은 어느 브랜치든 PR 만들기·병합·고치기·닫기를 할 수 있다. 저장소·릴리스 만들기·지우기는 계속 막는다 */
@@ -966,9 +990,12 @@ function poMcpServer(impl: PoTools) {
     T('reopen_team', '끝난 업무 팀(작업종료·실패)을 다시 살려 이어서 일을 시킨다 — 같은 PM 대화·작업 폴더(정리됐으면 브랜치·보관 패치로 복원). 같은 구성으로 새 팀을 만드는 것보다 먼저. 보관(정리)된 팀·직속 팀·다른 조직 팀은 안 됨. message 를 주면 바로 새 지시로 전한다', {
       team_id: z.string(), reason: z.string().min(3).max(500).describe('왜 다시 살리는지(대화에 한 줄로 보임)'), message: z.string().max(20000).optional().describe('바로 전할 새 지시'),
     }, async (a) => text(await impl.reopenTeam(a.team_id, a.reason, a.message))),
-    T('expand_team', '1인 팀(PM 없음)을 넓힌다: PM·QA 등을 같은 팀·같은 작업 폴더에 더하고, 지금 세션이 PM 이 되어 맥락을 잇는다. 「[사건] 팀 확장 요청」을 받았거나 1인 팀 일이 커졌을 때. 조직이 「총괄이 권한 요청 판단」을 켰으면 바로, 아니면 사용자 확장 카드. 근거 필수', {
-      team_id: z.string(), members: z.array(memberSchema).max(12).default([]).describe('더한 뒤 전체 구성 [{role,count}] — 비우면 PM+개발+QA. pm 은 자동 포함'), reason: z.string().min(5).max(1000).describe('왜 넓히는지(카드에 보임)'),
+    T('expand_team', '팀을 넓힌다. 1인 팀(PM 없음)이면 PM·QA 등을 같은 팀·같은 작업 폴더에 더하고 지금 세션이 PM 이 되어 맥락을 잇는다. 여러 명인 팀이면 인원만 더한다(일하는 중이면 PM 의 지금 턴이 끝난 뒤). 「[사건] 팀 확장 요청」을 받았거나 팀 일이 커졌을 때. 조직이 「총괄이 권한 요청 판단」을 켰으면 바로, 아니면 사용자 확장 카드. 근거 필수', {
+      team_id: z.string(), members: z.array(memberSchema).max(12).default([]).describe('더한 뒤 전체 구성 [{role,count}] — 1인 팀은 비우면 PM+개발+QA, 여러 명인 팀은 전체 구성을 적는다'), reason: z.string().min(5).max(1000).describe('왜 넓히는지(카드에 보임)'),
     }, async (a) => text(impl.expandTeam(a.team_id, a.members, a.reason))),
+    T('update_team_members', '만든 뒤 팀의 구성(역할·인원)을 바꾼다(업무·직속 팀). 같은 팀 id·PM 대화·작업 폴더·브랜치와 남는 팀원의 대화는 이어진다. 일하는 중이면 예약되어 업무 팀은 PM 의 지금 턴이 끝난 뒤, 직속 팀은 다음 대기 때 적용. 사용자가 이번 대화에서 바꾸라고 했거나 조직이 「총괄이 권한 요청 판단」을 켰을 때', {
+      team_id: z.string(), members: z.array(memberSchema).min(1).max(12).optional().describe('바꾼 뒤의 전체 구성(남길 사람까지 모두). 빠진 역할은 제거된다. 지금 구성은 get_task_status 로 본다'), cancel: z.boolean().optional().describe('예약된 변경 취소'), reason: z.string().max(500).optional(),
+    }, async (a) => text(impl.updateMembers(a.team_id, a.members, a.cancel, a.reason))),
     T('wait_for_team', '팀이 다른 팀의 완료 보고나 PR 병합을 기다리게 한다. 풀리면 그 팀에 결과를 알리고 자동으로 이어서 진행한다(사람 기다림·정체로 세지 않음). 서로 기다리게 되면(순환) 거절된다', {
       team_id: z.string().describe('기다릴 팀(뒤에 할 팀)'), on: z.string().optional().describe('먼저 끝나야 하는 팀 id 또는 이름. PR 번호만으로 기다리면 비운다'),
       until: z.enum(['done', 'pr_merged']).optional().describe('done 완료 보고(기본) · pr_merged PR 병합'), pr: z.number().int().min(1).optional().describe('PR 번호(없으면 그 팀이 만드는 PR)'), note: z.string().max(1000).optional().describe('왜 기다리는지·풀리면 이어서 할 일(팀에 그대로 전해짐)'),

@@ -160,4 +160,9 @@ export default {
   '「{title}」 팀 생성 · {what}': 'Team “{title}” created · {what}',
   '완료': 'done',
   '이유 없음': 'no reason given',
+  '끝난 팀의 구성은 바꿀 수 없습니다. 먼저 업무팀으로 복귀시키세요.': 'Members of a finished team cannot be changed. Reopen it first.',
+  '팀 구성 변경 예약({by}) · 지금 턴이 끝나면 {roles}': 'Composition change scheduled ({by}) · {roles} when the current turn ends',
+  '여러 명인 팀을 넓히려면 더한 뒤의 전체 구성을 적어야 합니다': 'To expand a team with several members, give the full composition after the change',
+  '넓히기는 더하기만 합니다. 빠지는 팀원: {names}. 빼려면 구성 바꾸기를 쓰세요.': 'Expanding only adds members. This would remove: {names}. Use change members to remove.',
+  '이미 그 구성입니다': 'Already that composition',
 } as Record<string, string>;

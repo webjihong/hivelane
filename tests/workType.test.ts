@@ -117,9 +117,9 @@ describe('도중 확장', () => {
     return { team, pm };
   }
 
-  it('1인 팀에만 request_expand 도구가 붙고, 1인 지시문에 쓰는 법이 있다', () => {
-    expect(teamToolNames(false, false, false, false, true)).toContain('mcp__hivelane__request_expand');
-    expect(teamToolNames(true, false)).not.toContain('mcp__hivelane__request_expand');
+  it('request_expand 는 1인·여러 명 모두 쓰고, 1인 지시문에 쓰는 법이 있다', () => {
+    expect(teamToolNames(false, false)).toContain('mcp__hivelane__request_expand');
+    expect(teamToolNames(true, false)).toContain('mcp__hivelane__request_expand');
     expect(pmPrompt({ roles: [{ key: 'pm', name: '개발', model: 'opus', mode: 'session', tools: 'pm', role: 'dev', cap: 'write' }], project: null, standing: false })).toContain('request_expand');
   });
 
@@ -150,10 +150,13 @@ describe('도중 확장', () => {
     expect(pm2.role_name).toBe('PM');
     expect(store.getProposal(card.id)!.status).toBe('approved');
     expect(store.teamView(store.getTeam(team.id)!).compose_reason).toContain('여러 영역에 걸침');
-    // 넘김: PM 에게 확장 알림이 간다 · 더는 1인 팀이 아니라 확장 요청 불가
+    // 넘김: PM 에게 확장 알림이 간다 · 이제 여러 명이라 전체 구성을 적어야 더 넓힌다
     expect(store.teamDetail(team.id)!.messages.some((m) => m.body.includes('팀이 확장됐다'))).toBe(true);
-    expect(teamTools(orch, team.id).requestExpand!('더', [])).toContain('이미 여러 명');
-    expect(() => orch.expandTeam(team.id, [], '사용자')).toThrow('1인 팀');
+    expect(teamTools(orch, team.id).requestExpand!('더', [])).toContain('전체 구성');
+    expect(() => orch.expandTeam(team.id, [], '사용자')).toThrow('전체 구성');
+    expect(orch.expandTeam(team.id, [{ role: 'pm' }, { role: 'dev', count: 2 }, { role: 'qa' }], '사용자', '갈래 둘').map((x) => x.key)).toEqual(['pm', 'dev', 'dev2', 'qa']);
+    expect(store.agentByRole(team.id, 'pm')!.session_id).toBe('sess-solo');
+    expect(() => orch.expandTeam(team.id, [{ role: 'pm' }, { role: 'dev' }, { role: 'qa' }], '사용자')).toThrow('더하기만');
   });
 
   it('총괄 권한 판단이 켜진 조직이면 카드 없이 바로 넓힌다 · 위험 영역 1인 팀은 검증 역할 없이 못 넓힌다', () => {
