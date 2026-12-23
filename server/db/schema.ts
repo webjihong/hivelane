@@ -690,4 +690,10 @@ ALTER TABLE proposals ADD COLUMN after_teams TEXT;
     name: 'proposal_split',
     sql: `ALTER TABLE proposals ADD COLUMN split TEXT;`,
   },
+  {
+    // 나누기 효과 비교: 그 일을 나눴는지(none/members/teams)·갈래 수·묶음. NULL = 정책이 꺼져 있었거나 판단 기록이 없음
+    id: 22,
+    name: 'work_runs_split',
+    sql: `ALTER TABLE work_runs ADD COLUMN split TEXT;`,
+  },
 ];

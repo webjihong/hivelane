@@ -5,12 +5,13 @@
  * - 안전 규칙(checkTeam): 팀원 수 상한 · 위험 영역(운영·결제·DB 마이그레이션·인프라·보안) 일엔 검증 역할 필수 ·
  *   역할에 정해진 권한을 넘을 수 없음 · PM 없는 팀은 1명일 때만. 시스템이 강제한다(총괄 프롬프트가 아니라).
  */
-import type { MemberPick, Model, RoleDef, RunMode, TemplateRole, ToolPreset } from '../../shared/types.ts';
+import type { MemberPick, Model, RoleDef, RunMode, TemplateRole, TimeSpent, ToolPreset } from '../../shared/types.ts';
 import { assembleFrom, baseKey, checkRoles, MEMBER_LIMIT_DEFAULT, MEMBER_LIMIT_MAX, riskAreas, type Assembled } from '../../shared/roles.ts';
 
 export { baseKey, riskAreas };
 import type { Store } from '../store.ts';
-import { nowIso } from '../util.ts';
+import { nowIso, parseJson } from '../util.ts';
+import type { SplitView } from '../../shared/split.ts';
 
 export const BUILTIN_ROLES: RoleDef[] = [
   { key: 'pm', name: 'PM', description: '지휘·계획·보고(팀이 2명 이상일 때)', tools: 'pm', model: 'opus', mode: 'session', prompt: '', verify: false, builtin: true },
@@ -100,4 +101,34 @@ export function workTypeStats(store: Store, orgId: string | null, limit = 300): 
   const order = ['ui', 'simple', 'modify', 'major', 'new'];
   return [...by.entries()].map(([k, xs]) => { const [w, s1] = k.split('|'); const v = [...xs].sort((a, b) => a - b); return { work_type: w!, solo: s1 === '1', n: v.length, median_min: Math.round(v[Math.floor(v.length / 2)]! * 10) / 10 }; })
     .sort((a, b) => order.indexOf(a.work_type) - order.indexOf(b.work_type) || Number(b.solo) - Number(a.solo));
+}
+
+export interface SplitStat { work_type: string | null; mode: SplitView['mode']; n: number; ways: number; /** 시작 → 끝(사람 기다림 뺌). 팀으로 나눈 묶음은 가장 이른 시작 → 가장 늦은 끝 */ median_min: number; /** 도구 실행(시험·빌드·CI)·줄 대기 몫(%) — 나눠도 줄지 않는 부분 */ tool_pct: number | null; queue_pct: number | null }
+/** 나누기 효과: 작업 종류 × 나눔 여부. 나누기 정책이 켜진 동안 끝난 일만(그 전 기록은 비교할 표시가 없다) */
+export function splitStats(store: Store, orgId: string | null, limit = 300): SplitStat[] {
+  const rows = store.db.prepare("SELECT work_type, split, ai_min, started_at, finished_at, wait_min, spent FROM work_runs WHERE coalesce(org_id, '') = coalesce(?, '') AND split IS NOT NULL AND status = 'done' ORDER BY id DESC LIMIT ?").all(orgId, limit) as { work_type: string | null; split: string; ai_min: number; started_at: string; finished_at: string; wait_min: number; spent: string | null }[];
+  interface Job { work_type: string | null; mode: SplitView['mode']; ways: number; min: number; from: number; to: number; wait: number; tool: number; queue: number; model: number }
+  const jobs = new Map<string, Job>();
+  rows.forEach((r, i) => {
+    const s = parseJson<{ mode: SplitView['mode']; ways: number; group?: string } | null>(r.split, null);
+    if (!s) return;
+    const sp = parseJson<Partial<TimeSpent> | null>(r.spent, null);
+    const [from, to] = [Date.parse(r.started_at), Date.parse(r.finished_at)];
+    const j: Job = { work_type: r.work_type, mode: s.mode, ways: s.ways, min: r.ai_min, from, to, wait: r.wait_min, tool: sp?.tool_min ?? 0, queue: sp?.queue_min ?? 0, model: sp?.model_min ?? 0 };
+    const key = s.mode === 'teams' && s.group ? `g:${s.group}` : `r:${i}`;
+    const old = jobs.get(key);
+    if (!old) { jobs.set(key, j); return; }
+    old.from = Math.min(old.from, from); old.to = Math.max(old.to, to); old.wait = Math.max(old.wait, j.wait);
+    old.min = Math.max(old.min, j.min, (old.to - old.from) / 60_000 - old.wait);
+    old.tool += j.tool; old.queue += j.queue; old.model += j.model;
+  });
+  const by = new Map<string, Job[]>();
+  for (const j of jobs.values()) { const k = `${j.work_type ?? ''}|${j.mode}`; by.set(k, [...(by.get(k) ?? []), j]); }
+  const mid = (xs: number[]) => { const v = [...xs].sort((a, b) => a - b); return Math.round(v[Math.floor(v.length / 2)]! * 10) / 10; };
+  const order = ['ui', 'simple', 'modify', 'major', 'new'];
+  return [...by.values()].map((v) => {
+    const sum = (f: (j: Job) => number) => v.reduce((a, j) => a + f(j), 0);
+    const all = sum((j) => j.tool + j.queue + j.model);
+    return { work_type: v[0]!.work_type, mode: v[0]!.mode, n: v.length, ways: mid(v.map((j) => j.ways)), median_min: mid(v.map((j) => j.min)), tool_pct: all ? Math.round((sum((j) => j.tool) / all) * 100) : null, queue_pct: all ? Math.round((sum((j) => j.queue) / all) * 100) : null };
+  }).sort((a, b) => order.indexOf(a.work_type ?? '') - order.indexOf(b.work_type ?? '') || a.mode.localeCompare(b.mode));
 }

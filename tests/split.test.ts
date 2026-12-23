@@ -14,7 +14,8 @@ import { HeavySlots } from '../server/po/slots.ts';
 import { Search } from '../server/search/index.ts';
 import { laneGuard, lanesOf, setSplitCfg, splitCfg, splitPmNote, splitPoNote, type Room, type SplitInput } from '../server/split.ts';
 import { Orchestrator, type TurnRunner } from '../server/teams/orchestrator.ts';
-import { seedRoles } from '../server/teams/roles.ts';
+import { beginJob, endJob } from '../server/progress.ts';
+import { seedRoles, splitStats } from '../server/teams/roles.ts';
 import type { TeamTools } from '../server/teams/tools.ts';
 import { TeamWaits } from '../server/teams/waits.ts';
 import { hotKind, overlapOf, pathsOverlap } from '../shared/split.ts';
@@ -249,4 +250,33 @@ it('설정 API: 조직별 · 2~5갈래 · 상태에 실린다', async () => {
   expect(await (await e.req(`/api/orgs/${e.org}/split`, 'PUT', { on: true, maxWays: 2 })).json()).toEqual({ on: true, maxWays: 2 });
   expect((await (await e.req('/api/state', 'GET')).json()).splitByOrg[e.org]).toEqual({ on: true, maxWays: 2 });
   expect((await e.req('/api/orgs/none/split', 'PUT', { on: true })).status).toBe(404);
+});
+
+describe('효과 비교', () => {
+  it('끝난 일에 나눔 여부가 남고, 꺼진 조직은 기록·표시가 없다', async () => {
+    for (const on of [true, false]) {
+      const w = world(on);
+      await w.propose('한 갈래', on ? { mode: 'none', reason: '파일이 겹침' } : undefined);
+      const t = w.orch.createFromProposal(w.card('한 갈래').id);
+      beginJob(w.store, w.store.getTeam(t.id)!, '한 갈래');
+      w.store.db.prepare('UPDATE team_progress SET active_ms = 600000 WHERE team_id = ?').run(t.id);
+      endJob(w.store, w.store.getTeam(t.id)!, 'done');
+      const s = (w.store.db.prepare('SELECT split FROM work_runs').get() as { split: string | null }).split;
+      expect(s && JSON.parse(s)).toEqual(on ? { mode: 'none', ways: 1 } : null);
+      expect(w.tools().listRoles().includes('나누기 효과 실측')).toBe(on);
+    }
+  });
+  it('팀으로 나눈 묶음은 하나로 묶어 가장 이른 시작 → 가장 늦은 끝, 도구·줄 대기 몫을 함께 보인다', () => {
+    const w = world();
+    const add = (split: object | null, min: number, from: string, to: string, spent: object | null = null) => w.store.db.prepare("INSERT INTO work_runs (team_id, org_id, title, ai_min, wait_min, cost_usd, steps, status, started_at, finished_at, work_type, split, spent) VALUES ('t', ?, 'x', ?, 0, 0, 1, 'done', ?, ?, 'new', ?, ?)").run(w.org, min, from, to, split && JSON.stringify(split), spent && JSON.stringify(spent));
+    const at = (m: number) => new Date(Date.UTC(2026, 0, 1, 0, m)).toISOString();
+    add({ mode: 'none', ways: 1 }, 60, at(0), at(60), { tool_min: 40, queue_min: 0, model_min: 20 });
+    add({ mode: 'teams', ways: 2, group: 'g1' }, 20, at(0), at(20), { tool_min: 15, queue_min: 5, model_min: 5 });
+    add({ mode: 'teams', ways: 2, group: 'g1' }, 25, at(10), at(35), { tool_min: 15, queue_min: 5, model_min: 5 });
+    add(null, 999, at(0), at(999));
+    expect(splitStats(w.store, w.org)).toEqual([
+      { work_type: 'new', mode: 'none', n: 1, ways: 1, median_min: 60, tool_pct: 67, queue_pct: 0 },
+      { work_type: 'new', mode: 'teams', n: 1, ways: 2, median_min: 35, tool_pct: 60, queue_pct: 20 },
+    ]);
+  });
 });

@@ -6,6 +6,8 @@
 import { bus } from './bus.ts';
 import type { Store, TeamRow } from './store.ts';
 import { computeProgress, NOMINAL_STEP_MIN, parseEstMin, progressWorthy, type ProgPhase, type ProgStep } from '../shared/progress.ts';
+import type { SplitView } from '../shared/split.ts';
+import { setLanes } from './split.ts';
 import type { TeamProgressView, TemplateRole } from '../shared/types.ts';
 import { nowIso, truncate } from './util.ts';
 import { costShown } from './costShow.ts';
@@ -13,7 +15,7 @@ import { timeSpent } from './teams/timeSpent.ts';
 import { compositionLabel } from '../shared/roles.ts';
 
 interface Row { team_id: string; title: string; started_at: string; planned_at: string | null; done_at: string | null; status: string | null; active_ms: number; run_since: number | null; shown: number; reported: number | null; note: string | null; cost_start: number }
-export interface WorkRun { id: number; team_id: string; org_id: string | null; title: string; est_min: number | null; ai_min: number; wait_min: number; cost_usd: number; steps: number; status: string; started_at: string; finished_at: string; spent?: string | null; roles?: string | null; work_type?: string | null }
+export interface WorkRun { id: number; team_id: string; org_id: string | null; title: string; est_min: number | null; ai_min: number; wait_min: number; cost_usd: number; steps: number; status: string; started_at: string; finished_at: string; spent?: string | null; roles?: string | null; work_type?: string | null; split?: string | null }
 
 const row = (store: Store, teamId: string) => store.db.prepare('SELECT * FROM team_progress WHERE team_id = ?').get(teamId) as Row | undefined;
 const activeOf = (r: Row, now: number) => r.active_ms + (r.run_since != null ? Math.max(0, now - r.run_since) : 0);
@@ -106,12 +108,16 @@ export function endJob(store: Store, team: TeamRow, status: 'done' | 'failed', n
   let spent: string | null = null;
   try { const s = timeSpent(store.db, team.id, r.started_at, ts, now); spent = s ? JSON.stringify({ ...s, handoff_list: s.handoff_list.slice(0, 10) }) : null; } catch { /* 실측은 덤 */ }
   const teamRoles = store.getKv<TemplateRole[]>(`roles:${team.id}`, []);
+  const comp = store.getKv<{ work_type?: string | null; split?: SplitView | null } | null>(`compose:${team.id}`, null);
+  const sp = comp?.split;
   const run = { team_id: team.id, org_id: t.org_id ?? null, project_id: t.project_id, title: r.title, est_min: est, spent, roles: teamRoles.length ? compositionLabel(teamRoles) : null,
-    work_type: store.getKv<{ work_type?: string | null } | null>(`compose:${team.id}`, null)?.work_type ?? null, ai_min: Math.round((active / 60_000) * 10) / 10, wait_min: Math.round((Math.max(0, total - active) / 60_000) * 10) / 10, cost_usd: Math.max(0, t.cost_usd - r.cost_start), steps: steps.length, status, started_at: r.started_at, finished_at: ts };
+    work_type: comp?.work_type ?? null, split: sp ? JSON.stringify({ mode: sp.mode, ways: sp.ways, ...(sp.group ? { group: sp.group } : {}) }) : null, ai_min: Math.round((active / 60_000) * 10) / 10, wait_min: Math.round((Math.max(0, total - active) / 60_000) * 10) / 10, cost_usd: Math.max(0, t.cost_usd - r.cost_start), steps: steps.length, status, started_at: r.started_at, finished_at: ts };
+  // 직속 팀은 다음 일에 지난 일의 갈래(파일 제한·나눔 기록)가 이어지지 않게 지운다
+  if (t.lifetime === 'standing') { setLanes(store, team.id, null); if (sp) store.setKv(`compose:${team.id}`, { ...comp, split: null }); }
   // 아주 짧은 일(1분 미만·계획 없음)은 근거로 쓸 가치가 없어 남기지 않는다
   if (run.ai_min < 1 && !steps.length) { bus.changed('team'); return null; }
-  const id = Number(store.db.prepare(`INSERT INTO work_runs (team_id, org_id, project_id, title, est_min, ai_min, wait_min, cost_usd, steps, status, started_at, finished_at, spent, roles, work_type)
-    VALUES (@team_id, @org_id, @project_id, @title, @est_min, @ai_min, @wait_min, @cost_usd, @steps, @status, @started_at, @finished_at, @spent, @roles, @work_type)`).run(run).lastInsertRowid);
+  const id = Number(store.db.prepare(`INSERT INTO work_runs (team_id, org_id, project_id, title, est_min, ai_min, wait_min, cost_usd, steps, status, started_at, finished_at, spent, roles, work_type, split)
+    VALUES (@team_id, @org_id, @project_id, @title, @est_min, @ai_min, @wait_min, @cost_usd, @steps, @status, @started_at, @finished_at, @spent, @roles, @work_type, @split)`).run(run).lastInsertRowid);
   bus.changed('team');
   return { id, ...run };
 }

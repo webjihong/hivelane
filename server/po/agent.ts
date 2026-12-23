@@ -28,7 +28,7 @@ import { st } from '../i18n.ts';
 import { archiveForCleanup } from '../projects/cleanwatch.ts';
 import { readPatch } from '../projects/archive.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG, pickTemplate, sizeOf } from '../store.ts';
-import { assemble, checkTeam, compositionStats, listRoles, maxMembers, riskAreas, workTypeStats } from '../teams/roles.ts';
+import { assemble, checkTeam, compositionStats, listRoles, maxMembers, riskAreas, splitStats, workTypeStats } from '../teams/roles.ts';
 import { compositionLabel, defaultPicks, isVerify, picksExact, typeMismatch, WORK_TYPE_LABEL, type WorkType } from '../../shared/roles.ts';
 import { clashes, clashText, freeTeams, prepareSplit, roomBlock, splitCfg, splitPoNote, workItems, type SplitInput } from '../split.ts';
 import type { SplitView } from '../../shared/split.ts';
@@ -579,10 +579,14 @@ ${chat}
         const roles = listRoles(store).map((r) => `- ${r.key} ${r.name}: ${r.description} · 권한 ${r.tools} · ${r.model}/${r.mode}${r.verify ? ' · 검증 역할' : ''}`);
         const stats = compositionStats(store, org).slice(0, 8).map((x) => `- ${x.label}: 중앙값 ${x.median_min}분(${x.n}건)`);
         const byType = workTypeStats(store, org).map((x) => `- ${WORK_TYPE_LABEL[x.work_type as WorkType] ?? x.work_type} · ${x.solo ? '1인' : '다인'}: 중앙값 ${x.median_min}분(${x.n}건)`);
+        // 나누기 정책을 켠 적이 있을 때만(기록이 없으면 아무것도 덧붙이지 않는다)
+        const MODE = { none: '안 나눔', members: '한 팀 안에서 나눔', teams: '팀으로 나눔' } as const;
+        const split = splitStats(store, org).map((x) => `- ${x.work_type ? WORK_TYPE_LABEL[x.work_type as WorkType] ?? x.work_type : '종류 없음'} · ${MODE[x.mode] ?? x.mode}${x.mode === 'none' ? '' : `(${x.ways}갈래)`}: 중앙값 ${x.median_min}분(${x.n}건)${x.tool_pct == null ? '' : ` · 시험·빌드 등 도구 실행 ${x.tool_pct}%, 줄 대기 ${x.queue_pct}%`}`);
         const similar = q ? estimateBasis(store, org, q) : null;
         return [`## 역할 목록(팀원 상한 ${maxMembers(store)}명, PM 포함)`, ...roles,
           '', '## 구성별 실측(이 조직 최근 일 · AI 분)', ...(stats.length ? stats : ['- (아직 기록 없음)']),
           '', '## 작업 종류별 실측(1인/다인 · 기준 점검용)', ...(byType.length ? byType : ['- (아직 기록 없음)']),
+          ...(split.length ? ['', '## 나누기 효과 실측(도구 실행·줄 대기는 나눠도 줄지 않는다)', ...split] : []),
           ...(similar ? ['', similar] : []),
           ...(q ? ['', `## 이 지시에서 찾은 위험 영역: ${riskAreas(q).join('·') || '없음'}${riskAreas(q).length ? ' → 검증 역할 필수' : ''}`] : [])].join('\n');
       },
