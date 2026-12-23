@@ -40,7 +40,7 @@ export function redact(s: string): string {
 
 export interface Who { orgId: string; teamId: string | null; who: 'po' | 'team' }
 /** 이 세션(턴)에서 이미 허락한 것: 같은 도구·「이 작업 동안」 연결 */
-export interface SessionAllow { items: Set<string>; conns: Set<string> }
+export interface SessionAllow { items: Set<string>; conns: Set<string>; /** 이 세션이 브라우저에서 자기 탭을 열었나 */ ownTab?: boolean }
 export type GateResult = { allow: true } | { allow: false; reason: string } | { ask: { service: string; label: string; connId: string; tool: string; cls: McpToolClass; grantKey: string; preview: string; /** 브라우저: 승인 카드에 붙일 지금 화면 스크린샷(주소) */ shot?: () => Promise<string | null>; session?: SessionAllow } };
 export interface SessionMcp {
   servers: Record<string, McpServerConfig>; allowed: string[]; note: string; gate: (tool: string, input: unknown) => GateResult;
@@ -386,7 +386,7 @@ export class McpRegistry {
       }
     }
     const note = names.length
-      ? `\n\n## 외부 연결(이 조직)\n- 쓸 수 있는 연결: ${names.join(', ')}. 도구 이름은 mcp__<연결>__<도구>.\n- 읽기는 바로 된다. 보내기·만들기·고치기 같은 쓰기는 사람 승인 카드를 거칠 수 있다(승인될 때까지 기다린다). 거절되면 다른 방법을 찾거나 사람에게 묻는다.\n- 이 연결은 이 조직 계정이다. 다른 조직의 일에 쓰지 않는다. 토큰·비밀번호를 대화나 보고에 쓰지 않는다.${browserAccess !== 'none' ? `\n- 브라우저(mcp__browser__*)는 맥에서 돈다. API·연결이 있으면 그것을 먼저 쓰고, 없을 때 브라우저를 쓴다. 비밀번호·인증번호는 입력하지 않는다. 로그인·2단계 인증·캡차가 나오면 ask_human 으로 「맥에서 로그인해 주세요(사이트·이유)」라고 부탁하고 기다린다. 캡차를 풀거나 우회하지 않는다. 보내기·저장·제출·결제·삭제는 승인 카드를 거친다. 여러 팀이 같은 브라우저를 쓰므로 일이 끝나면 쓰던 탭을 닫는다.` : ''}`
+      ? `\n\n## 외부 연결(이 조직)\n- 쓸 수 있는 연결: ${names.join(', ')}. 도구 이름은 mcp__<연결>__<도구>.\n- 읽기는 바로 된다. 보내기·만들기·고치기 같은 쓰기는 사람 승인 카드를 거칠 수 있다(승인될 때까지 기다린다). 거절되면 다른 방법을 찾거나 사람에게 묻는다.\n- 이 연결은 이 조직 계정이다. 다른 조직의 일에 쓰지 않는다. 토큰·비밀번호를 대화나 보고에 쓰지 않는다.${browserAccess !== 'none' ? `\n- 브라우저(mcp__browser__*)는 맥에서 돈다. API·연결이 있으면 그것을 먼저 쓰고, 없을 때 브라우저를 쓴다. 비밀번호·인증번호는 입력하지 않는다. 로그인·2단계 인증·캡차가 나오면 ask_human 으로 「맥에서 로그인해 주세요(사이트·이유)」라고 부탁하고 기다린다(총괄은 답에 같은 부탁을 쓴다). 로그인할 탭은 닫지 말고 그대로 둔다: 차례가 끝나도 창은 남고, 다음 차례에 browser_tabs(list)로 그 탭을 골라 이어 간다.${bcfg?.mode === 'dedicated' && bcfg.headless ? ' 지금은 「창 숨기기」가 켜져 있어 사람에게 창이 보이지 않는다. 로그인을 부탁할 때는 「맥의 설정 › 연결 › 브라우저에서 이 조직에 로그인 주소를 넣고 「맥에서 열어 로그인」을 눌러 주세요(보이는 창으로 열립니다)」라고 주소와 함께 쓴다.' : ''} 캡차를 풀거나 우회하지 않는다. 보내기·저장·제출·결제·삭제는 승인 카드를 거친다. 여러 팀이 같은 브라우저를 쓰므로 일이 끝나면 쓰던 탭을 닫는다.` : ''}`
       : '';
     const lastUrl = { v: '' };
     const holder = w.teamId ?? 'po';
@@ -403,7 +403,9 @@ export class McpRegistry {
     const before = async (tool: string, signal: AbortSignal): Promise<string | null> => {
       if (!tool.startsWith('mcp__browser__') || !this.browser) return null;
       const r = await this.browser.acquire(w.orgId, holder, signal);
-      return r.ok ? null : r.reason;
+      if (!r.ok) return r.reason;
+      await this.browser.use(w.orgId, holder);
+      return null;
     };
     return { servers, allowed, note: note + expiredNote + caiNote, gate, before, after, artifacts };
   }
@@ -422,6 +424,9 @@ export class McpRegistry {
     if (access === 'none' || !this.browser) return { allow: false, reason: st('이 세션에 없는 연결입니다: {key}', { key: 'browser' }) };
     const a = classifyBrowser(name, input as Record<string, unknown>, this.browser.config(w.orgId));
     if (a.deny) { this.record(w, 'browser', name, a.cls, 'denied', input); return { allow: false, reason: a.deny }; }
+    // 다른 쪽이 로그인을 기다리는 탭을 덮어쓰지 않게: 새 세션의 첫 탭은 늘 창의 맨 앞 탭이다
+    if (name === 'browser_tabs') { if ((input as { action?: string } | null)?.action === 'new') session.ownTab = true; }
+    else if (!session.ownTab && this.browser.waitingOther(w.orgId, w.teamId ?? 'po')) return { allow: false, reason: st('다른 쪽이 이 브라우저에서 사람의 로그인·답을 기다리고 있습니다. 그 탭을 건드리지 않게 먼저 browser_tabs(action: "new")로 새 탭을 열어 쓰세요.') };
     if (a.url) lastUrl.v = a.url;
     if (a.cls === 'read') { this.record(w, 'browser', name, a.cls, 'auto', input); return { allow: true }; }
     if (access === 'read') { this.record(w, 'browser', name, a.cls, 'denied-role', input); return { allow: false, reason: st('이 역할은 「{label}」 연결을 읽기만 할 수 있습니다. 쓰기는 쓰기 권한이 있는 역할에 맡기거나 사람에게 부탁하세요.', { label: st('브라우저') }) }; }

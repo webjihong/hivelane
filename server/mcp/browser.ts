@@ -4,8 +4,9 @@
  * - (나) 지금 쓰는 Chrome: Playwright 확장(「Playwright MCP Bridge」)에 붙음 · 연결마다 확장에서 허용
  * 바꾸는 행동(보내기·저장·제출·결제·삭제…)은 승인 규칙(처음 1회 허락 / 위험은 매번)을 따르고, 카드에 지금 화면 스크린샷을 붙인다.
  * 비밀번호 칸 입력은 막는다(사람이 직접 로그인). 여러 팀이 동시에 쓰면 조직 브라우저 잠금으로 차례를 지킨다.
+ * 창 수명: Playwright MCP 는 연결이 0이 되면 창을 닫는다(턴이 끝나면 세션 연결이 끊김). 그래서 엔진이 연결 하나(keeper)를 잡고 있고, 닫는 때는 여기(tick)서만 정한다.
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -19,7 +20,7 @@ import type { BrowserConfig, McpToolClass } from '../../shared/types.ts';
 
 const log = logger('browser');
 export const PLAYWRIGHT_MCP = '@playwright/mcp@0.0.86';
-export const DEFAULT_BROWSER: BrowserConfig = { enabled: false, mode: 'dedicated', headless: false, chromeProfile: null, allowed: [], blocked: [], po: true };
+export const DEFAULT_BROWSER: BrowserConfig = { enabled: false, mode: 'dedicated', headless: false, chromeProfile: null, allowed: [], blocked: [], po: true, idleMin: 60, loginHoldMin: 720 };
 
 export function browserConfig(store: Store, orgId: string): BrowserConfig { return { ...DEFAULT_BROWSER, ...store.getKv<Partial<BrowserConfig>>(`browser:${orgId}`, {}) }; }
 
@@ -89,26 +90,54 @@ const LOCK_WAIT_MS = 120_000;
 
 /* ---------- 프로세스 ---------- */
 interface Proc { child: ChildProcess; port: number; url: string; key: string; ready: Promise<boolean> }
+interface Keeper { client: Client; url: string }
+/** 창을 쓴 쪽(팀 id · po · user)마다 마지막 사용 시각과 사람을 기다리는지 */
+interface Use { at: number; login: boolean; waiting: boolean }
+/** 쓴 쪽의 지금 상태: busy = 턴이 도는 중 · waiting = 사람의 답을 기다림 */
+export type HolderState = 'busy' | 'waiting' | 'none';
+const TICK_MS = 30_000;
+/** 답을 마치며 사람에게 로그인을 부탁했나 */
+const LOGIN_ASK = /(로그인|2단계|인증|캡차|log ?in|sign ?in|captcha|verification|two-factor|2fa)/i;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export class BrowserHub {
   private procs = new Map<string, Proc>();
   private locks = new Map<string, { holder: string; at: number }>();
+  private keepers = new Map<string, Keeper>();
+  private keeping = new Map<string, Promise<Client>>();
+  private uses = new Map<string, Map<string, Use>>();
+  private ports = new Map<string, number>();
+  /** 창 숨기기가 켜져 있어도 사람이 로그인하도록 보이는 창으로 연 조직(그 창이 닫힐 때까지) */
+  private visible = new Set<string>();
+  private queues = new Map<string, Promise<unknown>>();
+  private timer: NodeJS.Timeout | null = null;
+  /** 창을 쓴 팀·총괄의 지금 상태(index.ts 가 넣는다) */
+  holderState: (orgId: string, holder: string) => HolderState = () => 'none';
   constructor(private store: Store, private home: string, private spawnFn: typeof spawn = spawn) {}
+
+  /** 조직마다 띄우기·멈추기를 한 번에 하나씩(같은 프로필로 둘이 뜨지 않게) */
+  private serial<T>(orgId: string, fn: () => Promise<T>): Promise<T> {
+    const p = (this.queues.get(orgId) ?? Promise.resolve()).then(fn, fn);
+    this.queues.set(orgId, p.catch(() => undefined));
+    return p;
+  }
 
   dirOf(orgId: string): string { return join(this.home, 'browser', orgId.replace(/[^a-z0-9-]/gi, '')); }
   config(orgId: string): BrowserConfig { return browserConfig(this.store, orgId); }
   setConfig(orgId: string, patch: Partial<BrowserConfig>): BrowserConfig {
+    const before = this.keyOf(orgId);
     const next = { ...this.config(orgId), ...patch };
     next.allowed = [...new Set(next.allowed.map((d) => d.trim()).filter(Boolean))].slice(0, 100);
     next.blocked = [...new Set(next.blocked.map((d) => d.trim()).filter(Boolean))].slice(0, 100);
     this.store.setKv(`browser:${orgId}`, next);
-    // 방식·도메인이 바뀌면 다음 사용 때 새로 띄운다
-    void this.stop(orgId);
+    // 방식·도메인이 바뀌면 다음 사용 때 새로 띄운다(닫는 시간·총괄 사용만 바꾸면 열린 창은 그대로)
+    if (!next.enabled || 'headless' in patch || this.keyOf(orgId) !== before) void this.stop(orgId);
     bus.changed('mcp');
     return next;
   }
   status(orgId: string): { running: boolean; url: string | null } { const p = this.procs.get(orgId); return { running: !!p && p.child.exitCode == null, url: p?.url ?? null }; }
 
+  private keyOf(orgId: string): string { return JSON.stringify(this.argsFor(orgId, 0)); }
   private argsFor(orgId: string, port: number): string[] {
     const c = this.config(orgId);
     const dir = this.dirOf(orgId);
@@ -117,8 +146,8 @@ export class BrowserHub {
       a.push('--extension', '--session-name', `Hivelane ${this.store.getOrg(orgId)?.name ?? orgId}`.slice(0, 40));
       if (c.chromeProfile) a.push('--profile-dir-name', c.chromeProfile);
     } else {
-      a.push('--user-data-dir', join(dir, 'profile'), '--shared-browser-context');
-      if (c.headless) a.push('--headless');
+      a.push('--user-data-dir', join(dir, 'profile'), '--shared-browser-context', '--idle-timeout', '0');
+      if (c.headless && !this.visible.has(orgId)) a.push('--headless');
     }
     if (c.allowed.length) a.push('--allowed-origins', c.allowed.join(';'));
     if (c.blocked.length) a.push('--blocked-origins', c.blocked.join(';'));
@@ -126,45 +155,174 @@ export class BrowserHub {
   }
 
   /** 조직 브라우저 서버 주소(필요하면 띄운다) */
-  async ensure(orgId: string): Promise<string> {
+  ensure(orgId: string): Promise<string> { return this.serial(orgId, () => this.start(orgId)); }
+
+  private async start(orgId: string): Promise<string> {
     const c = this.config(orgId);
-    const key = JSON.stringify(c);
+    const key = this.keyOf(orgId);
     const cur = this.procs.get(orgId);
     if (cur && cur.child.exitCode == null && cur.key === key) { if (await cur.ready) return cur.url; }
-    if (cur) await this.stop(orgId);
+    if (cur) await this.shut(orgId);
+    // 지난 서버가 갑자기 꺼지며 남긴 것(같은 프로필이면 새 창이 뜨지 못한다)
+    await this.killLeft(orgId);
     const dir = this.dirOf(orgId);
     mkdirSync(join(dir, 'out'), { recursive: true, mode: 0o700 });
     if (c.mode === 'dedicated') mkdirSync(join(dir, 'profile'), { recursive: true, mode: 0o700 });
-    const port = await freePort();
-    // cwd = out: 스크린샷 같은 파일이 조직 폴더 안에만 남게
-    const child = this.spawnFn('npx', this.argsFor(orgId, port), { cwd: join(dir, 'out'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env } });
+    const port = await freePort(this.ports.get(orgId));
+    this.ports.set(orgId, port);
+    // cwd = out: 스크린샷 같은 파일이 조직 폴더 안에만 남게 · 심박 제한은 넉넉히(기본 5초면 서버가 잠깐 바쁠 때 연결이 끊겨 창이 닫힌다)
+    const child = this.spawnFn('npx', this.argsFor(orgId, port), { cwd: join(dir, 'out'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PLAYWRIGHT_MCP_PING_TIMEOUT_MS: '60000' } });
     child.stderr?.on('data', (b: Buffer) => log.debug(`playwright(${orgId})`, b.toString().trim().slice(0, 300)));
-    child.on('exit', (code) => { log.info(`브라우저 서버 종료 ${orgId} (${code})`); if (this.procs.get(orgId)?.child === child) this.procs.delete(orgId); bus.changed('mcp'); });
+    child.on('exit', (code) => { log.info(`브라우저 서버 종료 ${orgId} (${code})`); if (this.procs.get(orgId)?.child === child) { this.procs.delete(orgId); this.dropKeeper(orgId); } bus.changed('mcp'); });
     const url = `http://127.0.0.1:${port}/mcp`;
     const ready = waitPort(port, 90_000);
     this.procs.set(orgId, { child, port, url, key, ready });
-    if (!(await ready)) { await this.stop(orgId); throw new Error(st('브라우저 서버를 띄우지 못했습니다(Node·네트워크 확인)')); }
+    if (!(await ready)) { await this.shut(orgId); throw new Error(st('브라우저 서버를 띄우지 못했습니다(Node·네트워크 확인)')); }
     bus.changed('mcp');
     return url;
   }
 
+  /** 멈추기: 창·서버를 끄고 남은 프로세스가 없을 때까지 본다 */
   async stop(orgId: string): Promise<void> {
+    await this.serial(orgId, async () => { this.uses.delete(orgId); this.visible.delete(orgId); await this.shut(orgId); });
+  }
+  private async shut(orgId: string): Promise<void> {
     const p = this.procs.get(orgId);
     if (!p) return;
     this.procs.delete(orgId);
+    this.dropKeeper(orgId);
     p.child.kill('SIGTERM');
+    for (let i = 0; i < 25 && (await this.left(orgId)).length; i++) await sleep(200);
+    await this.killLeft(orgId);
     bus.changed('mcp');
   }
-  async stopAll(): Promise<void> { for (const id of [...this.procs.keys()]) await this.stop(id); }
+  async stopAll(): Promise<void> {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    await Promise.all([...this.procs.keys()].map((id) => this.stop(id)));
+  }
 
-  /** 조직 브라우저의 도구 하나를 직접 부른다(「브라우저 열기」·승인 카드 스크린샷) */
+  /** 이 조직 폴더를 쓰는 브라우저 서버·크롬 프로세스(우리가 띄운 인자로만 찾는다 — 사용자의 Chrome 은 해당 없음) */
+  private async left(orgId: string, only: 'all' | 'chrome' = 'all'): Promise<number[]> {
+    const dir = this.dirOf(orgId);
+    const chrome = `--user-data-dir=${join(dir, 'profile')}`;
+    const srv = `--output-dir ${join(dir, 'out')}`;
+    const has = (cmd: string, arg: string) => `${cmd} `.includes(`${arg} `);
+    return (await listProcs()).filter((p) => p.pid !== process.pid && !p.cmd.includes(' --type=') && (has(p.cmd, chrome) || (only === 'all' && has(p.cmd, srv)))).map((p) => p.pid);
+  }
+  private async killLeft(orgId: string, only: 'all' | 'chrome' = 'all'): Promise<void> {
+    for (const sig of ['SIGTERM', 'SIGKILL'] as const) {
+      const pids = await this.left(orgId, only);
+      if (!pids.length) return;
+      log.info(`남은 브라우저 프로세스 정리 ${orgId} ${sig} ${pids.join(',')}`);
+      for (const pid of pids) { try { process.kill(pid, sig); } catch { /* 이미 끝남 */ } }
+      for (let i = 0; i < 20 && (await this.left(orgId, only)).length; i++) await sleep(150);
+    }
+  }
+  /** 서버를 켤 때: 지난 서버가 남긴 것을 모든 조직에서 치운다 · 방치된 창 보기 시작 */
+  async begin(): Promise<void> {
+    this.timer ??= setInterval(() => void this.tick().catch((e) => log.warn('창 정리 실패', e)), TICK_MS);
+    this.timer.unref();
+    for (const o of this.store.listOrgs()) await this.serial(o.id, async () => { if (!this.procs.has(o.id)) await this.killLeft(o.id); });
+  }
+
+  /* ---------- 창 유지(keeper) ---------- */
+  private dropKeeper(orgId: string): void {
+    const k = this.keepers.get(orgId);
+    this.keepers.delete(orgId);
+    if (k) void k.client.close().catch(() => {});
+  }
+  /** 엔진 연결을 붙인다. 도구를 한 번 불러야 Playwright 가 연결로 센다(사용자가 창을 닫았으면 이때 다시 열린다) */
+  private hold(orgId: string): Promise<Client> {
+    const on = this.keeping.get(orgId);
+    if (on) return on;
+    const p = (async () => {
+      const url = await this.ensure(orgId);
+      const k = this.keepers.get(orgId);
+      if (k?.url === url) {
+        try { await ping(k.client); return k.client; } catch (e) { log.debug('유지 연결을 다시 만듦', e instanceof Error ? e.message : String(e)); }
+      }
+      this.dropKeeper(orgId);
+      const client = new Client({ name: 'hivelane-keeper', version: '1' });
+      client.onclose = () => { if (this.keepers.get(orgId)?.client === client) this.keepers.delete(orgId); };
+      try { await client.connect(new StreamableHTTPClientTransport(new URL(url))); await ping(client); } catch (e) { await client.close().catch(() => {}); throw e; }
+      this.keepers.set(orgId, { client, url });
+      return client;
+    })().finally(() => this.keeping.delete(orgId));
+    this.keeping.set(orgId, p);
+    return p;
+  }
+  private touch(orgId: string, holder: string, login: boolean): void {
+    const m = this.uses.get(orgId) ?? new Map<string, Use>();
+    this.uses.set(orgId, m);
+    // AI 가 다시 쓰기 시작했으면 「맥에서 열어 로그인」 기다림은 끝
+    if (holder !== 'user') m.delete('user');
+    m.set(holder, { at: Date.now(), login, waiting: login });
+  }
+  /** 세션이 브라우저 도구를 쓰기 직전: 턴이 끝나도 창이 남게 엔진 연결을 먼저 붙인다 */
+  async use(orgId: string, holder: string): Promise<void> {
+    this.touch(orgId, holder, false);
+    // 확장 방식은 연결마다 사용자가 허용해야 하고 창도 사용자의 것이라 붙이지 않는다
+    if (this.config(orgId).mode !== 'dedicated') return;
+    await this.hold(orgId).catch((e) => log.warn('창 유지 연결 실패', e instanceof Error ? e.message : String(e)));
+  }
+  /** 답을 마친 쪽이 로그인을 부탁했으면 오래 기다린다(팀은 holderState 로 안다) */
+  replied(orgId: string, holder: string, text: string): void {
+    const u = this.uses.get(orgId)?.get(holder);
+    if (u && !u.login && LOGIN_ASK.test(text)) { u.at = Date.now(); u.login = u.waiting = true; }
+  }
+  /** 다른 쪽이 사람의 로그인·답을 기다리며 열어 둔 창인가(그 탭을 덮어쓰지 않게) */
+  waitingOther(orgId: string, holder: string): boolean {
+    return [...(this.uses.get(orgId) ?? [])].some(([h, u]) => h !== holder && h !== 'user' && (u.login || this.holderState(orgId, h) === 'waiting'));
+  }
+  /** 「맥에서 열어 로그인」: 새 탭으로 열고, 창 숨기기가 켜져 있어도 보이는 창으로 연다 */
+  async open(orgId: string, url: string): Promise<void> {
+    const c = this.config(orgId);
+    if (c.mode === 'dedicated' && c.headless) this.visible.add(orgId);
+    this.touch(orgId, 'user', true);
+    const client = await this.hold(orgId);
+    const r = await client.callTool({ name: 'browser_tabs', arguments: { action: 'new', url } });
+    if (r.isError) throw new Error(textOut(r) || 'browser error');
+  }
+  /** 방치된 창 닫기(30초마다). 로그인·답을 기다리는 중이면 loginHoldMin 까지 남긴다 */
+  async tick(now = Date.now()): Promise<void> {
+    for (const [orgId, m] of [...this.uses]) {
+      const c = this.config(orgId);
+      let keep = false;
+      for (const [h, u] of m) {
+        const s = h === 'user' ? 'none' : this.holderState(orgId, h);
+        const waiting = s !== 'busy' && (s === 'waiting' || u.login);
+        // 일하는 중이거나 막 답을 받았으면 지금 쓴 것으로 친다(오래 기다린 뒤 이어 가자마자 닫히지 않게)
+        if (s === 'busy' || (u.waiting && !waiting)) u.at = Math.max(u.at, now);
+        u.waiting = waiting;
+        const limit = waiting ? (c.loginHoldMin && c.idleMin ? Math.max(c.loginHoldMin, c.idleMin) : 0) : c.idleMin;
+        if (!limit || now - u.at < limit * 60_000) keep = true;
+      }
+      if (!keep) await this.closeWindow(orgId, m);
+    }
+  }
+  private closeWindow(orgId: string, seen: Map<string, Use>): Promise<void> {
+    const at = Math.max(...[...seen.values()].map((u) => u.at));
+    return this.serial(orgId, async () => {
+      // 줄을 기다리는 사이 다시 쓰기 시작했으면 그만둔다
+      if (this.uses.get(orgId) !== seen || [...seen.values()].some((u) => u.at > at)) return;
+      this.uses.delete(orgId);
+      log.info(`오래 쓰지 않은 브라우저 창을 닫음 ${orgId}`);
+      if (this.visible.delete(orgId)) { await this.shut(orgId); return; }
+      this.dropKeeper(orgId);
+      // 서버는 두고 창만 닫는다(로그인은 프로필에 남고, 다음에 쓸 때 다시 열린다)
+      if (this.config(orgId).mode === 'dedicated') await this.killLeft(orgId, 'chrome');
+      bus.changed('mcp');
+    });
+  }
+
+  /** 조직 브라우저의 도구 하나를 직접 부른다(승인 카드 스크린샷) */
   async call(orgId: string, name: string, args: Record<string, unknown>): Promise<string> {
     const url = await this.ensure(orgId);
     const client = new Client({ name: 'hivelane-browser', version: '1' });
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(url)));
-      const r = await client.callTool({ name, arguments: args });
-      return ((r.content as { type: string; text?: string }[] | undefined) ?? []).map((c) => c.text ?? '').join('\n');
+      return textOut(await client.callTool({ name, arguments: args }));
     } finally { await client.close().catch(() => {}); }
   }
 
@@ -209,10 +367,23 @@ export class BrowserHub {
   lockOf(orgId: string): { holder: string; at: number } | null { return this.locks.get(orgId) ?? null; }
 }
 
-async function freePort(): Promise<number> {
+const textOut = (r: object): string => ((r as { content?: { type: string; text?: string }[] }).content ?? []).map((c) => c.text ?? '').join('\n');
+async function ping(c: Client): Promise<void> {
+  const r = await c.callTool({ name: 'browser_tabs', arguments: { action: 'list' } }, undefined, { timeout: 30_000 });
+  if (r.isError) throw new Error(textOut(r));
+}
+function listProcs(): Promise<{ pid: number; cmd: string }[]> {
+  return new Promise((ok) => execFile('ps', ['-axww', '-o', 'pid=,command='], { maxBuffer: 32 * 1024 * 1024 }, (_e, out) => ok(String(out ?? '').split('\n').flatMap((l) => { const m = /^\s*(\d+)\s+(.*)$/.exec(l); return m ? [{ pid: Number(m[1]), cmd: m[2]! }] : []; }))));
+}
+/** 빈 포트. 전에 쓰던 번호가 비어 있으면 그것(다시 띄워도 세션이 아는 주소가 그대로) */
+async function freePort(want = 0): Promise<number> {
+  if (want) { const p = await freePortAt(want).catch(() => 0); if (p) return p; }
+  return freePortAt(0);
+}
+function freePortAt(n: number): Promise<number> {
   return new Promise((ok, fail) => {
     const s = createServer();
-    s.listen(0, '127.0.0.1', () => { const a = s.address(); const p = typeof a === 'object' && a ? a.port : 0; s.close(() => ok(p)); });
+    s.listen(n, '127.0.0.1', () => { const a = s.address(); const p = typeof a === 'object' && a ? a.port : 0; s.close(() => ok(p)); });
     s.on('error', fail);
   });
 }

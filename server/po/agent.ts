@@ -417,6 +417,7 @@ export class PoAgent {
         log.info(`총괄 맥락 ${Math.round(res.contextTokens / 1000)}k → 다음 턴 새 세션`);
       }
       const say = res.text.trim();
+      this.deps.mcp?.reg.browser?.replied(this.orgId, 'po', say);
       // 팀이 보낸 답(총괄이 맡긴 일의 결과·업무 완료)은 사용자에게 반드시 전해져야 한다
       // 사용자가 팀 채널에서 직접 시킨 일의 완료 보고는 사용자가 이미 받았으니 제외
       const replies = events.filter((e) => e.type === 'team_reply' || e.type === 'xorg_reply' || (e.type === 'report' && parseJson<Record<string, unknown>>(e.payload, {}).asked_by !== '사용자'));

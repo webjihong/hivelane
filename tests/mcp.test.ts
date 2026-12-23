@@ -206,11 +206,15 @@ describe('브라우저(1-c)', () => {
   it('조직 브라우저를 켠 조직만 세션에 넣고, 쓰기는 「도메인·행동」 단위로 처음 1회 허락 · 위험은 매번 + 스크린샷', async () => {
     const e = env();
     let shots = 0;
+    let used = 0;
+    let other = false;
     const cfgs: Record<string, object> = { [e.a]: { enabled: true, mode: 'dedicated', headless: true, chromeProfile: null, allowed: [], blocked: [], po: true } };
     e.reg.browser = {
       config: (org: string) => ({ enabled: false, mode: 'dedicated', headless: false, chromeProfile: null, allowed: [], blocked: [], po: true, ...(cfgs[org] ?? {}) }),
       ensure: async () => 'http://127.0.0.1:1/mcp',
       acquire: async () => ({ ok: true }),
+      use: async () => { used++; },
+      waitingOther: () => other,
       screenshot: async () => { shots++; return 'approve-1.png'; },
     } as never;
     const w = { orgId: e.a, teamId: 't1', who: 'team' as const };
@@ -230,6 +234,16 @@ describe('브라우저(1-c)', () => {
     expect('ask' in s.gate('mcp__browser__browser_click', { element: '보내기 버튼' })).toBe(true);
     expect('ask' in s.gate('mcp__browser__browser_click', { element: '결제하기' })).toBe(true);
     expect(shots).toBe(1);
+    // 도구를 쓰기 직전마다 창 유지 연결을 붙인다
+    expect(await s.before!('mcp__browser__browser_navigate', new AbortController().signal)).toBeNull();
+    expect(used).toBe(1);
+    // 다른 쪽이 로그인을 기다리면 그 탭을 덮어쓰지 못하고, 새 탭을 연 뒤엔 쓸 수 있다
+    other = true;
+    expect(s.gate('mcp__browser__browser_navigate', { url: 'https://a.com/' })).toMatchObject({ allow: false });
+    expect(s.gate('mcp__browser__browser_tabs', { action: 'new' })).toEqual({ allow: true });
+    expect(s.gate('mcp__browser__browser_navigate', { url: 'https://a.com/' })).toEqual({ allow: true });
+    // 창 숨기기가 켜진 조직은 로그인 부탁 방법을 따로 안내한다
+    expect(s.note).toContain('「맥에서 열어 로그인」을 눌러 주세요');
     // 읽기만 역할은 바꾸는 행동 거절
     const ro = await e.reg.forSession(w, () => 'read');
     expect(ro.gate('mcp__browser__browser_click', { element: '저장' })).toMatchObject({ allow: false });

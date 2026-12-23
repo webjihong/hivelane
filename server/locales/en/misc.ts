@@ -175,6 +175,7 @@ export default {
   "이 조직의 허용 목록에 없는 사이트입니다: {host}": "This site is not on the organization's allowed list: {host}",
   "비밀번호·인증번호 칸은 AI 가 입력하지 않습니다. ask_human 으로 「맥에서 로그인해 주세요」라고 부탁하세요.": "The AI does not type into password or verification-code fields. Use ask_human to ask “Please sign in on the Mac”.",
   "브라우저 서버를 띄우지 못했습니다(Node·네트워크 확인)": "Could not start the browser server (check Node and the network)",
+  "다른 쪽이 이 브라우저에서 사람의 로그인·답을 기다리고 있습니다. 그 탭을 건드리지 않게 먼저 browser_tabs(action: \"new\")로 새 탭을 열어 쓰세요.": "Someone else is waiting for a person to sign in or answer in this browser. Open your own tab first with browser_tabs(action: \"new\") so theirs is left alone.",
   "취소됨": "Cancelled",
   "다른 쪽({holder})이 이 조직 브라우저를 쓰는 중입니다. 잠시 뒤 다시 하거나 다른 일을 먼저 하세요.": "Someone else ({holder}) is using this organization's browser. Try again shortly or do something else first.",
   "지금 화면 보기": "View current screen",

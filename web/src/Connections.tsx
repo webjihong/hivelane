@@ -224,6 +224,9 @@ function BrowserCard({ c, s, orgs, ro }: { c: McpCatalogView; s: McpState; orgs:
   );
 }
 
+const minLabel = (m: number) => (m % 60 ? t('{n}분 뒤', { n: m }) : t('{n}시간 뒤', { n: m / 60 }));
+const opts = (xs: number[], cur: number) => (xs.includes(cur) ? xs : [cur, ...xs]);
+
 function BrowserOrg({ org, b, ro }: { org: NonNullable<StateSnapshot['orgs']>[number]; b: BrowserState | undefined; ro: boolean }) {
   const cfg = b?.config;
   const [allowed, setAllowed] = useState((cfg?.allowed ?? []).join('\n'));
@@ -258,6 +261,18 @@ function BrowserOrg({ org, b, ro }: { org: NonNullable<StateSnapshot['orgs']>[nu
               <div className="mc-conn-a"><input className="txt short" disabled={ro} value={profile} placeholder={t('Chrome 프로필 폴더(예: Profile 1, 비우면 기본)')} onChange={(e) => setProfile(e.target.value)} onBlur={() => { if (profile.trim() !== (cfg.chromeProfile ?? '')) void save({ chromeProfile: profile.trim() || null }); }} aria-label={t('Chrome 프로필 폴더')} /></div>
             </div>
           ) : <div className="small muted">{t('조직마다 따로인 프로필(로그인 한 번 하면 유지 · 다른 조직과 쿠키가 섞이지 않음)')}</div>}
+          {cfg.idleMin !== undefined && (
+            <div className="mc-conn-a">
+              <label className="small">{t('안 쓰는 창 닫기')}{' '}
+                <select className="txt short" disabled={ro} value={cfg.idleMin} onChange={(e) => void save({ idleMin: Number(e.target.value) })}>{opts([15, 30, 60, 180, 720, 0], cfg.idleMin).map((m) => <option key={m} value={m}>{m ? minLabel(m) : t('닫지 않음')}</option>)}</select>
+              </label>
+              <label className="small" title={t('팀·총괄이 로그인이나 답을 기다리는 동안, 또는 「맥에서 열어 로그인」으로 연 뒤')}>{t('로그인·답을 기다릴 때')}{' '}
+                <select className="txt short" disabled={ro || !cfg.idleMin} value={cfg.loginHoldMin} onChange={(e) => void save({ loginHoldMin: Number(e.target.value) })}>{opts([180, 720, 1440, 4320, 0], cfg.loginHoldMin).map((m) => <option key={m} value={m}>{m ? minLabel(m) : t('닫지 않음')}</option>)}</select>
+              </label>
+              <span className="small muted">{t('차례가 끝나도 창은 남습니다 · 창을 직접 닫아도 되고, 다음에 쓸 때 다시 열립니다')}</span>
+            </div>
+          )}
+          {cfg.mode === 'dedicated' && cfg.headless && <div className="small muted">{t('창 숨기기가 켜져 있어도 「맥에서 열어 로그인」은 보이는 창으로 엽니다(그 창이 닫힐 때까지)')}</div>}
           <div className="mc-doms">
             <label className="small">{t('허용 사이트(비우면 전부 · 한 줄에 하나)')}<textarea className="txt" rows={2} disabled={ro} value={allowed} placeholder="admin.example.com" onChange={(e) => setAllowed(e.target.value)} onBlur={() => void save({ allowed: lines(allowed) })} /></label>
             <label className="small">{t('막을 사이트(한 줄에 하나)')}<textarea className="txt" rows={2} disabled={ro} value={blocked} placeholder="bank.example.com" onChange={(e) => setBlocked(e.target.value)} onBlur={() => void save({ blocked: lines(blocked) })} /></label>

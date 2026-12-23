@@ -21,7 +21,7 @@ import { AccountManager } from './accounts.ts';
 import { GitCleanWatcher } from './projects/cleanwatch.ts';
 import { OllamaManager } from './search/ollama.ts';
 import { bus } from './bus.ts';
-import { truncate } from './util.ts';
+import { parseJson, truncate } from './util.ts';
 import { OpHours } from './opHours.ts';
 import { bgCount, bgHooks, stopAllBg, sweepBackground } from './agents/background.ts';
 import { ghLookup, TeamWaits } from './teams/waits.ts';
@@ -135,6 +135,14 @@ const runningSha = installKind() === 'source' ? headOf(selfRoot) : null;
 const mcpReg = new McpRegistry(store, process.env.HIVELANE_SECRETS === 'memory' ? memorySecrets() : mcpKeychain, `http://127.0.0.1:${cfg.port}/api/mcp/oauth/callback`);
 const browserHub = new BrowserHub(store, cfg.home);
 mcpReg.browser = browserHub;
+// 창을 언제 닫을지: 쓴 팀·총괄이 일하는 중인지, 사람의 답을 기다리는지 본다
+browserHub.holderState = (orgId, h) => {
+  if (h === 'po') return po.busyOf(orgId) ? 'busy' : 'none';
+  if (orch.isRunning(h)) return 'busy';
+  // 「업무팀 작업종료」 확인만 남은 팀은 창이 필요 없다
+  const q = parseJson<{ kind?: string } | null>(store.getTeam(h)?.question ?? null, null);
+  return q && q.kind !== 'close' ? 'waiting' : 'none';
+};
 mcpReg.proxy = { base: `http://127.0.0.1:${cfg.port}`, secret: randomBytes(24).toString('hex') };
 mcpReg.onExpired = (c) => void notifier.send({ title: st('외부 연결 만료'), body: st('「{label}」 — 설정 › 연결에서 다시 로그인하세요', { label: c.label }), level: 'warn', url: '/#settings/connections', tag: `mcp-expired-${c.id}` });
 // claude.ai 계정 연결(조직별 연결마다 켜기 · 기본 모두 끔) — 목록은 계정마다 설정 › 연결에서 「다시 읽기」
@@ -232,6 +240,7 @@ try { terminals.restore(); } catch (e) { log.warn('tmux 터미널 되찾기 실�
 const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, auth, gitClean, ollama, hours, accounts, backups, updates, terminals, termRun, imageGen, mcp });
 const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (info) => {
   log.info(`Hivelane 관제실 http://${cfg.host}:${info.port} · 데이터 ${cfg.home}`);
+  void browserHub.begin().catch((e) => log.warn('남은 브라우저 정리 실패', e));
 });
 // tailscale serve 전용 리스너: 여기로 들어온 요청은 항상 원격(주인 계정 확인 + 원격 제한)
 const remoteServer = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: cfg.remotePort }, (info) => {
@@ -271,9 +280,10 @@ if (underLaunchd) {
 function orgOfAgent(id: string): string { return (store.db.prepare('SELECT org_id FROM agents WHERE id = ?').get(id) as { org_id: string | null } | undefined)?.org_id ?? 'o-default'; }
 
 async function shutdown(sig: string) {
-  void browserHub.stopAll().catch(() => {});
   if (closing) return;
   closing = true;
+  // 브라우저 창·서버가 꺼지는 것까지 본 뒤 끝낸다(남겨 두면 다음에 같은 프로필로 열지 못한다)
+  const browserOff = browserHub.stopAll().catch(() => {});
   log.info(`${sig} 받음 · 종료`);
   engine.stop();
   updates.stop();
@@ -285,8 +295,9 @@ async function shutdown(sig: string) {
   remoteServer.close();
   // 뒤에서 도는 작업이 있으면 끄고 끝낸다(남겨 두면 주인 없는 프로세스가 된다)
   const bgOn = bgCount() > 0;
-  if (bgOn) void stopAllBg().finally(() => process.exit(0));
-  setTimeout(() => process.exit(0), bgOn ? 6000 : 1500).unref();
+  const least = new Promise((r) => setTimeout(r, bgOn ? 0 : 1500));
+  void Promise.all([browserOff, least, bgOn ? stopAllBg() : null]).finally(() => process.exit(0));
+  setTimeout(() => process.exit(0), 12_000).unref();
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
 process.on('SIGINT', () => void shutdown('SIGINT'));

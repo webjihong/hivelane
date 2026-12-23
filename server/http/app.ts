@@ -644,13 +644,13 @@ export function createApp(d: AppDeps): Hono<Env> {
   /* 브라우저(1-c) */
   const hub = () => { const b = mcp().browser; if (!b) throw new HttpError(409, st('외부 연결을 쓸 수 없습니다')); return b; };
   const orgParam = (c: Context<Env>) => { const id = c.req.param('org') ?? ''; if (!store.getOrg(id)) throw new HttpError(404, st('조직이 없습니다')); return id; };
-  const browserZ = z.object({ enabled: z.boolean(), mode: z.enum(['dedicated', 'chrome']), headless: z.boolean(), chromeProfile: z.string().max(80).nullable(), allowed: z.array(z.string().max(200)).max(100), blocked: z.array(z.string().max(200)).max(100), po: z.boolean() }).partial();
+  const browserZ = z.object({ enabled: z.boolean(), mode: z.enum(['dedicated', 'chrome']), headless: z.boolean(), chromeProfile: z.string().max(80).nullable(), allowed: z.array(z.string().max(200)).max(100), blocked: z.array(z.string().max(200)).max(100), po: z.boolean(), idleMin: z.number().int().min(0).max(10080), loginHoldMin: z.number().int().min(0).max(10080) }).partial();
   app.put('/api/mcp/browser/:org', async (c) => { localOnly(c); const b = await body(c, browserZ); return c.json(hub().setConfig(orgParam(c), b)); });
   // 「맥에서 로그인」: 조직 브라우저를 그 주소로 연다(사람이 직접 로그인 · 쿠키는 그 조직 프로필에만)
   app.post('/api/mcp/browser/:org/open', async (c) => {
     localOnly(c);
     const b = await body(c, z.object({ url: z.string().url().max(2000) }));
-    try { await hub().call(orgParam(c), 'browser_navigate', { url: b.url }); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); }
+    try { await hub().open(orgParam(c), b.url); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); }
     return c.json({ ok: true });
   });
   app.post('/api/mcp/browser/:org/stop', async (c) => { localOnly(c); await hub().stop(orgParam(c)); return c.json({ ok: true }); });

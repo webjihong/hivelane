@@ -71,7 +71,9 @@ export interface McpConnectionView {
   orgs: { org_id: string; enabled: boolean; po_enabled: boolean }[];
 }
 /** 조직 브라우저(1-c): dedicated 전용 브라우저(조직별 프로필) · chrome 지금 쓰는 Chrome(확장) */
-export interface BrowserConfig { enabled: boolean; mode: 'dedicated' | 'chrome'; headless: boolean; chromeProfile: string | null; allowed: string[]; blocked: string[]; po: boolean }
+export interface BrowserConfig { enabled: boolean; mode: 'dedicated' | 'chrome'; headless: boolean; chromeProfile: string | null; allowed: string[]; blocked: string[]; po: boolean;
+  /** 아무도 안 쓰면 이 분 뒤 창을 닫는다(0 = 닫지 않음) */ idleMin: number;
+  /** 사람의 로그인·답을 기다리는 동안은 이 분까지 창을 남긴다(0 = 끝까지) */ loginHoldMin: number }
 /** first_ok 처음 1회 허락(팀) · auto 이 도구 항상 허락 · conn 이 연결 전체 항상 허락(위험 제외, 키는 <연결>:*) · deny 이 도구 항상 거절 */
 export interface McpGrantView { org_id: string; grant_key: string; level: 'first_ok' | 'auto' | 'conn' | 'deny'; granted_at: string; granted_by: string }
 /** 기다리는 승인(팀 카드·총괄 대화 카드) */
