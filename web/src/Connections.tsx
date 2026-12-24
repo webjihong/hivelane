@@ -11,7 +11,7 @@ import { t } from './i18n.ts';
 import { act, api, snapshot, toast, useBox } from './store.ts';
 import { Section } from './ui.tsx';
 
-interface BrowserState { config: BrowserConfig; running: boolean; url: string | null; lock: { holder: string; at: number } | null }
+interface BrowserState { config: BrowserConfig; running: boolean; url: string | null; lock: { holder: string; at: number } | null; held?: { id: string; holder: string; shown: boolean }[] }
 /** 총괄 터미널 실행 「항상 허락」(command '*' = 이 터미널 모두 · 위험 제외) */
 interface TermGrantView { org_id: string; key: string; command: string; name?: string; prod?: boolean; by: string; at: string }
 interface McpState { catalog: McpCatalogView[]; connections: McpConnectionView[]; grants: McpGrantView[]; approvals: McpApprovalView[]; callback?: string; browser?: Record<string, BrowserState>; termGrants?: TermGrantView[]; termProdAlways?: Record<string, boolean> }
@@ -308,7 +308,7 @@ function BrowserOrg({ org, b, sites, ro }: { org: NonNullable<StateSnapshot['org
               <span className="small muted">{t('차례가 끝나도 창은 남습니다 · 창을 직접 닫아도 되고, 다음에 쓸 때 다시 열립니다')}</span>
             </div>
           )}
-          {cfg.mode === 'dedicated' && cfg.headless && <div className="small muted">{t('창 숨기기가 켜져 있어도 「맥에서 열어 로그인」은 보이는 창으로 엽니다(그 창이 닫힐 때까지)')}</div>}
+          {cfg.mode === 'dedicated' && cfg.headless && <div className="small muted">{t('로그인처럼 직접 할 일이 생기면 그 창이 맥에 저절로 뜨고, 끝나면 다시 숨습니다. 쓰는 동안 Dock 에 크롬 아이콘이 하나 더 보입니다')}</div>}
           <div className="mc-doms">
             <label className="small">{t('허용 사이트(비우면 전부 · 한 줄에 하나)')}<textarea className="txt" rows={2} disabled={ro} value={allowed} placeholder="admin.example.com" onChange={(e) => setAllowed(e.target.value)} onBlur={() => void save({ allowed: lines(allowed) })} /></label>
             <label className="small">{t('막을 사이트(한 줄에 하나)')}<textarea className="txt" rows={2} disabled={ro} value={blocked} placeholder="bank.example.com" onChange={(e) => setBlocked(e.target.value)} onBlur={() => void save({ blocked: lines(blocked) })} /></label>
@@ -318,6 +318,7 @@ function BrowserOrg({ org, b, sites, ro }: { org: NonNullable<StateSnapshot['org
             <div className="mc-conn-a">
               <input className="txt grow" value={url} onChange={(e) => setUrl(e.target.value)} aria-label={t('열 주소')} />
               <button className="btn primary" type="button" disabled={!/^https?:\/\/.+/.test(url.trim())} onClick={() => void open()} title={t('사이트 첫 로그인·2단계 인증·캡차는 여기서 직접')}>{t('맥에서 열어 로그인')}</button>
+              {b?.held?.some((h) => h.holder === 'user') && <button className="btn" type="button" onClick={() => void act(async () => { for (const h of b.held!.filter((x) => x.holder === 'user')) await api(`/api/mcp/browser/${org.id}/held/${h.id}/done`, 'POST', {}); await loadMcp(); })}>{cfg.headless ? t('다 했어요 · 다시 숨기기') : t('다 했어요')}</button>}
               {b?.running && <button className="btn" type="button" onClick={() => void act(async () => { await api(`/api/mcp/browser/${org.id}/stop`, 'POST', {}); await loadMcp(); })}>{t('멈추기')}</button>}
               {cfg.mode === 'dedicated' && <button className="btn" type="button" onClick={() => { if (confirm(t('「{org}」 전용 브라우저의 로그인·쿠키를 모두 지울까요?', { org: org.name }))) void act(async () => { await api(`/api/mcp/browser/${org.id}/reset`, 'POST', {}); await loadMcp(); }, t('로그아웃했습니다')); }}>{t('로그아웃(프로필 지우기)')}</button>}
             </div>
@@ -502,6 +503,31 @@ export function ApprovalBatch({ list: all0 }: { list: McpApprovalView[] }) {
       <button className="btn" type="button" onClick={() => void all('deny')}>{t('모두 거절')}</button>
     </div>
   );
+}
+
+/** 사람이 할 일의 브라우저 창을 맥에 띄운다. 휴대폰에서 누르면 맥에 띄워만 둔다 */
+export const showWindow = (org: string, id: string) => act(async () => {
+  const r = await api<{ local: boolean }>(`/api/mcp/browser/${encodeURIComponent(org)}/held/${encodeURIComponent(id)}/show`, 'POST', {});
+  toast(r.local ? t('브라우저 창을 띄웠습니다') : t('맥에 창을 띄워 두었습니다 · 맥에서 해 주세요'), 'good');
+});
+
+/** 질문 카드의 「창 열기」 */
+export function WindowButton({ org, id }: { org: string; id: string }) {
+  const remote = useBox(snapshot)?.access === 'remote';
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="tc-ask-o">
+      <button type="button" className="btn" disabled={busy} onClick={() => { setBusy(true); void showWindow(org, id).finally(() => setBusy(false)); }}>🖥 {remote ? t('맥에 창 띄워 두기') : t('창 열기')}</button>
+      <span className="small muted">{remote ? t('맥에서 해야 하는 일입니다 · 끝나면 답해 주세요') : t('끝나면 답해 주세요 · 창은 다시 숨깁니다')}</span>
+    </div>
+  );
+}
+
+/** 총괄 대화의 브라우저 단추(action:browser:<조직>:<id>:<show|done>) */
+export function BrowserActionButton({ href, label }: { href: string; label: string }) {
+  const [, org, id, what] = href.slice('action:'.length).split(':');
+  const [done, setDone] = useState(false);
+  return <button type="button" className={`btn${what === 'show' ? ' primary' : ''}`} disabled={done} onClick={() => void (what === 'show' ? showWindow(org!, id!) : act(async () => { await api(`/api/mcp/browser/${encodeURIComponent(org!)}/held/${encodeURIComponent(id!)}/done`, 'POST', {}); setDone(true); }))}>{label}</button>;
 }
 
 /** 총괄 대화의 승인 카드 단추(action:mcp:<id>:<choice>) */

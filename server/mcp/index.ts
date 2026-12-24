@@ -15,13 +15,14 @@ import { newId, nowIso, parseJson, truncate } from '../util.ts';
 import type { McpAccess, McpApprovalView, McpCatalogView, McpConnectionView, McpGrantView, McpToolClass, TemplateRole } from '../../shared/types.ts';
 import { CATALOG, catalogOf, classifyTool } from './catalog.ts';
 import { siteOf } from '../../shared/site.ts';
-import { argKey, look, newLink, readOnlyRun, staysOnSite, type Link, type Look } from './browserLook.ts';
+import { argKey, here, look, newLink, readOnlyRun, staysOnSite, type Link, type Look } from './browserLook.ts';
 import { isMoneyBrowser, isMoneyButton, isMoneyText, isMoneyTool, logSuper, superOf } from '../teams/superPerm.ts';
 import { detectAuth, ensureFresh, finishLogin, refreshNow, startLogin } from './oauth.ts';
 
 /** 도구 결과의 인증 실패 표시 */
 const AUTH_FAIL = /(rejected the authorization header|\b401\b|unauthori[sz]ed|invalid[_ ]token|token (has )?expired|expired token|authentication required)/i;
 import { ghToken } from './gh.ts';
+import type { WinInfo } from './chromeHide.ts';
 import { classifyBrowser, hostOf, siteRule, type BrowserHub } from './browser.ts';
 import { caiServer, classifyCai, type ClaudeAiDirectory } from './claudeai.ts';
 
@@ -405,7 +406,7 @@ export class McpRegistry {
       }
     }
     const note = names.length
-      ? `\n\n## 외부 연결(이 조직)\n- 쓸 수 있는 연결: ${names.join(', ')}. 도구 이름은 mcp__<연결>__<도구>.\n- 읽기는 바로 된다. 보내기·만들기·고치기 같은 쓰기는 사람 승인 카드를 거칠 수 있다(승인될 때까지 기다린다). 거절되면 다른 방법을 찾거나 사람에게 묻는다.\n- 이 연결은 이 조직 계정이다. 다른 조직의 일에 쓰지 않는다. 토큰·비밀번호를 대화나 보고에 쓰지 않는다.${browserAccess !== 'none' ? `\n- 브라우저(mcp__browser__*)는 맥에서 돈다. API·연결이 있으면 그것을 먼저 쓰고, 없을 때 브라우저를 쓴다. 비밀번호·인증번호는 입력하지 않는다. 로그인·2단계 인증·캡차가 나오면 ask_human 으로 「맥에서 로그인해 주세요(사이트·이유)」라고 부탁하고 기다린다(총괄은 답에 같은 부탁을 쓴다). 로그인할 탭은 닫지 말고 그대로 둔다: 차례가 끝나도 창은 남고, 다음 차례에 browser_tabs(list)로 그 탭을 골라 이어 간다.${bcfg?.mode === 'dedicated' && bcfg.headless ? ' 지금은 「창 숨기기」가 켜져 있어 사람에게 창이 보이지 않는다. 로그인을 부탁할 때는 「맥의 설정 › 연결 › 브라우저에서 이 조직에 로그인 주소를 넣고 「맥에서 열어 로그인」을 눌러 주세요(보이는 창으로 열립니다)」라고 주소와 함께 쓴다.' : ''} 캡차를 풀거나 우회하지 않는다. 보내기·저장·제출·결제·삭제는 승인 카드를 거친다(사용자가 허락한 사이트에서는 결제·파일 올리기만 묻는다). 화면 글자를 읽을 때는 browser_snapshot 이나 읽기만 하는 짧은 browser_evaluate(async·대기·쿠키·저장소 없이 값만 돌려주는 화살표 함수)를 쓴다 — 묻지 않고 바로 된다. browser_run_code_unsafe 는 허락한 사이트에서도 물으니 꼭 필요할 때만 쓴다. 여러 팀이 같은 브라우저를 쓰므로 일이 끝나면 쓰던 탭을 닫는다.` : ''}`
+      ? `\n\n## 외부 연결(이 조직)\n- 쓸 수 있는 연결: ${names.join(', ')}. 도구 이름은 mcp__<연결>__<도구>.\n- 읽기는 바로 된다. 보내기·만들기·고치기 같은 쓰기는 사람 승인 카드를 거칠 수 있다(승인될 때까지 기다린다). 거절되면 다른 방법을 찾거나 사람에게 묻는다.\n- 이 연결은 이 조직 계정이다. 다른 조직의 일에 쓰지 않는다. 토큰·비밀번호를 대화나 보고에 쓰지 않는다.${browserAccess !== 'none' ? `\n- 브라우저(mcp__browser__*)는 맥에서 돈다. API·연결이 있으면 그것을 먼저 쓰고, 없을 때 브라우저를 쓴다. 비밀번호·인증번호는 입력하지 않는다. 로그인·2단계 인증·캡차가 나오면 ${bcfg?.mode === 'dedicated' ? (w.who === 'po' ? '그 페이지를 연 채로 ask_browser(what: 할 일, done_url: 끝나면 닿는 주소)를 부르고 답을 마친다. 사용자가 끝냈다고 하면 ask_browser(done: true)로 창을 다시 숨긴 뒤 이어 간다.' : '그 페이지를 연 채로 ask_human(question: 사이트·할 일·이유, browser: true, done_url: 끝나면 닿는 주소)으로 부탁하고 기다린다.') + ' 그러면 「창 숨기기」여도 보던 그 페이지가 맥에 저절로 뜨고, 끝나면 다시 숨는다. 결정·승인을 묻는 질문에는 쓰지 않는다. 사람이 쓰는 동안 그 탭은 조작할 수 없다(다른 일은 새 탭에서).' : (w.who === 'po' ? '답에' : 'ask_human 으로') + ' 「맥에서 로그인해 주세요(사이트·이유)」라고 부탁하고 기다린다.'} 로그인할 탭은 닫지 말고 그대로 둔다: 차례가 끝나도 창은 남고, 다음 차례에 browser_tabs(list)로 그 탭을 골라 이어 간다. 캡차를 풀거나 우회하지 않는다. 보내기·저장·제출·결제·삭제는 승인 카드를 거친다(사용자가 허락한 사이트에서는 결제·파일 올리기만 묻는다). 화면 글자를 읽을 때는 browser_snapshot 이나 읽기만 하는 짧은 browser_evaluate(async·대기·쿠키·저장소 없이 값만 돌려주는 화살표 함수)를 쓴다 — 묻지 않고 바로 된다. browser_run_code_unsafe 는 허락한 사이트에서도 물으니 꼭 필요할 때만 쓴다. 여러 팀이 같은 브라우저를 쓰므로 일이 끝나면 쓰던 탭을 닫는다.` : ''}`
       : '';
     const lastUrl = { v: '' };
     const holder = w.teamId ?? 'po';
@@ -413,6 +414,8 @@ export class McpRegistry {
     const seen = new WeakMap<object, Seen>();
     const gate = (tool: string, input: unknown): GateResult => (tool.startsWith('mcp__browser__') ? this.gateBrowser(w, browserAccess, tool.slice('mcp__browser__'.length), input, lastUrl, session, link, link ? seen.get(input as object) ?? { look: null } : undefined) : this.gate(w, byKey, tool, input, session));
     const after = async (tool: string, response: unknown): Promise<string | null> => {
+      // 어느 탭을 보고 있었는지 남긴다(사람에게 부탁할 때 그 페이지를 띄우려고)
+      if (link && tool.startsWith('mcp__browser__')) { const u = this.browser?.status(w.orgId).url; if (u) await here(link, u); return null; }
       const m = tool.match(/^mcp__(.+?)__/);
       const hit = m ? byKey.get(m[1]!) : undefined;
       if (!hit || hit.row.service === 'claudeai') return null;
@@ -424,8 +427,10 @@ export class McpRegistry {
       if (!tool.startsWith('mcp__browser__') || !this.browser) return null;
       const r = await this.browser.acquire(w.orgId, holder, signal);
       if (!r.ok) return r.reason;
-      await this.browser.use(w.orgId, holder);
       const name = tool.slice('mcp__browser__'.length);
+      const busy = await this.humanTab(w.orgId, name, input, link, session);
+      if (busy) return busy;
+      await this.browser.use(w.orgId, holder);
       if (link && input && typeof input === 'object' && needsLook(name, input as Record<string, unknown>)) {
         const url = await this.browser.ensure(w.orgId).catch(() => null);
         const s: Seen = { look: url ? await look(link, url, name, input) : null };
@@ -436,6 +441,32 @@ export class McpRegistry {
       return null;
     };
     return { servers, allowed, note: note + expiredNote + caiNote, gate, before, after, artifacts };
+  }
+
+  /** 사람이 창에서 직접 하는 중인 탭이면 막는 이유(다른 탭에서 하는 일은 그대로 된다) */
+  private async humanTab(orgId: string, name: string, input: unknown, link: Link | null, session: SessionAllow): Promise<string | null> {
+    const hub = this.browser!;
+    if (!hub.heldOf(orgId).some((h) => h.target)) return null;
+    const i = (input ?? {}) as { action?: string; index?: number };
+    const other = st('사람이 이 브라우저 창에서 직접 하는 중입니다(로그인 등). 그 탭은 건드리지 말고, 다른 일은 browser_tabs(action: "new")로 새 탭을 열어 하세요.');
+    if (name === 'browser_tabs' && !(i.action === 'close')) return null;
+    // 창 전체를 닫거나 다른 탭까지 만질 수 있는 것
+    if (name === 'browser_close' || name === 'browser_run_code_unsafe' || (name === 'browser_tabs' && i.index !== undefined)) return other;
+    const u = hub.status(orgId).url;
+    const now = link && u ? await here(link, u) : null;
+    // 아직 어느 탭인지 모르면(새 세션의 첫 탭은 늘 맨 앞 탭) 새 탭을 열게 한다
+    return now ? (hub.isHeld(orgId, now.target) ? other : null) : session.ownTab ? null : other;
+  }
+
+  /** 이 팀·총괄이 지금(또는 마지막으로) 보던 브라우저 탭. 브라우저를 쓰지 않았으면 null */
+  async browserHere(orgId: string, teamId: string | null, within = Infinity): Promise<WinInfo | null> {
+    const cfg = this.browser?.config(orgId);
+    const u = this.browser?.status(orgId).url;
+    if (!u || cfg?.mode !== 'dedicated') return null;
+    const last = [...this.links].filter(([k, l]) => k.startsWith(`${orgId}|${teamId ?? 'po'}|`) && l.last).map(([, l]) => l).sort((a, b) => b.last!.at - a.last!.at)[0];
+    if (!last || Date.now() - last.last!.at > within) return null;
+    const p = (await here(last, u)) ?? last.last!;
+    return /^https?:/.test(p.url) ? p : null;
   }
 
   /** 도구 호출이 인증 실패로 돌아옴: 갱신 토큰이 있으면 바로 갱신, 아니면 「만료」로 표시 */
@@ -470,7 +501,7 @@ export class McpRegistry {
     const host = (seen ? hostOf(now?.url ?? '') : hostOf(lastUrl)) || '-';
     const out = (r: BrowserJudge['r'], why: string, x: Partial<BrowserJudge> = {}): BrowserJudge => ({ r, why, cls, kind, host, grantKey: `browser:${host}:${kind}`, site: null, ...x });
     if (a.deny) return out('deny', 'denied', { reason: a.deny });
-    if (/^browser_(type|fill_form|press_key)$/.test(name) && els.some((e) => e.type === 'password' || /password|one-time-code|^cc-/.test(e.auto))) return out('deny', 'denied', { reason: st('비밀번호·인증번호 칸은 AI 가 입력하지 않습니다. ask_human 으로 「맥에서 로그인해 주세요」라고 부탁하세요.') });
+    if (/^browser_(type|fill_form|press_key)$/.test(name) && els.some((e) => e.type === 'password' || /password|one-time-code|^cc-/.test(e.auto))) return out('deny', 'denied', { reason: st('비밀번호·인증번호 칸은 AI 가 입력하지 않습니다. 사람에게 창을 띄워 부탁하세요(팀은 ask_human 의 browser: true, 총괄은 ask_browser).') });
     // 링크·이동으로 막은 사이트에 가 있어도 거기서는 아무것도 하지 못한다
     for (const u of urls) { const at = hostOf(u); const no = at ? siteRule(at, cfg) : null; if (no) return out('deny', 'denied', { reason: no }); }
     // 실제 단추 글자가 돈 이야기면 AI 가 뭐라고 적었든 위험으로 본다(목록으로 가는 링크는 이동)

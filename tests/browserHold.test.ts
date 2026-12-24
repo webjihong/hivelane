@@ -15,7 +15,7 @@ const fakeSpawn = (env: Record<string, string> = {}) => ((_c: string, a: string[
 function setup(env?: Record<string, string>) {
   const { cfg, store } = testEnv();
   const org = store.listOrgs()[0]!.id;
-  const hub = new BrowserHub(store, cfg.home, fakeSpawn(env));
+  const hub = new BrowserHub(store, cfg.home, fakeSpawn(env), () => false);
   hubs.push(hub);
   hub.setConfig(org, { enabled: true });
   const states = new Map<string, HolderState>();

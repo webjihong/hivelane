@@ -214,13 +214,13 @@ describe('브라우저(1-c)', () => {
       ensure: async () => 'http://127.0.0.1:1/mcp',
       acquire: async () => ({ ok: true }),
       use: async () => { used++; },
-      waitingOther: () => other,
+      waitingOther: () => other, heldOf: () => [], status: () => ({ running: false, url: null }),
       screenshot: async () => { shots++; return 'approve-1.png'; },
     } as never;
     const w = { orgId: e.a, teamId: 't1', who: 'team' as const };
     const s = await e.reg.forSession(w, () => 'write');
     expect(s.servers.browser).toMatchObject({ type: 'http' });
-    expect(s.note).toContain('맥에서 로그인해 주세요');
+    expect(s.note).toContain('browser: true');
     expect(Object.keys((await e.reg.forSession({ orgId: e.b, teamId: 't2', who: 'team' }, () => 'write')).servers)).not.toContain('browser');
     expect(s.gate('mcp__browser__browser_navigate', { url: 'https://admin.shop.com/' })).toEqual({ allow: true });
     const g = s.gate('mcp__browser__browser_click', { element: '보내기 버튼' });
@@ -243,7 +243,7 @@ describe('브라우저(1-c)', () => {
     expect(s.gate('mcp__browser__browser_tabs', { action: 'new' })).toEqual({ allow: true });
     expect(s.gate('mcp__browser__browser_navigate', { url: 'https://a.com/' })).toEqual({ allow: true });
     // 창 숨기기가 켜진 조직은 로그인 부탁 방법을 따로 안내한다
-    expect(s.note).toContain('「맥에서 열어 로그인」을 눌러 주세요');
+    expect(s.note).toContain('맥에 저절로 뜨고, 끝나면 다시 숨는다');
     // 읽기만 역할은 바꾸는 행동 거절
     const ro = await e.reg.forSession(w, () => 'read');
     expect(ro.gate('mcp__browser__browser_click', { element: '저장' })).toMatchObject({ allow: false });
@@ -257,7 +257,7 @@ describe('브라우저(1-c)', () => {
     expect(await hub.acquire(e.a, 't1')).toEqual({ ok: true });
     const ac = new AbortController();
     const waiting = hub.acquire(e.a, 't2', ac.signal);
-    setTimeout(() => hub.release(e.a, 't1'), 100);
+    setTimeout(() => hub.unlock(e.a, 't1'), 100);
     expect(await waiting).toEqual({ ok: true });
     expect(hub.lockOf(e.a)?.holder).toBe('t2');
   });

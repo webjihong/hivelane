@@ -1,5 +1,6 @@
 import { forAgent } from '../uploads.ts';
 import { isOpt, st } from '../i18n.ts';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentDefinition } from '@anthropic-ai/claude-agent-sdk';
@@ -10,6 +11,8 @@ import type { Notice, Notifier } from '../notify/index.ts';
 import { leadNotify, leadOwned, queueFallback } from '../notify/route.ts';
 import { isMoneyText, logSuper, poPermitsOn, SUPER_APPROVAL, superBlocked, superOf } from './superPerm.ts';
 import { hardReasonAsync, logPermit, PERMIT_WINDOW_MS, type VisibilityFn } from './permits.ts';
+import { asksLogin, atDone } from '../mcp/browser.ts';
+import type { WinInfo } from '../mcp/chromeHide.ts';
 import { CHOICE_LABEL, choicesFor, choiceText, SITE_WARN, roleAccess, type ApprovalChoice, type GateResult, type McpApprovals, type McpRegistry, type SessionMcp, type Who } from '../mcp/index.ts';
 import { beginJob, endJob, estimateNudge, markCurrent, planEstimates, planJob, reportProgress } from '../progress.ts';
 import { addWorktree, collectChanges, wipCount, isGoneWorktreeError, prepareDeps, pruneWorktrees, removeWorktree, slug, unmergedPaths } from '../projects/git.ts';
@@ -69,7 +72,7 @@ interface Live {
   loop: Promise<void> | null;
   pending: string[];
   reported: { status: 'done' | 'failed'; summary: string } | null;
-  asked: { question: string; options: string[]; kind?: 'approval' | 'tools'; command?: string; tools?: string[]; reason?: string } | null;
+  asked: { question: string; options: string[]; /** 사람에게 띄울 브라우저 탭 */ page?: WinInfo; auto?: boolean; doneUrl?: string | null; kind?: 'approval' | 'tools'; command?: string; tools?: string[]; reason?: string } | null;
   /** 사람이 승인한 명령(한 번 실행하면 소진) */
   approved: Set<string>;
   /** 이 작업 동안 허락된 명령(총괄 승인 범위 「이 작업 동안」) */
@@ -748,7 +751,7 @@ export class Orchestrator {
         const poReview = !!a.kind && !hard && permitsOn;
         // 사람에게 가는 이유(총괄 도구·사건에 그대로 보인다)
         const block = !a.kind || poReview ? null : hard ? { code: 'hard', detail: hard } : { code: 'off', detail: '옵션 꺼짐(조직 설정 「총괄이 권한 요청 판단」)' };
-        const q = { text: a.question, options: a.options, asked_at: nowIso(), ...(a.kind ? { kind: a.kind, command: a.command, tools: a.tools, reason: a.reason } : {}), ...(poReview ? { po_review: true, po_until: new Date(Date.now() + PERMIT_WINDOW_MS).toISOString() } : {}), ...(block ? { po_block: block } : {}) };
+        const q = { text: a.question, options: a.options, asked_at: nowIso(), ...(a.kind ? { kind: a.kind, command: a.command, tools: a.tools, reason: a.reason } : {}), ...(poReview ? { po_review: true, po_until: new Date(Date.now() + PERMIT_WINDOW_MS).toISOString() } : {}), ...(block ? { po_block: block } : {}), ...(a.page ? { browser: { id: randomUUID().slice(0, 8), url: a.page.url, auto: !!a.auto } } : {}) };
         store.updateTeam(teamId, { state: after.lifetime === 'standing' ? 'idle' : 'waiting_human', question: JSON.stringify(q) });
         store.addMessage({ team_id: teamId, from_label: 'PM', to_label: '사용자', kind: 'question', body: a.question + (a.options.length ? `\n${st('선택지: {options}', { options: a.options.join(' / ') })}` : '') });
         const subject = a.kind === 'tools' ? (a.tools ?? []).join(', ') : a.command ?? '';
@@ -759,8 +762,10 @@ export class Orchestrator {
           return;
         }
         if (a.kind && hard && permitsOn) logPermit(store, { team_id: teamId, kind: a.kind, subject, decision: 'hard', by: '엔진', reason: hard, scope: null });
-        store.addPoEvent('ask_human', teamId, { question: a.question, ...(a.kind ? { kind: a.kind } : {}), ...(block ? { human_why: block.detail } : {}) });
-        this.deps.notifier.send({ title: st('사람 확인 필요'), body: `${after.name}: ${a.question}`, level: 'crit', url: `/#team-${teamId}`, tag: `ask-${teamId}`, scope: `team:${teamId}` });
+        const mine = 'browser' in q ? q.browser : null;
+        if (mine) this.deps.mcp?.reg.browser?.askHeld(after.org_id ?? 'o-default', teamId, { id: mine.id, page: a.page!, doneUrl: a.doneUrl, auto: mine.auto });
+        store.addPoEvent('ask_human', teamId, { question: a.question + (mine?.auto ? '\n(사용자가 맥의 브라우저 창에서 직접 할 일이다. 대신 답하지 말고, 사용자가 끝냈다고 하면 그때 전한다)' : ''), ...(a.kind ? { kind: a.kind } : {}), ...(block ? { human_why: block.detail } : {}) });
+        this.deps.notifier.send({ title: mine?.auto ? st('맥에서 직접 할 일') : st('사람 확인 필요'), body: `${after.name}: ${a.question}${mine?.auto ? `\n${st('맥에 창을 띄웁니다. 닫았으면 질문 카드의 「창 열기」로 다시 여세요.')}` : ''}`, level: 'crit', url: `/#team-${teamId}`, tag: `ask-${teamId}`, scope: `team:${teamId}` });
         return;
       }
       // 로그인이 풀림: 장애로 세지 않는다. 같은 지시로 다시 돌면 위의 bind 가 다른 계정으로 바꾸거나 로그인 기다림으로 세운다
@@ -931,7 +936,15 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       reportProgress: (pct, doing) => reportProgress(store, teamId, pct, doing),
       checkItem: (index, done) => (store.checkItem(teamId, index, done) && (markCurrent(store, teamId), true) ? `${index}번을 ${done ? '완료' : '미완료'}로 표시했다.` : `${index}번 할 일이 없다.`),
       setStage: (stage) => { store.updateTeam(teamId, { stage }); return `단계를 ${['기획', '구현', '검사', '보고'][stage]}(으)로 바꿨다.`; },
-      askHuman: (question, options) => { l.asked = { question, options }; return '질문을 올렸다. 지금 턴을 끝내라. 답은 다음 메시지로 온다.'; },
+      askHuman: async (question, options, browser) => {
+        const reg = this.deps.mcp?.reg;
+        // 글자 추측은 보조: 부탁으로 보이면 「창 열기」 단추만 붙이고 저절로 띄우지는 않는다
+        const page = reg?.browser && (browser || asksLogin(question)) ? await reg.browserHere(store.getTeam(teamId)?.org_id ?? 'o-default', teamId, browser ? undefined : 30 * 60_000).catch(() => null) : null;
+        if (browser && !page) return '거절: 사람에게 띄울 페이지가 없다(전용 브라우저에서 연 페이지가 없음). 먼저 그 페이지를 browser_navigate 로 연 뒤 다시 부르거나, 브라우저가 필요 없는 질문이면 browser 없이 물어라.';
+        if (browser?.doneUrl && atDone(page!.url, browser.doneUrl) && !page!.secret) return '거절: 지금 페이지가 이미 done_url 이다. 끝난 뒤에만 닿는 주소를 주거나 done_url 없이 다시 불러라.';
+        l.asked = { question, options: browser && !options.length ? [st('다 했어요')] : options, ...(page ? { page, auto: !!browser, doneUrl: browser?.doneUrl ?? null } : {}) };
+        return `질문을 올렸다.${browser ? ' 턴이 끝나면 그 페이지가 맥에 뜬다.' : ''} 지금 턴을 끝내라. 답은 다음 메시지로 온다.`;
+      },
       requestApproval: (command, reason) => {
         const cmd = command.trim();
         // 승인해도 실행할 수 없는(하드 차단) 명령은 묻지 않는다 — 사람이 직접 실행하도록 안내
@@ -1421,6 +1434,14 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (this.isRunning(teamId)) this.L(teamId).pending.push(`${HOURS_NOTE} ${text}`);
   }
 
+  /** 브라우저에서 할 일이 끝난 것을 엔진이 확인함(끝난 주소에 닿음) → 답이 온 것처럼 이어서 하게 */
+  browserDone(teamId: string, url: string): void {
+    const { store } = this.deps;
+    if (this.isRunning(teamId) || !store.getTeam(teamId)?.question) return;
+    store.addMessage({ team_id: teamId, from_label: 'PO 엔진', to_label: 'PM', kind: 'engine', body: st('브라우저에서 끝난 것을 확인했습니다({url}) · 이어서 진행합니다', { url: truncate(url.replace(/[?#].*$/, ''), 200) }) });
+    this.answer(teamId, '(자동 확인) 사용자가 브라우저에서 할 일을 끝냈다. 이어서 진행해라.', '사용자', { silent: true });
+  }
+
   /** 총괄이 대신 답해도 되는 질문인가: PM 질문(ask_human)·완료 뒤 종료 대기. 예산·명령 승인·임시 권한은 사람만 답한다 */
   static poCanAnswer(question: string | null): boolean {
     if (!question) return false;
@@ -1432,7 +1453,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const { store } = this.deps;
     const team = store.getTeam(teamId);
     if (!team) throw new Error(st('팀이 없습니다'));
-    const q = parseJson<{ kind?: string; command?: string; tools?: string[]; approval_id?: string; po_review?: boolean } | null>(team.question, null);
+    const q = parseJson<{ kind?: string; command?: string; tools?: string[]; approval_id?: string; po_review?: boolean; browser?: { id: string; url: string } } | null>(team.question, null);
     // 외부 연결 승인 카드: 도구 호출이 기다리고 있다(턴은 도는 중) → 답만 넘긴다
     if (q?.kind === 'mcp' && q.approval_id && this.deps.mcp) {
       // 카드 선택지(이번만·이 작업 동안·이 도구 항상·이 연결 전체 항상·거절·이 도구 항상 거절) — 예전 「승인·이 항목 자동 승인」도 받는다
@@ -1445,6 +1466,8 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       return 'delivered';
     }
     if (!team.question || !['waiting_human', 'paused', 'idle', 'down'].includes(team.state) || this.isRunning(teamId)) throw new ConflictError(st('지금은 답할 질문이 없습니다'));
+    // 브라우저에서 할 일을 마쳤다는 답 → 창을 다시 숨긴다
+    if (q?.browser) this.deps.mcp?.reg.browser?.release(team.org_id ?? 'o-default', q.browser.id);
     // 운영 시간 밖: 팀을 다시 일하게 하는 답은 받아 두거나(시작 때) 이 팀만 지금 켠다. 끝내는 답은 바로 처리
     const ends = isOpt(text, '여기서 마무리') || (q?.kind === 'close' && isOpt(text, '업무팀 작업종료')) || (q?.kind === 'budget' && text.includes('마무리'));
     if (!ends && this.isClosed(teamId)) {
@@ -1486,7 +1509,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (q?.kind === 'close' && isOpt(text, '업무팀 작업종료')) { this.finalizeTask(teamId, st('사용자')); return 'delivered'; }
     if (isOpt(text, '여기서 마무리')) { store.updateTeam(teamId, { question: null }); this.finish(teamId, { status: 'done', summary: `${st('사용자가 여기서 마무리를 선택했다.')}\n${store.summaries(teamId, 1)[0]?.body ?? ''}` }, { confirmed: true }); return 'delivered'; }
     store.updateTeam(teamId, { question: null, state: 'running', nudges: 0, paused_reason: null, pause_kind: null });
-    const said = forAgent(this.deps.cfg, text);
+    const said = forAgent(this.deps.cfg, text) + (q?.browser ? `\n(부탁했던 브라우저 탭: ${q.browser.url} — 창이 떠 있었다면 다시 숨겼다. browser_tabs(list)로 그 탭을 골라 결과를 확인하고 이어 가라)` : '');
     if (team.lifetime === 'standing') { store.updateTeam(teamId, { state: 'idle' }); this.wake(teamId, `${by} 답변: ${said}`); return 'delivered'; }
     this.kick(teamId, `${by} 답변: ${said}`);
     this.replayDeferred(teamId);

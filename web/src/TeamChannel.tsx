@@ -4,7 +4,7 @@ import { whenText } from './OpHours.tsx';
 import { PurgeBar, PurgeButton, PurgeScope } from './Purge.tsx';
 import { MsgActions, QuoteButton, QuoteKey, QuoteSelect, QuotedText, makeQuote, qAttrs } from './Quote.tsx';
 import { TeamProgress, WaitLines } from './Progress.tsx';
-import { ApprovalBatch } from './Connections.tsx';
+import { ApprovalBatch, WindowButton } from './Connections.tsx';
 import { NewBelow, useStickToBottom } from './stick.tsx';
 import type { StateSnapshot, TeamDetail, TeamView } from '../../shared/types.ts';
 import { ChatInput } from './ChatInput.tsx';
@@ -166,6 +166,7 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
           <div className={`tc-ask${approval ? ' approval' : ''}`}>
             <div className="tc-ask-h">{approval ? t('명령 승인 요청') : t('PM 질문')} · {hhmm(tm.question!.asked_at)} · {t('답하면 바로 다시 일합니다')}</div>
             <div className="tc-ask-q"><RichText text={tm.question!.text} /></div>
+            {tm.question?.browser && <WindowButton org={tm.org_id ?? 'o-default'} id={tm.question.browser.id} />}
             {tm.question!.options.length > 0 && (
               <div className="tc-ask-o">{tm.question!.options.map((o, i) => <button key={o} type="button" className={`btn${i === 0 ? ' primary' : ''}`} onClick={() => { if (okOption(o)) void send(o); }}>{o}</button>)}</div>
             )}

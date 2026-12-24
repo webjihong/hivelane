@@ -5,6 +5,7 @@
  *   끝까지 돌면 그 결과를 그대로 세션에 준다(원래 스크립트를 다시 돌리지 않는다 — 두 번째에 다르게 움직일 수 있어서).
  */
 import { randomUUID } from 'node:crypto';
+import { winCode, type WinInfo } from './chromeHide.ts';
 
 export interface LookEl { frame: string; text: string; type: string; auto: string; link: boolean; action: string | null }
 /** els null = 요소를 못 찾음 */
@@ -13,6 +14,7 @@ export interface Link {
   id: string; orgId: string; sid: string | null; version: string | null;
   /** 지금 열려 있는 연결(둘 이상이면 어느 탭인지 몰라 보지 않는다) */ streams: Set<string>;
   /** 이미 읽어 둔 스크립트 결과(인자 → 결과) */ served: Map<string, string>;
+  /** 이 세션이 마지막으로 보던 탭(턴이 끝나 연결이 끊긴 뒤에도 사람에게 띄울 수 있게) */ last?: WinInfo & { at: number };
 }
 export const newLink = (orgId: string): Link => ({ id: randomUUID(), orgId, sid: null, version: null, streams: new Set(), served: new Map() });
 
@@ -95,6 +97,13 @@ const LOOK = (targets: string[], focus: boolean) => `async (page) => {
 export async function look(link: Link, url: string, tool: string, input: unknown): Promise<Look | null> {
   const i = (input ?? {}) as Record<string, unknown>;
   return (await ask(link, url, LOOK(targetsOf(tool, i), tool === 'browser_press_key'), 12_000).catch(() => null)) as Look | null;
+}
+
+/** 이 세션이 지금 보는 탭. 모르면 null */
+export async function here(link: Link, url: string): Promise<WinInfo | null> {
+  const r = (await ask(link, url, winCode(null, 'info'), 6_000).catch(() => null)) as WinInfo | null;
+  if (r) link.last = { ...r, at: Date.now() };
+  return r;
 }
 
 /** 쿠키·저장소처럼 로그인 값이 나올 수 있는 읽기, 나중에 도는 것(비동기)은 자동으로 돌리지 않는다 */

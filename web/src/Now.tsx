@@ -4,6 +4,7 @@ import { asks, dotOf, isApproval, leadQuiet, nowCount, onWait, waitText } from '
 import { PrRow } from './Prs.tsx';
 import { t } from './i18n.ts';
 import { UpdateBanner } from './Update.tsx';
+import { WindowButton } from './Connections.tsx';
 import { act, api, chat, clock, go, refreshState, useBox } from './store.ts';
 
 const STAGE = [t('기획'), t('구현'), t('검사'), t('보고')];
@@ -46,6 +47,7 @@ function Need({ tm, snap }: { tm: TeamView; snap: StateSnapshot }) {
     <article className="nw-card ask">
       <div className="nw-meta"><b>{tm.title || tm.name}</b> · {approval ? t('명령 승인 요청') : t('PM 질문')} · {ago(tm.question?.asked_at, now)}</div>
       <div className="nw-q clamp3">{tm.question?.text ?? tm.paused_reason ?? t('사람 확인이 필요합니다')}</div>
+      {tm.question?.browser && <WindowButton org={tm.org_id ?? 'o-default'} id={tm.question.browser.id} />}
       <div className="nw-acts">
         {(tm.question?.options ?? []).map((o, i) => <button key={o} className={`btn${i === 0 ? ' primary' : ''}`} type="button" onClick={() => { if (okOption(o)) void answer(o); }}>{o}</button>)}
         <a className="btn ghost" href={`#team-${tm.id}`}>{t('채널에서 답하기')}</a>

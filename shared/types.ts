@@ -263,7 +263,7 @@ export interface TeamView {
   last_msg: { body: string; kind: string; to: string | null; at: string } | null;
   /** 지금(또는 마지막) 일의 진행률 */
   progress?: TeamProgressView | null;
-  question: { text: string; options: string[]; asked_at: string } | null;
+  question: { text: string; options: string[]; asked_at: string; /** 사람이 맥의 브라우저 창에서 할 일 */ browser?: { id: string; url: string; auto: boolean } } | null;
   cost_usd: number;
   budget_usd: number | null;
   branch: string | null;

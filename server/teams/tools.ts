@@ -13,7 +13,8 @@ export interface TeamTools {
   checkItem(index: number, done: boolean): string;
   setStage(stage: number): string;
   delegate(roleKey: string, instruction: string): Promise<string>;
-  askHuman(question: string, options: string[]): string;
+  /** browser = 사람이 브라우저 창에서 직접 할 일(지금 보던 탭을 맥에 띄운다) */
+  askHuman(question: string, options: string[], browser?: { doneUrl?: string }): string | Promise<string>;
   requestApproval(command: string, reason: string): string;
   requestTools(tools: string[], reason: string): string;
   report(status: 'done' | 'failed', summary: string): string;
@@ -80,7 +81,9 @@ export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: stri
     T('set_stage', '팀의 현재 단계를 표시한다. 0=기획 1=구현 2=검사 3=보고', { stage: z.number().int().min(0).max(3) }, async (a) => text(impl.setStage(a.stage))),
     T('ask_human', '사람의 결정이 필요할 때 질문을 올린다. 호출한 뒤에는 바로 턴을 끝내라. 답은 다음 메시지로 온다.', {
       question: z.string().min(3), options: z.array(z.string()).max(5).default([]).describe('고를 수 있는 답(선택). 자유 답도 가능'),
-    }, async (a) => text(impl.askHuman(a.question, a.options))),
+      browser: z.boolean().optional().describe('사람이 이 조직 브라우저 창에서 직접 해야 하는 일(로그인·2단계 인증·캡차)일 때만 true. 지금 보던 탭이 맥에 뜬다. 결정·승인 질문에는 쓰지 않는다'),
+      done_url: z.string().url().max(2000).optional().describe('browser: true 일 때, 끝나면 닿는 주소(예: https://admin.example.com/home). 닿으면 답을 기다리지 않고 이어서 한다. 확실할 때만'),
+    }, async (a) => text(await impl.askHuman(a.question, a.options, a.browser ? { doneUrl: a.done_url } : undefined))),
     ...(opts.approval ? [T('request_approval', '운영 DB·배포·인프라처럼 사람 승인이 필요한 명령을 요청한다. 호출한 뒤 바로 턴을 끝내라. 승인되면 같은 명령을 그대로 실행한다.', {
       command: z.string().min(2).describe('실행할 명령 그대로(한 글자도 바꾸지 않는다)'), reason: z.string().min(3).describe('왜 필요한지, 무엇이 바뀌는지, 되돌리는 방법'),
     }, async (a) => text(impl.requestApproval(a.command, a.reason)))] : []),

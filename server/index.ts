@@ -141,6 +141,9 @@ browserHub.holderState = (orgId, h) => {
   const q = parseJson<{ kind?: string } | null>(store.getTeam(h)?.question ?? null, null);
   return q && q.kind !== 'close' ? 'waiting' : 'none';
 };
+// 사람에게 부탁한 브라우저 일: 질문이 사라졌으면(답함·종료) 창을 숨기고, 끝난 주소에 닿으면 이어서 하게 한다
+browserHub.stillAsked = (_org, h) => h.holder === 'po' || parseJson<{ browser?: { id?: string } } | null>(store.getTeam(h.holder)?.question ?? null, null)?.browser?.id === h.id;
+browserHub.onDone = (orgId, h) => { if (h.holder === 'po') store.addPoEvent('browser_done', null, { url: h.doneUrl }, orgId); else orch.browserDone(h.holder, h.doneUrl ?? h.url); };
 mcpReg.proxy = { base: `http://127.0.0.1:${cfg.port}`, secret: randomBytes(24).toString('hex') };
 mcpReg.onExpired = (c) => void notifier.send({ title: st('외부 연결 만료'), body: st('「{label}」 — 설정 › 연결에서 다시 로그인하세요', { label: c.label }), level: 'warn', url: '/#settings/connections', tag: `mcp-expired-${c.id}` });
 // claude.ai 계정 연결(조직별 연결마다 켜기 · 기본 모두 끔) — 목록은 계정마다 설정 › 연결에서 「다시 읽기」

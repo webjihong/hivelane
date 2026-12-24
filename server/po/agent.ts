@@ -35,6 +35,8 @@ import type { SplitView } from '../../shared/split.ts';
 import { poPermitsOn } from '../teams/superPerm.ts';
 import { linkProposal, linkTeam, unlinkTeam, type XorgLink } from '../xorg.ts';
 import { clearFallback, leadNotify } from '../notify/route.ts';
+import { atDone } from '../mcp/browser.ts';
+import type { WinInfo } from '../mcp/chromeHide.ts';
 import { choicesFor, choiceText, SITE_WARN, type McpApprovals, type McpRegistry, type SessionMcp } from '../mcp/index.ts';
 import { estimateBasis, progressView } from '../progress.ts';
 import { join } from 'node:path';
@@ -68,7 +70,7 @@ function progLine(store: Store, t: TeamRow): string {
 const HUMAN_ONLY_NOTE = '(이건 사용자가 이미 알림 받았다. 다시 전하지 말고 "-" 로 답한다. 다른 팀과 겹치는 등 위험이 있을 때만 한두 문장.)';
 
 const EVENT_LABEL: Record<string, string> = {
-  team_reply: '팀 답변(총괄이 맡긴 일)', watch: '감시 끝', context_big: '맥락 큼(새 세션으로 줄임)', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애', forward: '다른 조직에서 전달', xorg_reply: '다른 조직 회신', permit_request: '권한 요청', expand_request: '팀 확장 요청', dep_failed: '선행 조건 막힘', hours_start: '운영 시간 시작', hours_soon: '운영 시간 곧 끝', hours_end: '운영 시간 끝',
+  team_reply: '팀 답변(총괄이 맡긴 일)', watch: '감시 끝', browser_done: '브라우저 일 끝남', context_big: '맥락 큼(새 세션으로 줄임)', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애', forward: '다른 조직에서 전달', xorg_reply: '다른 조직 회신', permit_request: '권한 요청', expand_request: '팀 확장 요청', dep_failed: '선행 조건 막힘', hours_start: '운영 시간 시작', hours_soon: '운영 시간 곧 끝', hours_end: '운영 시간 끝',
 };
 
 export interface PoTools {
@@ -100,7 +102,7 @@ export interface PoTools {
   finishTeam(teamId: string): string; setFinishCondition(teamId: string, condition: string, quote: string): string;
   sendToTeam(teamId: string, msg: string, as?: 'answer' | 'instruction' | 'reopen'): Promise<string> | string;
   /** 끝난 업무 팀(작업종료·실패)을 다시 살린다(화면 「업무팀으로 복귀」와 같은 경로) · message 가 있으면 바로 새 지시 */
-  reopenTeam(teamId: string, reason: string, message?: string): Promise<string>; approvePermission(teamId: string, reason: string, scope: 'once' | 'task'): Promise<string>; denyPermission(teamId: string, reason: string): Promise<string>; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; reportProgress(doing: string, etaMin?: number | null): string; archiveTeam(teamId: string, reason: string): Promise<string>;
+  reopenTeam(teamId: string, reason: string, message?: string): Promise<string>; approvePermission(teamId: string, reason: string, scope: 'once' | 'task'): Promise<string>; denyPermission(teamId: string, reason: string): Promise<string>; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; reportProgress(doing: string, etaMin?: number | null): string; askBrowser(a: { what?: string; done_url?: string; done?: boolean }): Promise<string>; archiveTeam(teamId: string, reason: string): Promise<string>;
 }
 
 export class PoAgent {
@@ -121,6 +123,8 @@ export class PoAgent {
   watcher: Watcher | null = null;
   /** 이번 총괄 턴에 사용자 메시지가 있는가(직속 팀 생성·종료는 사용자가 시킨 턴에만) */
   private userTurn = false;
+  /** 이번 차례에 사용자에게 부탁한 브라우저 일(답을 마치면 창을 띄운다) */
+  private browserAsk: { what: string; page: WinInfo; doneUrl: string | null } | null = null;
   /** 이번 턴에 받은 다른 조직 요청(이 턴에 팀에 맡기면 결과가 그 조직으로 자동 회신된다) */
   private fwd: XorgLink | null = null;
   private cancelled = false;
@@ -362,6 +366,7 @@ export class PoAgent {
           : `[다른 조직 회신] 「${String(p.from_name ?? '')}」 조직 총괄에게 맡긴 요청의 결과(자동 회신, 사용자에게 전한다)\n요청: ${String(p.asked ?? '')}\n팀: ${String(p.team_name ?? '')} (${String(p.team_id ?? '')}) · ${String(p.status ?? '')}${p.head ? ` · 커밋 ${String(p.head)}` : ''}\n결과:\n${String(p.answer ?? '')}${p.deploy ? `\n반영: ${String(p.deploy)}` : ''}`;
         if (e.type === 'budget' || (e.type === 'ask_human' && (p.kind === 'approval' || p.kind === 'tools'))) return `[사건] ${EVENT_LABEL[e.type] ?? e.type}(사람만 답함${p.human_why ? ` — 이유: ${String(p.human_why)}` : ''}) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${truncate(JSON.stringify(p), 400)}\n${HUMAN_ONLY_NOTE}`;
         if (e.type === 'permit_request') return `[사건] 권한 요청(총괄이 판단 · ${String(p.until ?? '').slice(11, 16)} UTC 까지, 못 하면 사람에게) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})\n${p.kind === 'tools' ? `임시 권한: ${(p.tools as string[] | undefined ?? []).join(', ')}` : `명령: ${String(p.command ?? '')}`}\n팀이 든 이유: ${String(p.reason ?? '')}\n→ 맡긴 일의 범위 안이고 위험이 없으면 approve_permission, 아니면 deny_permission(둘 다 근거 필수). 애매하면 판단하지 말고 두면 5분 뒤 사람에게 간다.`;
+        if (e.type === 'browser_done') return `[사건] 사용자에게 부탁한 브라우저 일이 끝난 것을 확인함(${String(p.url ?? '')}) · 창은 다시 숨겼다\n(browser_tabs(list)로 그 탭을 골라 하던 일을 이어 간다)`;
         if (e.type === 'watch') return `[사건] 감시 끝 · ${String(p.label ?? '')} · ${String(p.status ?? '')}\n${String(p.summary ?? '')}\n(사용자에게 결과를 알리고, 실패면 원인과 다음 할 일을 짧게)`;
         if (e.type === 'super_expired') return `[사건] 슈퍼 권한이 기한(${String(p.until ?? '').slice(0, 16)} UTC)이 지나 꺼졌다. ${p.permits ? '「총괄이 권한 요청 판단」은 조직 설정으로 켜져 있어 팀 권한 요청은 계속 너에게 온다(돈·위험은 사람).' : '슈퍼 권한으로 함께 켜져 있던 「총괄이 권한 요청 판단」도 꺼졌다 → 이제 팀 권한 요청은 사람에게 간다.'}\n→ 사용자에게 한 줄로 알리고, 일하는 팀이 권한 때문에 멈출 수 있으면 「설정 › 조직에서 슈퍼 권한을 다시 켤지」 묻는다(네가 켜지 않는다).`;
         if (e.type === 'expand_request') {
@@ -454,6 +459,7 @@ export class PoAgent {
       }
       const say = res.text.trim();
       this.deps.mcp?.reg.browser?.replied(this.orgId, 'po', say);
+      this.showBrowserAsk();
       // 팀이 보낸 답(총괄이 맡긴 일의 결과·업무 완료)은 사용자에게 반드시 전해져야 한다
       // 사용자가 팀 채널에서 직접 시킨 일의 완료 보고는 사용자가 이미 받았으니 제외
       const replies = events.filter((e) => e.type === 'team_reply' || e.type === 'xorg_reply' || (e.type === 'report' && parseJson<Record<string, unknown>>(e.payload, {}).asked_by !== '사용자'));
@@ -500,6 +506,17 @@ export class PoAgent {
   }
 
   async stop(): Promise<void> { await this.handle?.interrupt(); }
+
+  /** 사용자에게 부탁한 브라우저 일: 창을 띄우고 대화에 「창 열기 · 다 했어요」 카드를 남긴다 */
+  private showBrowserAsk(): void {
+    const a = this.browserAsk;
+    this.browserAsk = null;
+    const hub = this.deps.mcp?.reg.browser;
+    if (!a || !hub) return;
+    const h = hub.askHeld(this.orgId, 'po', { page: a.page, doneUrl: a.doneUrl, auto: true });
+    this.chat({ role: 'event', tone: 'warn', body: `${st('맥에서 직접 할 일')}: ${a.what}\n${st('맥에 창을 띄웁니다. 닫았으면 「창 열기」로 다시 여세요.')}`, links: [{ label: st('창 열기'), href: `action:browser:${this.orgId}:${h.id}:show` }, { label: st('다 했어요'), href: `action:browser:${this.orgId}:${h.id}:done` }] });
+    leadNotify(this.deps.store, this.deps.notifier, this.orgId, { title: st('맥에서 직접 할 일'), body: a.what, level: 'crit', url: `/?org=${this.orgId}#po`, tag: `browser-${this.orgId}` });
+  }
 
   /** 총괄의 외부 연결 쓰기: 매번 사용자 허락(총괄 대화의 카드) */
   private async gateExternal(ext: SessionMcp, tool: string, input: unknown, signal: AbortSignal): Promise<{ allow: true } | { allow: false; reason: string }> {
@@ -1035,6 +1052,17 @@ ${chat}
         bus.changed('po');
         return '화면 「생각 중」 옆에 표시했다. 단계가 바뀌면 다시 알린다.';
       },
+      askBrowser: async (a) => {
+        const reg = this.deps.mcp?.reg;
+        if (!reg?.browser) return '이 조직은 브라우저를 쓰지 않는다.';
+        if (a.done) { this.browserAsk = null; return reg.browser.releaseBy(this.orgId, 'po') ? '창을 다시 숨겼다. browser_tabs(list)로 그 탭을 골라 이어 가라.' : '띄워 둔 창이 없다. 그대로 이어 가라.'; }
+        if (!a.what?.trim()) return '거절: 사용자가 할 일(what)을 적어라.';
+        const page = await reg.browserHere(this.orgId, null).catch(() => null);
+        if (!page) return '거절: 사람에게 띄울 페이지가 없다(전용 브라우저에서 연 페이지가 없음). 먼저 browser_navigate 로 그 페이지를 연 뒤 다시 불러라.';
+        if (a.done_url && atDone(page.url, a.done_url) && !page.secret) return '거절: 지금 페이지가 이미 done_url 이다. 끝난 뒤에만 닿는 주소를 주거나 done_url 없이 다시 불러라.';
+        this.browserAsk = { what: a.what.trim(), page, doneUrl: a.done_url ?? null };
+        return '답을 마치면 그 페이지가 맥에 뜨고 대화에 「창 열기」 단추가 붙는다. 무엇을 해 달라는지 답에 짧게 쓰고 지금 답을 마쳐라.';
+      },
       pinTeam: (teamId, on) => { if (!this.own(teamId)) return OTHER; orch.pin(teamId, on, 'agent'); return on ? '멈추지 않음으로 설정했다.' : '해제했다.'; },
     };
   }
@@ -1043,7 +1071,7 @@ ${chat}
 /** 지금 구성을 members 형식에 가깝게 — 총괄이 그대로 고쳐 다시 보낼 수 있게 */
 const memberText = (roles: TemplateRole[]) => `${picksExact(roles).map((p) => `${p.role}${(p.count ?? 1) > 1 ? `×${p.count}` : ''}${p.note ? `(덧붙임: ${truncate(p.note, 120)})` : ''}`).join(' + ')} (${roles.length}명)`;
 
-const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_roles', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'reopen_team', 'expand_team', 'update_team_members', 'wait_for_team', 'cancel_wait', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'terminal_run', 'watch', 'watch_cancel', 'forward_to_org', 'finish_team', 'set_finish_condition'].map((n) => `mcp__hivelane__${n}`);
+const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_roles', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'reopen_team', 'expand_team', 'update_team_members', 'wait_for_team', 'cancel_wait', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'terminal_run', 'watch', 'watch_cancel', 'forward_to_org', 'finish_team', 'set_finish_condition', 'ask_browser'].map((n) => `mcp__hivelane__${n}`);
 
 /** 총괄의 Bash 는 진단·조회용. 프로세스 종료·시스템 변경은 사람 몫. */
 /** 총괄은 어느 브랜치든 PR 만들기·병합·고치기·닫기를 할 수 있다. 저장소·릴리스 만들기·지우기는 계속 막는다 */
@@ -1149,6 +1177,11 @@ function poMcpServer(impl: PoTools, opts: { split?: boolean } = {}) {
       doing: z.string().min(2).max(200).describe('지금 하는 일 한 줄(예: 「#47 커밋 8개의 DB 변경 확인 중」)'),
       eta_min: z.number().min(0).max(600).optional().describe('남은 예상 분(AI 기준)'),
     }, async (a) => text(impl.reportProgress(a.doing, a.eta_min ?? null))),
+    T('ask_browser', '사용자가 이 조직 브라우저 창에서 직접 해야 하는 일(로그인·2단계 인증·캡차)을 부탁한다. 지금 보던 탭이 맥에 뜬다(「창 숨기기」여도). 결정·승인을 묻는 데는 쓰지 않는다. 사용자가 끝냈다고 하면 done: true 로 다시 불러 창을 숨긴다', {
+      what: z.string().max(500).optional().describe('사용자가 할 일 한 줄(사이트·이유)'),
+      done_url: z.string().url().max(2000).optional().describe('끝나면 닿는 주소. 닿으면 저절로 숨기고 사건으로 알려 준다. 확실할 때만'),
+      done: z.boolean().optional().describe('true = 사용자가 끝냈다고 함 → 창을 다시 숨긴다'),
+    }, async (a) => text(await impl.askBrowser(a))),
     T('pin_team', '「멈추지 않음」 설정/해제', { team_id: z.string(), on: z.boolean() }, async (a) => text(impl.pinTeam(a.team_id, a.on))),
     T('terminal_list', '사용자의 터미널: 그룹·저장된 서버(SSH·터널)·열린 터미널(id·접속 대상·폴더·실행 중 여부). 서버 상태·로그 질문엔 먼저 이것', {}, async () => text(impl.terminalList())),
     T('terminal_read', '열린 터미널의 최근 출력(글자만). 사용자가 터미널에 띄워 둔 로그·에러를 볼 때', { terminal_id: z.string(), lines: z.number().int().min(1).max(2000).optional() }, async (a) => text(impl.terminalRead(a.terminal_id, a.lines))),

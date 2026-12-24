@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { PurgeBar, PurgeButton, PurgeScope } from './Purge.tsx';
 import { MsgActions, QuoteButton, QuoteKey, QuoteSelect, QuotedText, makeQuote, qAttrs } from './Quote.tsx';
 import { poDraftKey } from './drafts.ts';
-import { ApprovalBatch, McpActionButton } from './Connections.tsx';
+import { ApprovalBatch, BrowserActionButton, McpActionButton } from './Connections.tsx';
 import { ProgressStrip } from './Progress.tsx';
 import { FinishTeamButton } from './Reopen.tsx';
 import type { ChatView, Model, PoQueueView, Priority, ProposalView, RunMode, StateSnapshot, TemplateRole } from '../../shared/types.ts';
@@ -166,9 +166,10 @@ function Links({ links }: { links: ChatView['links'] }) {
   const acts = links.filter((l) => l.href.startsWith('action:finish-team:'));
   // 외부 연결 승인(action:mcp:<id>:<allow|deny>)
   const mcpActs = links.filter((l) => l.href.startsWith('action:mcp:'));
+  const winActs = links.filter((l) => l.href.startsWith('action:browser:'));
   const ok = links.map((l) => ({ ...l, href: safeHref(l.href) })).filter((l): l is { label: string; href: string } => !!l.href);
-  if (!ok.length && !acts.length && !mcpActs.length) return null;
-  return <div className="ev-links">{mcpActs.map((l, i) => <McpActionButton key={`m${i}`} href={l.href} label={l.label} />)}{acts.map((l, i) => <FinishTeamButton key={`a${i}`} teamId={l.href.slice('action:finish-team:'.length)} label={l.label} />)}{ok.map((l, i) => <a key={i} className="ev-link" href={l.href} {...(l.href.startsWith('http') ? { target: '_blank', rel: 'noreferrer' } : {})}>{l.label}</a>)}</div>;
+  if (!ok.length && !acts.length && !mcpActs.length && !winActs.length) return null;
+  return <div className="ev-links">{winActs.map((l, i) => <BrowserActionButton key={`w${i}`} href={l.href} label={l.label} />)}{mcpActs.map((l, i) => <McpActionButton key={`m${i}`} href={l.href} label={l.label} />)}{acts.map((l, i) => <FinishTeamButton key={`a${i}`} teamId={l.href.slice('action:finish-team:'.length)} label={l.label} />)}{ok.map((l, i) => <a key={i} className="ev-link" href={l.href} {...(l.href.startsWith('http') ? { target: '_blank', rel: 'noreferrer' } : {})}>{l.label}</a>)}</div>;
 }
 
 function Row({ c, snap, outcome, q }: { c: ChatView; snap: StateSnapshot; outcome: Record<string, 'approved' | 'rejected'>; q?: PoQueueView }) {

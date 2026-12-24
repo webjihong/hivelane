@@ -35,7 +35,7 @@ async function world(who: 'team' | 'po' = 'team', access: 'read' | 'write' = 'wr
   servers.push(srv);
   await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
   const cfg = { enabled: true, mode: 'dedicated', headless: true, chromeProfile: null, allowed: [] as string[], blocked: [] as string[], po: true };
-  reg.browser = { config: () => cfg, ensure: async () => `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`, acquire: async () => ({ ok: true }), use: async () => {}, waitingOther: () => false, screenshot: async () => null } as never;
+  reg.browser = { config: () => cfg, ensure: async () => `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`, acquire: async () => ({ ok: true }), use: async () => {}, waitingOther: () => false, heldOf: () => [], status: () => ({ running: false, url: null }), screenshot: async () => null } as never;
   reg.proxy = { base: 'http://127.0.0.1:1', secret: 's' };
   const session = async (orgId = DEFAULT_ORG) => {
     const w = { orgId, teamId: who === 'team' ? 't1' : null, who };

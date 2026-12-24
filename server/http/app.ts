@@ -584,7 +584,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   const mcp = () => { if (!d.mcp) throw new HttpError(409, st('외부 연결을 쓸 수 없습니다')); return d.mcp; };
   app.get('/api/mcp', (c) => {
     const m = mcp();
-    const browser = m.browser ? Object.fromEntries(store.listOrgs().map((o) => [o.id, { config: m.browser!.config(o.id), ...m.browser!.status(o.id), lock: m.browser!.lockOf(o.id) }])) : {};
+    const browser = m.browser ? Object.fromEntries(store.listOrgs().map((o) => [o.id, { config: m.browser!.config(o.id), ...m.browser!.status(o.id), lock: m.browser!.lockOf(o.id), held: m.browser!.heldOf(o.id).map((h) => ({ id: h.id, holder: h.holder, shown: h.shown })) }])) : {};
     return c.json({ catalog: m.reg.catalog(), connections: m.reg.list(), grants: m.reg.grants(), approvals: m.approvals.list(), callback: m.reg.callbackUrl, browser, termGrants: d.termRun?.allGrants() ?? [], termProdAlways: d.termRun ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.termRun!.prodAlways(o.id)])) : {} });
   });
   const connZ = z.object({ service: z.string().min(1).max(40), label: z.string().max(60).optional(), url: z.string().max(500).nullable().optional(), command: z.string().max(500).nullable().optional(), args: z.array(z.string().max(500)).max(30).optional() });
@@ -654,6 +654,24 @@ export function createApp(d: AppDeps): Hono<Env> {
     localOnly(c);
     const b = await body(c, z.object({ url: z.string().url().max(2000) }));
     try { await hub().open(orgParam(c), b.url); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); }
+    return c.json({ ok: true });
+  });
+  // 「창 열기」: 부탁받은 탭을 맥에 띄운다. 휴대폰에서 누르면 맥에 띄워만 둔다(키 입력을 가져가지 않음)
+  app.post('/api/mcp/browser/:org/held/:id/show', async (c) => {
+    const local = c.get('access') === 'local';
+    let ok = false;
+    try { ok = await hub().show(orgParam(c), c.req.param('id'), local); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); }
+    if (!ok) throw new HttpError(404, st('이미 끝났거나 없는 부탁입니다'));
+    return c.json({ ok: true, local });
+  });
+  // 끝냄: 창을 다시 숨긴다. 총괄이 부탁한 것이면 총괄이 이어서 한다(팀 질문은 답으로 끝낸다)
+  app.post('/api/mcp/browser/:org/held/:id/done', (c) => {
+    const org = orgParam(c);
+    const h = hub().heldOf(org).find((x) => x.id === c.req.param('id'));
+    if (!h) throw new HttpError(404, st('이미 끝났거나 없는 부탁입니다'));
+    if (h.holder !== 'po' && h.holder !== 'user') throw new HttpError(409, st('질문 카드에서 답해 주세요'));
+    hub().release(org, h.id);
+    if (h.holder === 'po') po.get(org).say(st('브라우저에서 할 일을 끝냈어요'));
     return c.json({ ok: true });
   });
   app.post('/api/mcp/browser/:org/stop', async (c) => { localOnly(c); await hub().stop(orgParam(c)); return c.json({ ok: true }); });

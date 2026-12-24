@@ -24,5 +24,6 @@
  * 19 = 뒤에서 도는 작업(poByOrg.background · TeamView.background)
  * 20 = 휴대폰 AI 계정(acctUsage.loginWaiting/expiresAt · 원격 로그인·계정 순서)
  * 21 = 로그인 풀림 멈춤(acctUsage.blockedAt · pause_kind login)
+ * 22 = 사람이 브라우저 창에서 할 일(TeamView.question.browser)
  */
-export const API_VERSION = 21;
+export const API_VERSION = 22;
