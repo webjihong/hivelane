@@ -151,7 +151,7 @@ describe('슈퍼 권한', () => {
     const engine = new Engine({ store, orch, slots: new HeavySlots(1), sampler: { cpu: () => 10, mem: async () => 30, procs: async () => [] } });
     const po = new PoHub({ cfg, store, runner, orch, search: new Search(store), notifier });
     store.saveSettings({ ownerLogin: 'me@example.com' } as never);
-    const app = createApp({ cfg, store, orch, engine, po, search: new Search(store), notifier, human: async () => null });
+    const app = createApp({ human: async () => null, session: async () => null, cfg, store, orch, engine, po, search: new Search(store), notifier });
     const req = (remote: boolean) => app.request(`/api/orgs/${DEFAULT_ORG}/super`, { method: 'PUT', headers: { host: remote ? 'mac.tail1234.ts.net' : `127.0.0.1:${cfg.port}`, 'content-type': 'application/json', 'x-hivelane': '1', ...(remote ? { 'tailscale-user-login': 'me@example.com' } : {}) }, body: JSON.stringify({ on: true, duration: '1h' }) }, { incoming: { socket: { localPort: remote ? cfg.remotePort : cfg.port, remoteAddress: '127.0.0.1' } } });
     expect((await req(true)).status).toBe(409);
     expect(superOf(store, DEFAULT_ORG)).toBeNull();

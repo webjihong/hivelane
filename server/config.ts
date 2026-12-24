@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 export interface AppConfig {
   home: string;
@@ -17,6 +17,10 @@ export interface AppConfig {
   remotePort: number;
   webDist: string;
   production: boolean;
+  /** npm run dev 로 뜬 서버: 개발용 화면(4311)이 넘긴 요청도 사람 확인을 거쳐 받는다 */
+  dev: boolean;
+  /** 사람 확인을 끈 시험 서버(HIVELANE_TEST_SERVER=1). 데이터 폴더와 포트가 기본값이 아닐 때만 켜진다 */
+  testServer: boolean;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -34,8 +38,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     remotePort: Number(env.HIVELANE_REMOTE_PORT ?? Number(env.HIVELANE_PORT ?? 4310) + 2),
     webDist: env.HIVELANE_WEB_DIST ?? defaultWebDist(),
     production: env.NODE_ENV === 'production',
+    dev: env.HIVELANE_DEV === '1',
+    testServer: env.HIVELANE_TEST_SERVER === '1' && !!env.HIVELANE_HOME && real(env.HIVELANE_HOME) !== real(join(homedir(), '.hivelane')) && Number(env.HIVELANE_PORT ?? 4310) !== 4310,
   };
 }
+
+const real = (p: string): string => { try { return realpathSync(p); } catch { return resolve(p); } };
 
 /** 화면 빌드 위치: 소스에서 돌면 저장소의 dist 아래 web, 묶은 서버(dist 아래 server/index.mjs)에서 돌면 옆의 web */
 function defaultWebDist(): string {

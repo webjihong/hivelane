@@ -178,8 +178,10 @@ describe('세션이 스스로 켤 수 없다', () => {
     expect(no([helper(app, 'Hivelane Helper', 10), P(10, 1, `${app}MacOS/Hivelane`)])).toBeNull();
     expect(no(chrome())).toBeNull();
     expect(no([helper(chr, 'Google Chrome Helper (Aperitif)', 10), P(10, 1, `${chr}MacOS/Google Chrome`)])).toBeNull();
-    expect(no([P(5, 1, '/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking')])).toBeNull();
-    for (const a of [' --remote-debugging-pipe', ' --remote-debugging-port=9222', ' --headless=new', ' --enable-automation', ' --load-extension=/x']) expect(no(chrome(a)), a).not.toBeNull();
+    expect(no([P(5, 1, '/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking')])).toContain('사파리가 아닌');
+    expect(no([{ ...P(5, 1, '/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking'), safari: true }])).toBeNull();
+    expect(no([helper(app, 'Hivelane Helper', 10), { ...P(10, 1, `${app}MacOS/Hivelane`), asNode: true }])).not.toBeNull();
+    for (const a of [' --remote-debugging-pipe', ' --remote-debugging-port=9222', ' --headless=new', ' --enable-automation', ' --load-extension=/x', ' --user-data-dir=/x']) expect(no(chrome(a)), a).not.toBeNull();
     expect(no([...chrome('', 99), P(99, 1, '/opt/node')])).toContain('Hivelane 이 띄운');
     expect(no([...chrome('', 50), P(50, 1, '/bin/zsh')])).not.toBeNull();
     expect(no([P(5, 1, `${app}MacOS/Hivelane`, `${app}MacOS/Hivelane x.js`)])).not.toBeNull(); // 앱 본체를 Node 로

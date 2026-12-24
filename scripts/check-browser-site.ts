@@ -33,7 +33,7 @@ const runner = { runTurn: async () => { throw new Error('안 씀'); } } as never
 const notifier = new NullNotifier();
 const orch = new Orchestrator({ cfg, store, runner, slots: new HeavySlots(1), notifier });
 const engine = new Engine({ store, orch, slots: new HeavySlots(1), sampler: { cpu: () => 1, mem: async () => 1, procs: async () => [] } });
-const app = createApp({ cfg, store, orch, engine, po: new PoHub({ cfg, store, runner, orch, search: new Search(store), notifier }), search: new Search(store), notifier, mcp });
+const app = createApp({ human: async () => null, session: async () => null, cfg, store, orch, engine, po: new PoHub({ cfg, store, runner, orch, search: new Search(store), notifier }), search: new Search(store), notifier, mcp });
 const front = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
 await new Promise((ok) => setTimeout(ok, 200));
 const portOf = (s: { address(): unknown }) => (s.address() as { port: number }).port;

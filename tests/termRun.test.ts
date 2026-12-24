@@ -269,7 +269,7 @@ describe('HTTP — 묶음 허락·되돌리기·운영 서버 설정', () => {
     const orch = new Orchestrator({ cfg: c2, store, runner, slots: new HeavySlots(1), notifier });
     const engine = new Engine({ store, orch, slots: new HeavySlots(1), sampler: { cpu: () => 10, mem: async () => 30, procs: async () => [] } });
     const po = new PoHub({ cfg: c2, store, runner, orch, search: new Search(store), notifier });
-    const app = createApp({ cfg: c2, store, orch, engine, po, search: new Search(store), notifier, termRun: tr });
+    const app = createApp({ human: async () => null, session: async () => null, cfg: c2, store, orch, engine, po, search: new Search(store), notifier, termRun: tr });
     const call = (method: string, path: string, b: unknown) => app.request(path, { method, headers: { host: `127.0.0.1:${c2.port}`, 'content-type': 'application/json', 'x-hivelane': '1' }, body: JSON.stringify(b) }, { incoming: { socket: { localPort: c2.port, remoteAddress: '127.0.0.1' } } });
     const pa = tr.run(req('npm test'));
     const pb = tr.run(req('rm -rf dist', { session: 's2' }));

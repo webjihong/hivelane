@@ -135,6 +135,7 @@ const runningSha = installKind() === 'source' ? headOf(selfRoot) : null;
 const mcpReg = new McpRegistry(store, process.env.HIVELANE_SECRETS === 'memory' ? memorySecrets() : mcpKeychain, `http://127.0.0.1:${cfg.port}/api/mcp/oauth/callback`);
 const browserHub = new BrowserHub(store, cfg.home);
 mcpReg.browser = browserHub;
+mcpReg.remotePort = cfg.remotePort;
 // 창을 언제 닫을지: 쓴 팀·총괄이 일하는 중인지, 사람의 답을 기다리는지 본다
 browserHub.holderState = (orgId, h) => {
   if (h === 'po') return po.busyOf(orgId) ? 'busy' : 'none';
@@ -251,7 +252,7 @@ const remoteServer = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: cfg.
   log.info(`원격(tailscale serve) 리스너 127.0.0.1:${info.port}`);
 });
 // 터미널 입출력(WebSocket) — 두 리스너 모두(원격은 주인 계정만)
-attachTerminalWs([server as unknown as import('node:http').Server, remoteServer as unknown as import('node:http').Server], { store, terminals, port: cfg.port, remotePort: cfg.remotePort });
+attachTerminalWs([server as unknown as import('node:http').Server, remoteServer as unknown as import('node:http').Server], { store, terminals, port: cfg.port, remotePort: cfg.remotePort, dev: cfg.dev, testServer: cfg.testServer });
 
 // 맥이 잠들면 팀이 멈춘다: 서버가 살아 있는 동안 잠자기 방지(전원 연결 시)
 let caffeinate: ChildProcess | null = null;

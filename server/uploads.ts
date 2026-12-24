@@ -14,7 +14,7 @@ export const IMAGE_TYPES: Record<string, string> = { 'image/png': 'png', 'image/
 /** 문서 확장자 → 내려줄 형식 */
 export const DOC_TYPES: Record<string, string> = {
   pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', md: 'text/markdown; charset=utf-8', csv: 'text/csv; charset=utf-8', tsv: 'text/tab-separated-values; charset=utf-8',
-  json: 'application/json', yaml: 'text/yaml; charset=utf-8', yml: 'text/yaml; charset=utf-8', xml: 'application/xml', html: 'text/plain; charset=utf-8', log: 'text/plain; charset=utf-8',
+  json: 'application/json', yaml: 'text/yaml; charset=utf-8', yml: 'text/yaml; charset=utf-8', xml: 'text/plain; charset=utf-8', html: 'text/plain; charset=utf-8', log: 'text/plain; charset=utf-8',
   toml: 'text/plain; charset=utf-8', ini: 'text/plain; charset=utf-8', sql: 'text/plain; charset=utf-8', sh: 'text/plain; charset=utf-8',
   ts: 'text/plain; charset=utf-8', tsx: 'text/plain; charset=utf-8', js: 'text/plain; charset=utf-8', jsx: 'text/plain; charset=utf-8', mjs: 'text/plain; charset=utf-8', py: 'text/plain; charset=utf-8',
   go: 'text/plain; charset=utf-8', rs: 'text/plain; charset=utf-8', java: 'text/plain; charset=utf-8', kt: 'text/plain; charset=utf-8', swift: 'text/plain; charset=utf-8', rb: 'text/plain; charset=utf-8',

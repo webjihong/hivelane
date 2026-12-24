@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "concurrently -k -n server,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
-    "dev:server": "tsx watch server/index.ts",
+    "dev:server": "HIVELANE_DEV=1 tsx watch server/index.ts",
     "dev:web": "vite",
     "build": "vite build",
     "build:server": "tsx scripts/bundle-server.ts",

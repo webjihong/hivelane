@@ -190,7 +190,7 @@ describe('직속 팀 구성 바꾸기', () => {
     e.store.saveSettings({ ownerLogin: 'o@x' });
     const engine = new Engine({ store: e.store, orch: e.orch, slots: e.slots, sampler: { cpu: () => 10, mem: async () => 30, procs: async () => [] } });
     const po = new PoHub({ cfg: e.cfg, store: e.store, runner: e.runner, orch: e.orch, search: new Search(e.store), notifier: e.notifier });
-    const app = createApp({ cfg: e.cfg, store: e.store, orch: e.orch, engine, po, search: new Search(e.store), notifier: e.notifier });
+    const app = createApp({ human: async () => null, session: async () => null, cfg: e.cfg, store: e.store, orch: e.orch, engine, po, search: new Search(e.store), notifier: e.notifier });
     const req = (path: string, method: string, body?: unknown, remote = false) => app.request(path, { method, headers: { host: remote ? 'mac.tail1234.ts.net' : `127.0.0.1:${e.cfg.port}`, 'content-type': 'application/json', 'x-hivelane': '1', ...(remote ? { 'tailscale-user-login': 'o@x' } : {}) }, body: body ? JSON.stringify(body) : undefined }, { incoming: { socket: { localPort: remote ? e.cfg.remotePort : e.cfg.port, remoteAddress: '127.0.0.1' } } } as never);
     const url = `/api/standing/${e.id}/members`;
     expect((await req(url, 'PUT', { members: PLUS }, true)).status).toBe(403);

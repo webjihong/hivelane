@@ -91,6 +91,8 @@ export class McpRegistry {
   /** 갱신 실패로 만료됐을 때(알림) */
   onExpired: ((c: { id: string; label: string }) => void) | null = null;
   private tokens = new Map<string, { token: string | null; expiresAt: number | null }>();
+  /** 원격(tailscale serve) 포트 */
+  remotePort: number | null = null;
   constructor(private store: Store, private secrets: SecretStore, private redirect = 'http://127.0.0.1:4310/api/mcp/oauth/callback') {}
   get callbackUrl(): string { return this.redirect; }
 
@@ -502,6 +504,8 @@ export class McpRegistry {
     const host = (seen ? hostOf(now?.url ?? '') : hostOf(lastUrl)) || '-';
     const out = (r: BrowserJudge['r'], why: string, x: Partial<BrowserJudge> = {}): BrowserJudge => ({ r, why, cls, kind, host, grantKey: `browser:${host}:${kind}`, site: null, ...x });
     if (a.deny) return out('deny', 'denied', { reason: a.deny });
+    // 사용자의 Chrome 을 빌려 쓰는 방식에서는 Hivelane 화면이 「사람 화면」으로 보인다 → AI 가 열거나 만지지 못하게 한다(전용 브라우저는 서버가 거절)
+    if (cfg.mode === 'chrome' && this.touchesSelf([...urls, JSON.stringify(i)])) return out('deny', 'denied', { reason: st('Hivelane 화면은 AI 가 브라우저로 조작할 수 없습니다. 필요한 일은 사용자에게 부탁하세요.') });
     if (/^browser_(type|fill_form|press_key)$/.test(name) && els.some((e) => e.type === 'password' || /password|one-time-code|^cc-/.test(e.auto))) return out('deny', 'denied', { reason: st('비밀번호·인증번호 칸은 AI 가 입력하지 않습니다. 사람에게 창을 띄워 부탁하세요(팀은 ask_human 의 browser: true, 총괄은 ask_browser).') });
     // 링크·이동으로 막은 사이트에 가 있어도 거기서는 아무것도 하지 못한다
     for (const u of urls) { const at = hostOf(u); const no = at ? siteRule(at, cfg) : null; if (no) return out('deny', 'denied', { reason: no }); }
@@ -525,6 +529,13 @@ export class McpRegistry {
     const d = this.decide(w, 'browser', `browser:${host}:${kind}`, cls, session, { input, money, site });
     if (d.r === 'deny') return out('deny', d.why, { reason: st('사람이 이 항목을 「항상 거절」로 정했습니다: {item}', { item: `${host} · ${kind}` }) });
     return out(d.r, d.why, { money: hit ? moneyWhy(hit) : null, site: d.r === 'ask' && covered && !moneySite ? sites.find((_, n) => !levels[n]) ?? null : null });
+  }
+
+  /** 이 Hivelane 의 주소(로컬·원격 포트, tailnet 주소)가 들어 있는가 */
+  private touchesSelf(texts: string[]): boolean {
+    const port = Number(this.proxy ? new URL(this.proxy.base).port : 0);
+    const pub = hostOf(this.store.getKv<string | null>('public_url', null) ?? '');
+    return texts.some((x) => (!!port && new RegExp(`:(${port}|${this.remotePort ?? port + 2}|4311)(?!\\d)`).test(x)) || (!!pub && x.toLowerCase().includes(pub)));
   }
 
   private gateBrowser(w: Who, access: McpAccess, name: string, input: unknown, lastUrl: { v: string }, session: SessionAllow, link: Link | null = null, seen?: Seen): GateResult {

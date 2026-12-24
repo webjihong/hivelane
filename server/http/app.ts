@@ -9,7 +9,8 @@ import { revertCostRecalc } from '../costRecalc.ts';
 import { VERSION } from '../version.ts';
 import { expandFrom, purgeMessages } from '../purge.ts';
 import { logSuper, setSuper, superPlan, superView } from '../teams/superPerm.ts';
-import { notHuman } from './human.ts';
+import { HUMAN_READS, needsHuman, worthLogging } from './guard.ts';
+import { notHuman, notHumanText, notSession, whyText } from './human.ts';
 import { permitLogs } from '../teams/permits.ts';
 import { argKey } from '../mcp/browserLook.ts';
 import { isDevSite, siteFromInput } from '../../shared/site.ts';
@@ -61,7 +62,7 @@ import type { ClaudeAiState, Priority, StateSnapshot, TemplateRole } from '../..
 
 const log = logger('http');
 
-export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; gitClean?: GitCleanWatcher; ollama?: OllamaManager; hours?: OpHours; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; termRun?: import('../termRun.ts').TermRun; imageGen?: ImageGen; mcp?: { reg: McpRegistry; approvals: McpApprovals; browser?: BrowserHub }; /** 사람 화면에서 온 요청인가(시험에서 바꿔 끼움) */ human?: typeof notHuman }
+export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; gitClean?: GitCleanWatcher; ollama?: OllamaManager; hours?: OpHours; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; termRun?: import('../termRun.ts').TermRun; imageGen?: ImageGen; mcp?: { reg: McpRegistry; approvals: McpApprovals; browser?: BrowserHub }; /** 사람 화면에서 온 요청인가(시험에서 바꿔 끼움) */ human?: typeof notHuman; /** 이 서버가 띄운 세션의 연결인가(시험에서 바꿔 끼움) */ session?: typeof notSession }
 type Env = { Bindings: HttpBindings; Variables: { access: 'local' | 'remote'; login: string | null } };
 
 /** 지시·답·총괄 대화 한 번에 보낼 수 있는 글자 수(긴 로그·명세 붙여넣기도 되게) · 상시 지시서 */
@@ -111,9 +112,16 @@ export function createApp(d: AppDeps): Hono<Env> {
    *   (serve 는 127.0.0.1 에서 프록시하고, 태그 기기 요청엔 신원 헤더가 없으므로 주소·헤더만으로는 로컬과 구분 못 한다)
    * - Host 허용 목록: DNS 리바인딩 차단.
    * - 변경 요청(POST/PUT/PATCH/DELETE): JSON + X-Hivelane 헤더 필수, Origin 이 있으면 허용 목록. → 다른 사이트의 CSRF 차단.
+   * - 그다음 공통 관문: 상태를 바꾸는 요청은 사람 화면에서 온 것만(기본 거절 · 예외는 guard.ts).
    */
   const LOCAL_HOSTS = new Set([`127.0.0.1:${cfg.port}`, `localhost:${cfg.port}`, '127.0.0.1:4311', 'localhost:4311']);
   const hostOk = (host: string, remote: boolean) => (remote ? /^[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net(:\d+)?$/i.test(host) : LOCAL_HOSTS.has(host.toLowerCase()));
+  const human = (c: Context<Env>): Promise<string | null> => cfg.testServer ? Promise.resolve(null) : (d.human ?? notHuman)(c.env?.incoming, c.env?.incoming?.socket?.localPort === cfg.remotePort, cfg.dev);
+  const humanOnly = async (c: Context<Env>, next: () => Promise<void>): Promise<Response | void> => {
+    const why = await human(c);
+    if (why) return c.json({ error: notHumanText(why), code: 'not_human' }, 403);
+    await next();
+  };
   app.use('/api/*', async (c, next) => {
     const r = await gate(c, next);
     const res = r instanceof Response ? r : c.res;
@@ -123,8 +131,12 @@ export function createApp(d: AppDeps): Hono<Env> {
       try { why = ((await res.clone().json()) as { error?: string }).error ?? ''; } catch { /* 본문 없음 */ }
       httpLog.warn(`403 ${c.req.method} ${c.req.path} · ${why} · ${(c.req.header('user-agent') ?? '').slice(0, 80)}`);
     }
+    // 나중에 누가 바꿨는지 가려낼 수 있게 허용한 변경도 한 줄(내용은 남기지 않는다)
+    else if (worthLogging(c.req.method, c.req.path)) httpLog.info(`변경 ${c.req.method} ${c.req.path} · ${res.status} · ${c.get('access') === 'remote' ? '원격' : '맥'} ${deviceOf(c.req.header('user-agent')) ?? '-'}`);
     return r instanceof Response ? r : undefined;
   });
+  app.use('*', async (c, next) => (needsHuman(c.req.method, c.req.path) ? humanOnly(c, next) : next()));
+  for (const p of HUMAN_READS) app.use(p, humanOnly);
   const gate = async (c: Context<Env>, next: () => Promise<void>): Promise<Response | void> => {
     const localPort = c.env?.incoming?.socket?.localPort;
     const remote = localPort === cfg.remotePort;
@@ -146,8 +158,14 @@ export function createApp(d: AppDeps): Hono<Env> {
     if (remote) {
       if (!login) return c.json({ error: st('원격 접속은 Tailscale 사용자 기기에서만 할 수 있습니다') }, 403);
       const owner = store.getSettings().ownerLogin;
-      store.setKv('last_remote_login', { login, at: new Date().toISOString() });
-      if (/\.ts\.net$/i.test(host) && store.getKv<string | null>('public_url', null) !== `https://${host}`) store.setKv('public_url', `https://${host}`);
+      // 신원 헤더는 이 맥의 프로그램이 꾸밀 수 있어, 정말 다른 기기에서 온 것일 때만 기억한다(주인 등록 안내·알림 주소에 쓴다)
+      const last = store.getKv<{ login: string; at: string } | null>('last_remote_login', null);
+      const url = /\.ts\.net$/i.test(host) ? `https://${host}` : null;
+      const newUrl = !!url && store.getKv<string | null>('public_url', null) !== url;
+      if ((newUrl || last?.login !== login || Date.now() - Date.parse(last.at) > 60_000) && !(await human(c))) {
+        store.setKv('last_remote_login', { login, at: new Date().toISOString() });
+        if (newUrl) store.setKv('public_url', url);
+      }
       if (!owner) return c.json({ error: st('원격 접속 주인이 아직 등록되지 않았습니다. 맥에서 설정 › 원격 접속에서 {login} 을(를) 주인으로 등록하세요.', { login }) }, 403);
       if (owner.toLowerCase() !== login.toLowerCase()) return c.json({ error: st('허용되지 않은 계정입니다: {login}', { login }) }, 403);
       c.set('access', 'remote');
@@ -171,9 +189,12 @@ export function createApp(d: AppDeps): Hono<Env> {
   const team = (id: string) => { const t = store.getTeam(id); if (!t) throw new HttpError(404, st('팀이 없습니다')); return t; };
 
   /* ---------- 상태·스트림 ---------- */
-  app.get('/api/state', (c) => {
+  app.get('/api/state', async (c) => {
+    // 슬랙 웹훅 주소는 그 자체가 비밀값: 사람 화면에만 준다
+    const pub = store.getSettings();
+    const settings = pub.slackWebhook && (await human(c)) ? { ...pub, slackWebhook: null } : pub;
     const snap: StateSnapshot = {
-      api: API_VERSION, version: VERSION, update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings: store.getSettings(), resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(), roleCatalog: listRoles(store),
+      api: API_VERSION, version: VERSION, update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings, resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(), roleCatalog: listRoles(store),
       teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id), hours: d.hours?.teamView(t.id) ?? null })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id), activity: po.activityOf(o.id), queue: po.queueOf(o.id), watches: po.watchesOf(o.id), background: po.backgroundOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, mcpApprovals: [...(d.mcp?.approvals.list() ?? []), ...(d.termRun?.list() ?? [])], hoursByOrg: d.hours ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.hours!.view(o.id)])) : undefined, splitByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, splitCfg(store, o.id)])), superByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, superView(store, o.id)])), acctUsage: d.accounts?.usageSnap(store.listOrgs(), snapshotTeams(store.listTeams()).map((t) => ({ id: t.id, account: orch.rolesOf(t.id).find((r) => r.key === 'pm')?.account }))), vapidPublicKey: notifier.vapidPublicKey(), binaries: bins()?.status(),
     };
     return c.json(snap);
@@ -407,7 +428,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.get('/api/uploads/:id', (c) => {
     const f = readUpload(cfg, c.req.param('id'));
     if (!f) throw new HttpError(404, st('없는 파일입니다'));
-    return c.body(new Uint8Array(f.buf), 200, { 'content-type': f.type, 'cache-control': 'private, max-age=31536000, immutable' });
+    return c.body(new Uint8Array(f.buf), 200, { 'content-type': f.type, 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=31536000, immutable' });
   });
   app.post('/api/chat', async (c) => { const b = await body(c, z.object({ text: z.string().min(1).max(MSG_MAX), mode: z.enum(['queue', 'inject', 'first']).optional() })); po.say(b.text, orgOf(c), b.mode); return c.json({ ok: true }); });
   // 총괄 대기열: 지금 반영 · 먼저 · 차례대로 · 취소 · 고치기 · 순서 · 이어서 하지 않기
@@ -791,10 +812,10 @@ export function createApp(d: AppDeps): Hono<Env> {
     if (!b.on) { setSuper(store, id, { on: false, by: '사용자', from }); return c.json({ on: false }); }
     if (remote && [b.safeSecrets, b.safeDestructive, b.autoProdTerminal, b.warnSoon].some((x) => x !== undefined)) throw new HttpError(403, st('슈퍼 권한의 안전 옵션은 맥에서만 바꿀 수 있습니다'));
     if (remote && !b.confirm) throw new HttpError(409, st('원격에서는 한 번 더 확인이 필요합니다'));
-    const why = await (d.human ?? notHuman)(c.env?.incoming, remote);
+    const why = await human(c);
     if (why) {
       logSuper(store, id, null, 'super_denied', `슈퍼 권한 켜기 거절: ${why} · ${from}`, 'deny', '엔진');
-      throw new HttpError(403, st('슈퍼 권한은 사람이 Hivelane 화면에서 직접 켤 때만 켜집니다({why})', { why: `${st(why.replace(/\(.*\)$/, ''))}${why.match(/\(.*\)$/)?.[0] ?? ''}` }));
+      throw new HttpError(403, st('슈퍼 권한은 사람이 Hivelane 화면에서 직접 켤 때만 켜집니다({why})', { why: whyText(why) }));
     }
     const was = superView(store, id);
     const { confirm: _c, endpoint, ...p } = b;
@@ -1131,6 +1152,8 @@ export function createApp(d: AppDeps): Hono<Env> {
     if (c.env?.incoming?.socket?.localPort === cfg.remotePort) return c.text('forbidden', 403);
     const m = d.mcp;
     if (!m || !m.reg.proxyOk(c.req.header('x-hivelane-proxy'))) return c.text('forbidden', 403);
+    const stranger = cfg.testServer ? null : await (d.session ?? notSession)(c.env?.incoming);
+    if (stranger) { httpLog.warn(`외부 연결 통로 거절 ${c.req.path} · ${stranger}`); return c.text('forbidden', 403); }
     const id = c.req.param('id');
     const method = c.req.method;
     const reqBody = method === 'GET' || method === 'HEAD' || method === 'DELETE' ? undefined : await c.req.arrayBuffer();

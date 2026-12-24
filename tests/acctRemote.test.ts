@@ -60,7 +60,7 @@ function setup() {
   const search = new Search(store);
   const engine = new Engine({ store, orch, slots, sampler: { cpu: () => 10, mem: async () => 30, procs: async () => [] } });
   const po = new PoHub({ cfg, store, runner, orch, search, notifier });
-  const app = createApp({ cfg, store, orch, engine, po, search, notifier, accounts });
+  const app = createApp({ human: async () => null, session: async () => null, cfg, store, orch, engine, po, search, notifier, accounts });
   store.saveSettings({ ownerLogin: 'me@example.com' });
   const req = (path: string, method = 'GET', body: unknown = {}, who: string | null | 'mac' = 'me@example.com') => {
     const remote = who !== 'mac';

@@ -1,16 +1,18 @@
 /**
- * 「사람이 화면에서 누른 요청」인가 — 슈퍼 권한 켜기·기간 바꾸기·안전 옵션 풀기에만 쓴다.
+ * 「사람이 화면에서 누른 요청」인가 — 상태를 바꾸는 모든 API·터미널 WebSocket 의 공통 관문(guard.ts)이 쓴다.
  * 헤더(X-Hivelane·Origin·Tailscale 신원)는 이 맥의 아무 프로세스나 흉내 낼 수 있다: 팀·총괄의 Bash 도 같은 맥·같은 계정에서 돈다.
  * 그래서 **연결의 반대쪽 프로세스**를 커널 정보로 찾아 본다(netstat 의 pid → 실제 실행 파일).
  *   로컬: Hivelane 앱·평소 쓰는 브라우저만. 서버가 띄운 것(세션·전용 브라우저)과 원격 조종용으로 띄운 브라우저는 거절
  *   원격: Tailscale 이 넘긴 것만 + 출발지가 이 맥이 아니어야 한다(이 맥에서 원격 주소로 접속해도 주인 계정으로 보인다)
- * 확인하지 못하면 거절한다(끄기는 이 확인을 거치지 않는다).
+ *   개발(npm run dev): 화면 서버(Vite)가 넘긴 것은 그 앞의 브라우저까지 거슬러 본다
+ * 확인하지 못하면 거절한다. 통과한 연결(소켓)은 기억해 다음 요청부터 바로 지나간다.
  */
 import { networkInterfaces } from 'node:os';
 import type { IncomingMessage } from 'node:http';
+import { st } from '../i18n.ts';
 import { run } from '../util.ts';
 
-export interface Proc { pid: number; ppid: number; uid: number; /** 실제 실행 파일(ps 의 이름은 속일 수 있어 lsof 로 읽는다) */ exe: string; args: string }
+export interface Proc { pid: number; ppid: number; uid: number; /** 실제 실행 파일(ps 의 이름은 속일 수 있어 lsof 로 읽는다) */ exe: string; args: string; /** 사파리의 네트워크 프로세스인가(다른 앱의 웹 화면도 같은 실행 파일을 쓴다) */ safari?: boolean; /** 앱을 화면 없이 Node 로 돌린 것인가 */ asNode?: boolean }
 
 /** netstat -anv -p tcp 에서 127.0.0.1:<peer> → :<port> 연결을 가진 프로세스 */
 export function peerPid(netstat: string, peer: number, port: number): number | null {
@@ -26,7 +28,7 @@ const FIREFOX = /^\/(?:Users\/[^/]+\/)?Applications\/(Firefox(?: Developer Editi
 const SAFARI = /^\/System\/.*\/com\.apple\.WebKit\.Networking$/;
 const TAILSCALE = /^(\/Applications\/Tailscale\.app\/|\/Library\/SystemExtensions\/[^/]+\/io\.tailscale\.)/;
 /** 프로그램이 조종하는 브라우저의 표시 */
-const DRIVEN = /--(remote-debugging|headless|enable-automation|load-extension|remote-allow-origins|marionette|eval|require|import|inspect)|\s-(e|r|marionette|headless)\b/;
+const DRIVEN = /--(remote-debugging|headless|enable-automation|load-extension|remote-allow-origins|marionette|eval|require|import|inspect|user-data-dir)|\s-(e|r|marionette|headless)\b/;
 
 /** chain: 연결한 프로세스부터 조상 순서. 사람 화면이 아니면 이유 */
 export function whyNotHuman(chain: Proc[], serverPid: number, remote: boolean): string | null {
@@ -34,7 +36,7 @@ export function whyNotHuman(chain: Proc[], serverPid: number, remote: boolean): 
   if (!p) return '연결한 프로그램을 확인하지 못함';
   if (chain.some((x) => x.pid === serverPid)) return 'Hivelane 이 띄운 세션·전용 브라우저에서 온 요청';
   if (remote) return TAILSCALE.test(p.exe) || (p.uid === 0 && /\/tailscaled$/.test(p.exe)) ? null : `Tailscale 을 거치지 않은 원격 요청(${p.exe.split('/').pop()})`;
-  if (SAFARI.test(p.exe)) return null;
+  if (SAFARI.test(p.exe)) return p.safari ? null : '사파리가 아닌 앱의 웹 화면에서 온 요청';
   const app = (p.exe.match(CHROMIUM) ?? p.exe.match(FIREFOX))?.[0];
   if (!app) return `화면이 아닌 프로그램에서 온 요청(${p.exe.split('/').pop()})`;
   // 앱 본체를 Node 로 돌리는 것(ELECTRON_RUN_AS_NODE)과 구분: 화면의 요청은 네트워크 도우미 프로세스에서 온다
@@ -43,6 +45,7 @@ export function whyNotHuman(chain: Proc[], serverPid: number, remote: boolean): 
   const top = inApp.at(-1)!;
   if (top.ppid !== 1) return '다른 프로그램이 띄운 브라우저';
   if (CHROMIUM.test(p.exe) && top.pid === p.pid) return '본체를 찾을 수 없는 브라우저';
+  if (inApp.some((x) => x.asNode)) return '화면이 아닌 프로그램에서 온 요청';
   if (DRIVEN.test(` ${top.args}`)) return '프로그램이 조종하는 브라우저';
   return null;
 }
@@ -67,21 +70,74 @@ export async function chainOf(pid: number): Promise<Proc[]> {
   const l = await run('/usr/sbin/lsof', ['-w', '-b', '-a', '-p', out.map((x) => x.pid).join(','), '-d', 'txt', '-Fn'], { timeoutMs: 5000 });
   let cur = 0;
   for (const s of l.stdout.split('\n')) { if (s[0] === 'p') cur = Number(s.slice(1)); else if (s[0] === 'n') { const x = out.find((y) => y.pid === cur); if (x && !x.exe) x.exe = s.slice(1); } }
+  const head = out[0];
+  if (head && SAFARI.test(head.exe)) head.safari = /\/Library\/Containers\/com\.apple\.Safari(\/|\.)/.test((await run('/usr/sbin/lsof', ['-w', '-b', '-p', String(head.pid), '-Fn'], { timeoutMs: 5000 })).stdout);
+  for (const x of out) if (/^\/(?:Users\/[^/]+\/)?Applications\/Hivelane\.app\//.test(x.exe)) x.asNode = /\sELECTRON_RUN_AS_NODE=/.test((await run('/bin/ps', ['-wwE', '-o', 'command=', '-p', String(x.pid)], { timeoutMs: 5000 })).stdout);
   for (const x of out) if (!x.exe && x.uid !== process.getuid?.()) x.exe = (await run('/bin/ps', ['-o', 'comm=', '-p', String(x.pid)], { timeoutMs: 5000 })).stdout.trim();
   return out;
 }
 
-/** 이 요청이 사람 화면에서 온 것이 아니면 이유(확인 실패도 이유), 맞으면 null */
-export async function notHuman(req: IncomingMessage | undefined, remote: boolean): Promise<string | null> {
-  const s = req?.socket;
-  if (!s?.remotePort || !s.localPort) return '연결한 프로그램을 확인하지 못함';
-  try {
-    if (remote) {
-      const why = whyNotAway(req!.headers['x-forwarded-for'] as string | undefined, Object.values(networkInterfaces()).flatMap((x) => x ?? []).map((x) => x.address));
-      if (why) return why;
-    }
+const UNKNOWN = '연결한 프로그램을 확인하지 못함';
+const passed = new WeakSet<object>();
+const sessions = new WeakSet<object>();
+const checking = new WeakMap<object, Promise<string | null>>();
+
+/** 연결의 반대쪽 프로세스 조상 줄. 바쁠 때 한 번 놓칠 수 있어 다시 본다 */
+async function peerChain(peer: number, port: number): Promise<Proc[]> {
+  for (let i = 0; ; i++) {
     const n = await run('/usr/sbin/netstat', ['-anv', '-p', 'tcp'], { timeoutMs: 5000 });
-    const pid = peerPid(n.stdout, s.remotePort, s.localPort);
-    return whyNotHuman(pid ? await chainOf(pid) : [], process.pid, remote);
-  } catch { return '연결한 프로그램을 확인하지 못함'; }
+    const pid = peerPid(n.stdout, peer, port);
+    const chain = pid ? await chainOf(pid) : [];
+    if (chain[0]?.exe || i >= 1) return chain;
+    await new Promise((r) => setTimeout(r, 150));
+  }
 }
+
+/** 개발용 화면 서버(Vite, 4311)가 넘긴 요청: 이 서버와 같은 `npm run dev` 에서 뜬 것이고 그 앞이 사람의 브라우저여야 한다 */
+async function whyNotDev(chain: Proc[], from: string): Promise<string | null> {
+  const mine = new Set((await chainOf(process.pid)).map((x) => x.pid));
+  if (chain.some((x) => x.pid === process.pid)) return 'Hivelane 이 띄운 세션·전용 브라우저에서 온 요청';
+  if (!/^\d+$/.test(from) || !chain.some((x) => mine.has(x.pid))) return '화면이 아닌 프로그램에서 온 요청';
+  return whyNotHuman(await peerChain(Number(from), 4311), process.pid, false);
+}
+
+/** 이 요청이 사람 화면에서 온 것이 아니면 이유(확인 실패도 이유), 맞으면 null. dev: npm run dev 로 뜬 서버 */
+export async function notHuman(req: IncomingMessage | undefined, remote: boolean, dev = false): Promise<string | null> {
+  const s = req?.socket;
+  if (!s?.remotePort || !s.localPort) return UNKNOWN;
+  if (remote) {
+    // 출발지는 요청마다 다를 수 있다(Tailscale 이 연결을 돌려쓴다)
+    const why = whyNotAway(req!.headers['x-forwarded-for'] as string | undefined, Object.values(networkInterfaces()).flatMap((x) => x ?? []).map((x) => x.address));
+    if (why) return why;
+  }
+  if (passed.has(s)) return null;
+  const relay = dev && !remote ? String(req!.headers['x-hivelane-dev-peer'] ?? '') : '';
+  const look = async (): Promise<string | null> => {
+    try {
+      const chain = await peerChain(s.remotePort!, s.localPort!);
+      return relay ? await whyNotDev(chain, relay) : whyNotHuman(chain, process.pid, remote);
+    } catch { return UNKNOWN; }
+  };
+  if (relay) return look(); // 한 연결에 여러 브라우저의 요청이 섞일 수 있어 기억하지 않는다
+  const p = checking.get(s) ?? look().then((why) => { if (!why) passed.add(s); checking.delete(s); return why; });
+  if (!passed.has(s)) checking.set(s, p);
+  return p;
+}
+
+/** 외부 연결 통로(/mcp-proxy): 이 서버가 직접 띄운 세션(또는 서버 자신)이 연 연결만. 세션 안에서 실행한 명령은 한 단계 아래라 걸러진다 */
+export async function notSession(req: IncomingMessage | undefined): Promise<string | null> {
+  const s = req?.socket;
+  if (!s?.remotePort || !s.localPort) return UNKNOWN;
+  if (sessions.has(s)) return null;
+  try {
+    const c = await peerChain(s.remotePort, s.localPort);
+    if (!c[0]) return UNKNOWN;
+    if (c[0].pid !== process.pid && c[0].ppid !== process.pid) return `세션이 아닌 프로그램에서 온 요청(${c[0].exe.split('/').pop()})`;
+    sessions.add(s);
+    return null;
+  } catch { return UNKNOWN; }
+}
+
+/** 화면에 보일 이유(괄호 속 프로그램 이름은 그대로) */
+export const whyText = (why: string): string => `${st(why.replace(/\(.*\)$/, ''))}${why.match(/\(.*\)$/)?.[0] ?? ''}`;
+export const notHumanText = (why: string): string => st('막았습니다: 사람이 보는 Hivelane 화면에서 온 요청이 아닙니다({why}). Hivelane 앱이나 평소 쓰는 브라우저에서 여세요.', { why: whyText(why) });

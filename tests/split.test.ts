@@ -39,7 +39,7 @@ function world(on = true) {
   const search = new Search(store);
   const po = new PoHub({ cfg, store, runner, orch, search, notifier });
   const engine = new Engine({ store, orch, slots, sampler: { cpu: () => 10, mem: async () => 30, procs: async () => [] } });
-  const app = createApp({ cfg, store, orch, engine, po, search, notifier });
+  const app = createApp({ human: async () => null, session: async () => null, cfg, store, orch, engine, po, search, notifier });
   const req = (path: string, method: string, body?: unknown) => app.request(path, { method, headers: { host: `127.0.0.1:${cfg.port}`, 'content-type': 'application/json', 'x-hivelane': '1' }, body: body ? JSON.stringify(body) : undefined }, { incoming: { socket: { localPort: cfg.port, remoteAddress: '127.0.0.1' } } } as never);
   const repo = makeRepo();
   const pid = store.insertProject({ name: 'shop', path: repo, base_ref: 'main', deps_strategy: 'none', heavy_patterns: [], blocked_patterns: [], memory_paths: [], default_template_id: null }).id;

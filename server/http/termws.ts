@@ -4,19 +4,21 @@
  *  - 들어온 리스너로 로컬/원격 구분(원격 = tailscale serve 전용 포트)
  *  - Host 허용 목록(DNS 리바인딩 차단) + Origin 이 Host 와 같아야 함(다른 사이트가 붙는 것 차단 — WebSocket 은 CORS 가 없다)
  *  - 원격은 Tailscale 신원 헤더가 등록된 주인 계정일 때만
+ *  - 사람 화면에서 온 연결만(human.ts) — 터미널 입력은 무엇이든 실행할 수 있다. 아니면 이유를 {t:'e', m} 로 알리고 닫는다
  * 메시지: 화면 → 서버 {t:'i', d} 입력 · {t:'r', c, r} 크기 / 서버 → 화면 {t:'o', d} 출력 · {t:'x', code} 끝남
  */
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { logger } from '../log.ts';
+import { notHuman, notHumanText } from './human.ts';
 import type { Store } from '../store.ts';
 import type { TerminalManager, TermMessage } from '../terminals.ts';
 
 const log = logger('termws');
 export const TERM_WS_PATH = '/api/terminals/ws';
 
-export interface TermWsDeps { store: Store; terminals: TerminalManager; port: number; remotePort: number }
+export interface TermWsDeps { store: Store; terminals: TerminalManager; port: number; remotePort: number; dev?: boolean; testServer?: boolean; human?: typeof notHuman }
 
 /** 붙어도 되는지: 이유 문자열(거절) 또는 null(허용) */
 export function checkUpgrade(req: Pick<IncomingMessage, 'headers'> & { socket: { localPort?: number } }, d: Pick<TermWsDeps, 'store' | 'port' | 'remotePort'>): string | null {
@@ -50,7 +52,20 @@ export function attachTerminalWs(servers: Server[], d: TermWsDeps): () => void {
       socket.destroy();
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) => bind(ws, id, d.terminals));
+    const broken = () => socket.destroy();
+    socket.on('error', broken);
+    const remote = (req.socket as { localPort?: number }).localPort === d.remotePort;
+    void (d.testServer ? Promise.resolve(null) : (d.human ?? notHuman)(req, remote, d.dev)).catch(() => '연결한 프로그램을 확인하지 못함').then((no) => {
+      if (socket.destroyed) return;
+      socket.off('error', broken);
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        if (!no) return bind(ws, id, d.terminals);
+        log.warn(`터미널 접속 거절: ${no}`);
+        ws.on('error', () => {});
+        ws.send(JSON.stringify({ t: 'e', m: notHumanText(no) }));
+        ws.close(4403, 'not human');
+      });
+    });
   };
   for (const s of servers) s.on('upgrade', onUpgrade);
   return () => { for (const s of servers) s.off('upgrade', onUpgrade); wss.close(); };

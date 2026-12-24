@@ -18,7 +18,7 @@ function app(webDist?: string) {
   const search = new Search(store);
   const engine = new Engine({ store, orch, slots, sampler: { cpu: () => 10, mem: async () => 30, procs: async () => [] } });
   const po = new PoHub({ cfg, store, runner, orch, search, notifier });
-  const a = createApp({ cfg, store, orch, engine, po, search, notifier });
+  const a = createApp({ human: async () => null, session: async () => null, cfg, store, orch, engine, po, search, notifier });
   /** 실제 리스너처럼 요청: remote=true 면 tailscale serve 전용 포트로 들어온 것 */
   const req = (path: string, o: { method?: string; body?: unknown; remote?: boolean; login?: string; host?: string; origin?: string; csrf?: boolean; contentType?: string } = {}) => {
     const remote = !!o.remote;

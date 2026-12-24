@@ -229,6 +229,14 @@ describe('브라우저(1-c)', () => {
     const p = e.approvals.wait(w, (g as { ask: never }).ask);
     e.approvals.answer(p.id, 'allow', '사용자');
     expect(s.gate('mcp__browser__browser_click', { element: '보내기 버튼' })).toEqual({ allow: true });
+    // 사용자의 Chrome 을 빌려 쓰는 방식에서는 Hivelane 화면을 열 수 없다(다른 포트의 개발 서버는 된다)
+    const was = { ...cfgs[e.a] }; const px = e.reg.proxy;
+    e.reg.proxy = { base: 'http://127.0.0.1:4310', secret: 's' };
+    e.store.setKv('public_url', 'https://mac.tail1.ts.net');
+    cfgs[e.a] = { ...was, mode: 'chrome' };
+    for (const url of ['http://127.0.0.1:4310/', 'http://localhost:4312/#home', 'https://mac.tail1.ts.net/']) expect(s.gate('mcp__browser__browser_navigate', { url }), url).toMatchObject({ allow: false });
+    expect(s.gate('mcp__browser__browser_navigate', { url: 'http://localhost:43100/' })).toEqual({ allow: true });
+    cfgs[e.a] = was; e.reg.proxy = px;
     // 다른 사이트에선 다시 묻는다
     s.gate('mcp__browser__browser_navigate', { url: 'https://mail.example.org/' });
     expect('ask' in s.gate('mcp__browser__browser_click', { element: '보내기 버튼' })).toBe(true);
@@ -411,7 +419,7 @@ describe('토큰: 로컬 프록시가 요청마다 최신 토큰 · 401 이면 �
     const orch = new Orchestrator({ cfg: e.cfg, store: e.store, runner, slots: new HeavySlots(1), notifier });
     const engine = new Engine({ store: e.store, orch, slots: new HeavySlots(1), sampler: { cpu: () => 10, mem: async () => 30, procs: async () => [] } });
     const po = new PoHub({ cfg: e.cfg, store: e.store, runner, orch, search: new Search(e.store), notifier });
-    const app = createApp({ cfg: e.cfg, store: e.store, orch, engine, po, search: new Search(e.store), notifier, mcp: { reg: e.reg, approvals: e.approvals } });
+    const app = createApp({ human: async () => null, session: async () => null, cfg: e.cfg, store: e.store, orch, engine, po, search: new Search(e.store), notifier, mcp: { reg: e.reg, approvals: e.approvals } });
     const call = (secret: string | null, localPort = e.cfg.port) => app.request(`/mcp-proxy/${c.id}`, { method: 'POST', headers: { host: `127.0.0.1:${e.cfg.port}`, 'content-type': 'application/json', accept: 'application/json', ...(secret ? { 'x-hivelane-proxy': secret } : {}) }, body: '{"jsonrpc":"2.0","id":1,"method":"initialize"}' }, { incoming: { socket: { localPort, remoteAddress: '127.0.0.1' } } });
     expect((await call(null)).status).toBe(403);
     expect((await call('sec', e.cfg.remotePort)).status).toBe(403);

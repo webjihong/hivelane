@@ -311,9 +311,10 @@ export function TermPane({ id }: { id: string }) {
     const sendSize = () => { try { fit.fit(); } catch { /* 무시 */ } send({ t: 'r', c: term.cols, r: term.rows }); };
     ws.onopen = () => { tries.current = 0; setState('open'); sendSize(); term.focus(); };
     ws.onmessage = (ev) => {
-      let m: { t: string; d?: string; code?: number };
+      let m: { t: string; d?: string; code?: number; m?: string };
       try { m = JSON.parse(String(ev.data)); } catch { return; }
       if (m.t === 'o' && m.d) term.write(m.d);
+      else if (m.t === 'e') { exited = true; setState('exited'); term.write(`\r\n\x1b[33m${m.m ?? ''}\x1b[0m\r\n`); }
       else if (m.t === 'x') { exited = true; setState('exited'); term.write(`\r\n\x1b[2m[${t('프로세스가 끝났습니다 (코드 {code})', { code: m.code ?? 0 })}]\x1b[0m\r\n`); }
     };
     ws.onclose = () => {

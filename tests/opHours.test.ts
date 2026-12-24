@@ -459,7 +459,7 @@ describe('운영 시간 HTTP·화면', () => {
     const e = setup({ cfg: { on: false } });
     e.store.saveSettings({ ownerLogin: 'o@x' });
     const po = new PoHub({ cfg: e.cfg, store: e.store, runner: { runTurn: async () => { throw new Error('x'); } }, orch: e.orch, search: new Search(e.store), notifier: e.notifier });
-    const app = createApp({ cfg: e.cfg, store: e.store, orch: e.orch, engine: e.engine, po, search: new Search(e.store), notifier: e.notifier, hours: e.hours });
+    const app = createApp({ human: async () => null, session: async () => null, cfg: e.cfg, store: e.store, orch: e.orch, engine: e.engine, po, search: new Search(e.store), notifier: e.notifier, hours: e.hours });
     const req = (path: string, method: string, body: unknown, remote = false) => app.request(path, { method, headers: { host: remote ? 'mac.tail1234.ts.net' : `127.0.0.1:${e.cfg.port}`, 'content-type': 'application/json', 'x-hivelane': '1', ...(remote ? { 'tailscale-user-login': 'o@x' } : {}) }, body: method === 'GET' ? undefined : JSON.stringify(body) }, { incoming: { socket: { localPort: remote ? e.cfg.remotePort : e.cfg.port, remoteAddress: '127.0.0.1' } } } as never);
     const url = `/api/orgs/${DEFAULT_ORG}/hours`;
     expect((await req(url, 'PUT', { on: true }, true)).status).toBe(403);

@@ -22,7 +22,7 @@ function world() {
   const search = new Search(store);
   const po = new PoHub({ cfg, store, runner, orch, search, notifier });
   const engine = new Engine({ store, orch, slots, sampler: { cpu: () => 10, mem: async () => 30, procs: async () => [] } });
-  const a = createApp({ cfg, store, orch, engine, po, search, notifier });
+  const a = createApp({ human: async () => null, session: async () => null, cfg, store, orch, engine, po, search, notifier });
   const req = (path: string, o: { method?: string; body?: unknown; remote?: boolean } = {}) => {
     const method = o.method ?? (o.body === undefined ? 'GET' : 'POST');
     const headers: Record<string, string> = { host: o.remote ? 'mac.tail1234.ts.net' : `127.0.0.1:${cfg.port}` };
