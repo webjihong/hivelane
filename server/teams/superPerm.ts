@@ -2,6 +2,7 @@
  * 「슈퍼 권한」(조직 옵션, 기본 끔 · 맥에서만 켬 · 기한 1시간/오늘/7일/계속, 지나면 자동으로 꺼짐).
  * 켜면 **돈이 오가는 일만 빼고** 팀·총괄의 권한 요청을 묻지 않고 허용한다(기존 하드 차단 포함).
  *   돈: 결제·구매·구독·송금·환불 실행·결제 수단/유료 플랜 변경·광고비 집행, 결제 계열 외부 연결 도구, 브라우저 결제·구매 버튼 → 늘 사람.
+ *   판정은 글자가 아니라 행동으로 한다(moneyAct.ts).
  *   (AI 토큰 사용은 돈 행동으로 보지 않는다)
  * 안전 하위 옵션(기본 켬, 끌 수 있음):
  *   safeSecrets — 비밀값·토큰을 밖으로 보내는 명령·도구 호출은 막는다
@@ -12,6 +13,7 @@ import { bus } from '../bus.ts';
 import type { Store } from '../store.ts';
 import { nowIso, truncate } from '../util.ts';
 import { redact } from '../mcp/index.ts';
+import { moneyButton, moneyCode, moneyTool, type MoneyHit } from './moneyAct.ts';
 
 export type SuperDuration = '1h' | 'today' | '7d' | 'forever';
 export interface SuperState {
@@ -97,20 +99,16 @@ export function expireSupers(store: Store, now = Date.now()): { orgId: string; k
 }
 
 /* ---------- 판정 ---------- */
-/** 돈이 오가는 명령(늘 사람) */
-const MONEY = /(stripe|paypal|toss\s*payments?|payment|결제|purchase|구매|buy\b|checkout|subscri(be|ption)|구독|송금|이체|wire\s+transfer|payout|refund|환불|billing|invoice|charge\b|과금|요금제|유료\s*플랜|plan\s+(upgrade|change)|upgrade\s+plan|광고비|ad\s*spend|ads?\s+budget|campaign[^|;&]*budget|입찰가|bid\s+amount)/i;
-export const isMoneyText = (s: string): boolean => MONEY.test(s);
-/** 결제 계열 외부 연결 도구 */
-export function isMoneyTool(service: string, tool: string, input: unknown): boolean {
-  if (service === 'stripe') return !/^(get|list|search|retrieve|fetch)/i.test(tool);
-  // 읽기가 아닌 도구에 돈 이야기가 실려 있으면(예: 결제 시나리오 만들기·실행) 돈 행동으로 본다
-  return MONEY.test(tool) || (!/^(get|list|search|read|fetch|find|query|view|describe|retrieve)/i.test(tool) && MONEY.test(JSON.stringify(input ?? '').slice(0, 2000)));
+/** 돈이 오가는 일(늘 사람) — 글자가 아니라 행동으로 본다(moneyAct.ts) */
+export const isMoneyTool = (service: string, tool: string, input: unknown): boolean => moneyTool(service, tool, input) !== null;
+export const isMoneyButton = moneyButton;
+/** 브라우저 행동이 돈 행동인가. 실제 화면의 단추 글자는 부르는 쪽이 따로 본다 — 여기는 AI 가 적은 요소 설명과 스크립트 */
+export function moneyBrowser(kind: string, input: unknown): MoneyHit | null {
+  const i = (input ?? {}) as Record<string, unknown>;
+  if (kind === 'script') return moneyCode(String(i.function ?? i.code ?? ''));
+  const el = String(i.element ?? '');
+  return /^click|^submit|^enter/.test(kind) && moneyButton(el) ? { part: el.slice(0, 80), why: '결제·구매 단추' } : null;
 }
-/** 브라우저 행동 종류(click:결제 등)가 돈 행동인가 */
-/** 단추 글자로만 쓰는 말(명령·주소에는 흔해서 넓은 판정에는 넣지 않는다) */
-const MONEY_BUTTON = /\bpay\b|주문 ?(하기|확정)|place (an |your )?order|order now|충전|후원|donate|입금|출금|withdraw/i;
-export const isMoneyButton = (text: string): boolean => MONEY.test(text) || MONEY_BUTTON.test(text);
-export const isMoneyBrowser = (kind: string, input: unknown): boolean => MONEY.test(kind) || (kind.startsWith('click') && MONEY_BUTTON.test(kind)) || (/^click|submit|enter/.test(kind) && MONEY.test(JSON.stringify(input ?? '').slice(0, 1000)));
 
 /** 비밀값을 밖으로 보내는 명령(네트워크로 보내는 것 + 비밀값 출처) */
 const SENDER = /(\bcurl\b|\bwget\b|\bnc\b|\bncat\b|\bscp\b|\brsync\b|\bsftp\b|\bftp\b|\bhttpie\b|\bhttp\s+(post|put)\b|\bgh\s+(gist\s+create|api\b[^|;&]*-[fF])|\baws\s+s3\s+cp\b|\bmail\b|\bsendmail\b)/i;
@@ -134,8 +132,8 @@ export function superBlocked(s: SuperState, protectedBranches: string[]): string
   if (s.safeSecrets) out.push(`(${SENDER.source})[^\\n]*(${SECRET_SRC.source})`, `(${SECRET_SRC.source})[^\\n]*(${SENDER.source})`);
   return out;
 }
-/** 슈퍼 권한일 때 사람 승인 1회를 거치는 명령(돈) */
-export const SUPER_APPROVAL = [MONEY.source];
+/** 걸린 부분과 이유 한 줄(카드·총괄 응답) */
+export const moneyWhy = (h: MoneyHit): string => `${h.why} — 걸린 부분: 「${redact(h.part)}」`;
 
 /** 감사 기록(permit_log, decision 'super' 등) + 팀 채널 한 줄 */
 export function logSuper(store: Store, orgId: string, teamId: string | null, kind: string, subject: string, decision = 'super', by = '슈퍼 권한'): void {

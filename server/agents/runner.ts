@@ -95,7 +95,7 @@ export interface TurnSpec {
   /** 조직이 claude.ai 계정 연결 「claude-artifacts」를 켬(맥의 claude 실행 파일 · CLAUDE_CODE_ARTIFACT=1) */
   claudeArtifacts?: boolean;
   /** 사람 승인 뒤에만 실행하는 명령 패턴과 승인된 명령 확인(한 번 쓰면 소진) */
-  approval?: { patterns: string[]; take(command: string): boolean };
+  approval?: { patterns: string[]; /** 글 규칙이 아닌 판정(돈이 오가는 행동) — 걸린 이유 또는 null */ judge?(command: string): string | null; take(command: string): boolean };
   /** 나누기 정책: 팀원(role · 메인은 null)이 그 파일을 쓰거나 git 을 써도 되는지 — 안 되면 이유 */
   laneGuard?: (role: string | null, path: string | null, command?: string) => string | null;
   resume?: string | null;
@@ -338,9 +338,10 @@ export class AgentRunner {
         const lane = spec.laneGuard?.((input as { agent_type?: string }).agent_type ?? null, null, cmd);
         if (lane) return deny(lane);
         if (spec.superRelaxed && matchesAny(cmd, spec.superRelaxed.patterns)) spec.superRelaxed.log(cmd);
-        const needs = spec.approval?.patterns.find((p) => { try { return new RegExp(p).test(cmd); } catch { return false; } });
+        const pat = spec.approval?.patterns.find((p) => { try { return new RegExp(p).test(cmd); } catch { return false; } });
+        const needs = pat ? `패턴: ${pat}` : spec.approval?.judge?.(cmd) ?? null;
         if (needs) {
-          if (!spec.approval!.take(cmd.trim())) return deny(`사람 승인이 필요한 명령입니다(패턴: ${needs}). mcp__hivelane__request_approval(command=이 명령 그대로, reason=이유) 로 승인을 요청하고 턴을 끝내라. 승인되면 같은 명령을 그대로 다시 실행한다.`);
+          if (!spec.approval!.take(cmd.trim())) return deny(`사람 승인이 필요한 명령입니다(${needs}). mcp__hivelane__request_approval(command=이 명령 그대로, reason=이유) 로 승인을 요청하고 턴을 끝내라. 승인되면 같은 명령을 그대로 다시 실행한다.`);
           store.addAgentEvent({ agent_id: owner, team_id: teamId, kind: 'note', name: 'Bash', body: st('사람 승인된 명령 실행: {cmd}', { cmd: truncate(cmd, 200) }) });
         }
         if (isHeavy(cmd, spec.heavyPatterns ?? [])) {

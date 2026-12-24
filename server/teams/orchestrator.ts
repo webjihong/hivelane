@@ -9,7 +9,8 @@ import { bus } from '../bus.ts';
 import { logger } from '../log.ts';
 import type { Notice, Notifier } from '../notify/index.ts';
 import { leadNotify, leadOwned, queueFallback } from '../notify/route.ts';
-import { isMoneyText, logSuper, poPermitsOn, SUPER_APPROVAL, superBlocked, superOf } from './superPerm.ts';
+import { moneyCommand } from './moneyAct.ts';
+import { logSuper, moneyWhy, poPermitsOn, superBlocked, superOf } from './superPerm.ts';
 import { hardReasonAsync, logPermit, PERMIT_WINDOW_MS, type VisibilityFn } from './permits.ts';
 import { asksLogin, atDone } from '../mcp/browser.ts';
 import type { WinInfo } from '../mcp/chromeHide.ts';
@@ -72,7 +73,7 @@ interface Live {
   loop: Promise<void> | null;
   pending: string[];
   reported: { status: 'done' | 'failed'; summary: string } | null;
-  asked: { question: string; options: string[]; /** 사람에게 띄울 브라우저 탭 */ page?: WinInfo; auto?: boolean; doneUrl?: string | null; kind?: 'approval' | 'tools'; command?: string; tools?: string[]; reason?: string } | null;
+  asked: { question: string; options: string[]; /** 사람에게 띄울 브라우저 탭 */ page?: WinInfo; auto?: boolean; doneUrl?: string | null; kind?: 'approval' | 'tools'; command?: string; tools?: string[]; reason?: string; /** 팀이 실제로 돈이 드는 명령이라고 알림 */ money?: boolean } | null;
   /** 사람이 승인한 명령(한 번 실행하면 소진) */
   approved: Set<string>;
   /** 이 작업 동안 허락된 명령(총괄 승인 범위 「이 작업 동안」) */
@@ -490,9 +491,9 @@ export class Orchestrator {
       const memories = mine ? (project ? project.memory_paths : this.deps.store.listProjects().flatMap((p) => p.memory_paths)) : [];
       return {
         envMine: mine, userMcp: mine && !!this.deps.store.getOrg(org)?.user_mcp, blocked: superBlocked(sup, [...(project?.protected_branches ?? []), project?.base_ref ?? '']), extraWritable: memories,
-        approval: { patterns: SUPER_APPROVAL, take: (cmd) => l.approved.delete(cmd) || l.approvedTask.has(cmd) },
+        approval: { patterns: [], judge: (cmd) => { const h = moneyCommand(cmd); return h && moneyWhy(h); }, take: (cmd) => l.approved.delete(cmd) || l.approvedTask.has(cmd) },
         superRelaxed: { patterns: base, log: (cmd) => logSuper(this.deps.store, org, team.id, 'command', cmd) },
-        note: `\n\n## 슈퍼 권한(이 조직 · ${sup.until ? `${sup.until.slice(0, 16).replace('T', ' ')} UTC 까지` : '계속'})\n- 돈이 오가는 일(결제·구매·구독·송금·환불·결제 수단·유료 플랜·광고비)만 mcp__hivelane__request_approval 로 사람 승인을 받는다. 그 밖의 명령·push·릴리스·배포는 묻지 않고 실행된다(모두 기록된다).${sup.safeDestructive ? '\n- 그래도 강제·삭제 push, 보호 브랜치 push, 루트·홈 rm -rf, DB drop/truncate 는 막힌다.' : ''}${sup.safeSecrets ? '\n- 비밀값·토큰을 밖으로 보내는 명령은 막힌다.' : ''}\n- 임시 권한(request_tools)은 바로 받는다. 위험한 일은 스스로 한 번 더 확인하고 한다.`,
+        note: `\n\n## 슈퍼 권한(이 조직 · ${sup.until ? `${sup.until.slice(0, 16).replace('T', ' ')} UTC 까지` : '계속'})\n- 돈이 오가는 일(결제·구매·구독·송금·환불·결제 수단·유료 플랜·광고비)만 mcp__hivelane__request_approval 로 사람 승인을 받는다. node x.js·npm run x 처럼 플랫폼이 내용을 알 수 없는 실행은 자동으로 막히지 않으니, 실제로 돈이 나가는 스크립트면 실행 전에 money: true 로 직접 요청한다. 그 밖의 명령·push·릴리스·배포는 묻지 않고 실행된다(모두 기록된다).${sup.safeDestructive ? '\n- 그래도 강제·삭제 push, 보호 브랜치 push, 루트·홈 rm -rf, DB drop/truncate 는 막힌다.' : ''}${sup.safeSecrets ? '\n- 비밀값·토큰을 밖으로 보내는 명령은 막힌다.' : ''}\n- 임시 권한(request_tools)은 바로 받는다. 위험한 일은 스스로 한 번 더 확인하고 한다.`,
       };
     }
     if (team.env_mode !== 'mine') {
@@ -746,11 +747,13 @@ export class Orchestrator {
         const permitsOn = poPermitsOn(store, after.org_id);
         // 슈퍼 권한일 때 승인으로 오는 돈이 오가는 일 → 늘 사람 · 그 밖은 하드 차단 판정(비밀값·운영·되돌리기 어려운 일은 사람)
         const superOn = !!superOf(store, after.org_id);
-        const money = superOn && a.kind === 'approval' && isMoneyText(a.command ?? '');
-        const hard = money ? '하드 차단: 돈이 오가는 일(슈퍼 권한에서도 사람)' : a.kind && permitsOn ? await this.permitHard(after, a.kind, a.command, a.tools) : null;
+        const hit = superOn && a.kind === 'approval' ? moneyCommand(a.command ?? '') : null;
+        const hard = a.money ? '하드 차단: 돈이 오가는 일(팀이 실제로 돈이 드는 명령이라고 알림)' : hit ? `하드 차단: 돈이 오가는 일(${moneyWhy(hit)})` : a.kind && permitsOn ? await this.permitHard(after, a.kind, a.command, a.tools) : null;
         const poReview = !!a.kind && !hard && permitsOn;
         // 사람에게 가는 이유(총괄 도구·사건에 그대로 보인다)
         const block = !a.kind || poReview ? null : hard ? { code: 'hard', detail: hard } : { code: 'off', detail: '옵션 꺼짐(조직 설정 「총괄이 권한 요청 판단」)' };
+        // 카드에 무엇이 걸려 사람에게 왔는지 보인다
+        if (hard && a.kind === 'approval') a.question += `\n\n${st('사람에게 온 이유')}: ${hard}`;
         const q = { text: a.question, options: a.options, asked_at: nowIso(), ...(a.kind ? { kind: a.kind, command: a.command, tools: a.tools, reason: a.reason } : {}), ...(poReview ? { po_review: true, po_until: new Date(Date.now() + PERMIT_WINDOW_MS).toISOString() } : {}), ...(block ? { po_block: block } : {}), ...(a.page ? { browser: { id: randomUUID().slice(0, 8), url: a.page.url, auto: !!a.auto } } : {}) };
         store.updateTeam(teamId, { state: after.lifetime === 'standing' ? 'idle' : 'waiting_human', question: JSON.stringify(q) });
         store.addMessage({ team_id: teamId, from_label: 'PM', to_label: '사용자', kind: 'question', body: a.question + (a.options.length ? `\n${st('선택지: {options}', { options: a.options.join(' / ') })}` : '') });
@@ -945,16 +948,16 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
         l.asked = { question, options: browser && !options.length ? [st('다 했어요')] : options, ...(page ? { page, auto: !!browser, doneUrl: browser?.doneUrl ?? null } : {}) };
         return `질문을 올렸다.${browser ? ' 턴이 끝나면 그 페이지가 맥에 뜬다.' : ''} 지금 턴을 끝내라. 답은 다음 메시지로 온다.`;
       },
-      requestApproval: (command, reason) => {
+      requestApproval: (command, reason, money) => {
         const cmd = command.trim();
         // 승인해도 실행할 수 없는(하드 차단) 명령은 묻지 않는다 — 사람이 직접 실행하도록 안내
         const team = store.getTeam(teamId);
         const env = team ? this.envFor(team, store.getProject(team.project_id)) : null;
         const hard = env ? matchesAny(cmd, env.blocked) : null;
         if (hard) return `이 명령은 막힌 명령이라 승인해도 실행되지 않는다(패턴: ${hard}). 승인을 묻지 말고, 사람이 직접 실행해야 한다고 명령 전체와 함께 report/ask_human 으로 알려라:\n${cmd}`;
-        if (env && !matchesAny(cmd, env.approval?.patterns ?? [])) return '이 명령은 승인 없이 실행할 수 있다(승인 대상이 아님). 그대로 실행해라.';
+        if (env && !money && !matchesAny(cmd, env.approval?.patterns ?? []) && !env.approval?.judge?.(cmd)) return '이 명령은 승인 없이 실행할 수 있다(승인 대상이 아님). 그대로 실행해라.';
         const repo = cmd.match(/--repo[=\s]+(\S+)/)?.[1] ?? store.getProject(team?.project_id)?.name ?? '-';
-        l.asked = { question: st('이 명령을 실행해도 될까요?\n\n`{command}`\n\n대상 저장소: {repo}\n이유: {reason}\n\n승인은 이 명령 그대로 1번에만 유효합니다.', { command: cmd, repo, reason }), options: [st('승인'), st('거절')], kind: 'approval', command: cmd, reason };
+        l.asked = { question: st('이 명령을 실행해도 될까요?\n\n`{command}`\n\n대상 저장소: {repo}\n이유: {reason}\n\n승인은 이 명령 그대로 1번에만 유효합니다.', { command: cmd, repo, reason }), options: [st('승인'), st('거절')], kind: 'approval', command: cmd, reason, ...(money ? { money } : {}) };
         return '승인을 요청했다. 지금 턴을 끝내라. 승인되면 다음 메시지로 알려 주니 같은 명령을 그대로(한 글자도 바꾸지 말고) 한 번 실행해라.';
       },
       requestTools: (tools, reason) => {

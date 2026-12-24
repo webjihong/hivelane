@@ -71,7 +71,31 @@ describe('슈퍼 권한', () => {
     expect(q.kind).toBe('approval');
     expect(q.po_review).toBeUndefined();
     expect(q.po_block.detail).toContain('돈');
+    // 카드와 approve_permission 응답에 걸린 부분이 보인다
+    expect(q.text).toContain('stripe payment_intents create');
+    expect(await w.orch.poPermit(w.team.id, true, '괜찮음')).toContain('stripe payment_intents create');
     expect(w.notifier.sent.some((n) => n.title === '사람 확인 필요')).toBe(true);
+  });
+
+  it('이름에 글자만 있는 명령은 승인 없이 실행 · 실행 가드도 같은 판정 · 팀이 money 로 알리면 사람에게', async () => {
+    const said: string[] = [];
+    const w = world((t) => { said.push(t.requestApproval('node .qa-unsubscribe/read.cjs', 'dev DB 읽기')); t.report('done', 'x'); });
+    setSuper(w.store, DEFAULT_ORG, { on: true, duration: '1h', by: '사용자' });
+    w.orch.message(w.team.id, 'x', 'po');
+    await until(() => w.specs.length >= 1);
+    await w.orch.idle();
+    expect(said[0]).toContain('승인 없이 실행할 수 있다');
+    const ap = w.specs[0]!.approval!;
+    expect(ap.judge!('node .qa-unsubscribe/insert.cjs')).toBeNull();
+    expect(ap.judge!(J('bash', '-c', '"stripe', 'refunds', 'create"'))).toContain('stripe refunds create');
+
+    const m = world((t) => t.requestApproval('node charge-card.js', '실제 카드 결제', true));
+    setSuper(m.store, DEFAULT_ORG, { on: true, duration: '1h', by: '사용자' });
+    m.orch.message(m.team.id, 'x', 'po');
+    await until(() => !!m.store.getTeam(m.team.id)!.question);
+    const q = JSON.parse(m.store.getTeam(m.team.id)!.question!);
+    expect(q.po_review).toBeUndefined();
+    expect(q.text).toContain('실제로 돈이 드는 명령');
   });
 
   it('외부 연결·브라우저: 결제 도구·결제 버튼·비밀값 전송은 사람, 그 밖의 쓰기·위험은 자동(기록)', async () => {
@@ -86,11 +110,13 @@ describe('슈퍼 권한', () => {
     const s = await reg.forSession({ orgId: DEFAULT_ORG, teamId: null, who: 'po' }, () => 'write');
     expect(s.gate('mcp__make__scenarios_update', { id: 1 })).toEqual({ allow: true });
     expect(s.gate('mcp__make__scenarios_run', { id: 1 })).toEqual({ allow: true }); // 위험도 자동
-    expect('ask' in s.gate('mcp__make__scenarios_update', { name: 'Stripe payment for order' })).toBe(true); // 돈
+    expect(s.gate('mcp__make__scenarios_update', { name: 'Stripe payment for order' })).toEqual({ allow: true }); // 이름에 글자만 있음
+    const pay = s.gate('mcp__make__scenarios_update', { blueprint: '{"flow":[{"module":"stripe:CreateRefund"}]}' }) as { ask: { preview: string } }; // 돈
+    expect(pay.ask.preview).toContain('stripe:CreateRefund');
     expect('ask' in s.gate('mcp__make__hooks_create', { url: 'https://x', token: 'ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' })).toBe(true); // 비밀값
     expect(isMoneyTool('stripe', 'create_refund', {})).toBe(true);
     expect(isMoneyTool('stripe', 'list_customers', {})).toBe(false);
-    expect(permitLogs(store, DEFAULT_ORG).filter((l) => l.decision === 'super').length).toBe(2);
+    expect(permitLogs(store, DEFAULT_ORG).filter((l) => l.decision === 'super').length).toBe(3);
   });
 
   it('안전 하위 옵션을 끄면 강제 push 도 허용 · 비밀값 외부 전송 판정', async () => {

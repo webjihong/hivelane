@@ -226,6 +226,8 @@ export default {
   '운영 서버': 'production server',
   '로컬': 'local',
   '이유': 'Reason',
+  '돈이 오가는 일': 'Involves money',
+  '사람에게 온 이유': 'Why this needs you',
   '되돌리기 어렵거나 서비스가 멈출 수 있는 명령 — 매번 허락': 'Hard to undo or may stop a service — asks every time',
   '(이 항목은 아직 열려 있지 않음 — 허락하면 새 터미널로 연다)': '(This item is not open yet — allowing opens it in a new terminal)',
   '이번만 실행': 'Run this once',

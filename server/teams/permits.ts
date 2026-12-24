@@ -9,13 +9,15 @@
 import type { Store } from '../store.ts';
 import { nowIso, truncate } from '../util.ts';
 import { redact } from '../mcp/index.ts';
+import { moneyCommand } from './moneyAct.ts';
+import { moneyWhy } from './superPerm.ts';
 
 export const PERMIT_WINDOW_MS = 5 * 60_000;
 
-const HARD: [RegExp, string][] = [
+const HARD: [RegExp | 'money', string][] = [
   [/(security\s+(find|dump|export)-|keychain|\.env\b|credentials?|secret|private[_-]?key|id_rsa|id_ed25519|\.ssh\/|gh\s+auth\s+token|aws\s+configure|\bpasswd\b|password)/i, '비밀값·자격증명'],
   [/git\s+push\b[^\n]*(\s-f\b|--force)/i, '강제 push'],
-  [/(stripe|paypal|toss|payment|결제|refund|환불|charge)/i, '결제'],
+  ['money', '돈이 오가는 일'],
   [/(deploy|release|publish|prod(uction)?\b|terraform\s+(apply|destroy)|kubectl\s+(apply|delete)|helm\s+(install|upgrade)|db:prod|prod:sync|--profile\s+\w+)/i, '운영 배포·인프라'],
   [/(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|\bdrop\s+(table|database|schema)\b|\btruncate\s+table\b|git\s+reset\s+--hard|git\s+clean\s+-[a-z]*f|\bmkfs\b|\bdd\s+if=|delete\s+from\b)/i, '지우기·되돌리기 어려운 명령'],
 ];
@@ -100,7 +102,11 @@ export function hardReason(kind: 'approval' | 'tools', command: string | undefin
   const cmd = command ?? '';
   const rel = parseTestPrerelease(cmd);
   if (rel) return rel.ok ? null : `하드 차단: 릴리스(${rel.why})`;
-  for (const [re, why] of HARD) if (re.test(cmd)) return `하드 차단: ${why}`;
+  for (const [re, why] of HARD) {
+    if (re !== 'money') { if (re.test(cmd)) return `하드 차단: ${why}`; continue; }
+    const hit = moneyCommand(cmd);
+    if (hit) return `하드 차단: ${why}(${moneyWhy(hit)})`;
+  }
   // 보호·기준 브랜치로 직접 push
   const push = cmd.match(/git\s+push\b(.*)/i)?.[1] ?? '';
   if (push && branches.some((b) => b && new RegExp(`(^|[\\s:/])${b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`).test(push))) return '하드 차단: 보호·기준 브랜치 직접 push';

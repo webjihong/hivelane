@@ -16,7 +16,8 @@ import type { McpAccess, McpApprovalView, McpCatalogView, McpConnectionView, Mcp
 import { CATALOG, catalogOf, classifyTool } from './catalog.ts';
 import { siteOf } from '../../shared/site.ts';
 import { argKey, here, look, newLink, readOnlyRun, staysOnSite, type Link, type Look } from './browserLook.ts';
-import { isMoneyBrowser, isMoneyButton, isMoneyText, isMoneyTool, logSuper, superOf } from '../teams/superPerm.ts';
+import { moneyTool } from '../teams/moneyAct.ts';
+import { moneyBrowser, isMoneyButton, logSuper, moneyWhy, superOf } from '../teams/superPerm.ts';
 import { detectAuth, ensureFresh, finishLogin, refreshNow, startLogin } from './oauth.ts';
 
 /** 도구 결과의 인증 실패 표시 */
@@ -47,7 +48,7 @@ export interface SessionAllow { items: Set<string>; conns: Set<string>; /** 이 
 export type GateResult = { allow: true } | { allow: false; reason: string } | { ask: { service: string; label: string; connId: string; tool: string; cls: McpToolClass; grantKey: string; preview: string; /** 브라우저: 승인 카드에 붙일 지금 화면 스크린샷(주소) */ shot?: () => Promise<string | null>; session?: SessionAllow; /** 「이 사이트 모두 허락」을 보일 사이트 */ site?: string } };
 /** 동작 직전에 본 실제 화면(null = 못 봄) · 읽기만 하는 스크립트면 그 결과 */
 interface Seen { look: Look | null; read?: string | null }
-interface BrowserJudge { r: 'allow' | 'deny' | 'ask'; why: string; reason?: string; cls: McpToolClass; kind: string; host: string; grantKey: string; site: string | null }
+interface BrowserJudge { r: 'allow' | 'deny' | 'ask'; why: string; reason?: string; cls: McpToolClass; kind: string; host: string; grantKey: string; site: string | null; /** 돈 행동이면 걸린 부분과 이유 */ money?: string | null }
 export interface SessionMcp {
   servers: Record<string, McpServerConfig>; allowed: string[]; note: string; gate: (tool: string, input: unknown) => GateResult;
   /** claude.ai 계정 연결 중 claude-artifacts 를 켬 → 러너가 CLAUDE_CODE_ARTIFACT=1 · strict 끔 · 맥의 claude 로 띄운다 */
@@ -509,10 +510,11 @@ export class McpRegistry {
     if (payText && cls !== 'danger') { cls = 'danger'; kind = `click:${/결제|pay/i.test(payText) ? '결제' : '구매'}`; }
     if (cls === 'read') return out('allow', 'auto');
     if (access === 'read') return out('deny', 'denied-role', { reason: st('이 역할은 「{label}」 연결을 읽기만 할 수 있습니다. 쓰기는 쓰기 권한이 있는 역할에 맡기거나 사람에게 부탁하세요.', { label: st('브라우저') }) });
-    const money = isMoneyBrowser(kind, i) || !!payText;
+    const hit = payText ? { part: payText.slice(0, 80), why: '결제·구매 단추' } : moneyBrowser(kind, i);
+    const money = !!hit;
     const code = name === 'browser_evaluate' ? String(i.function ?? '') : '';
     // 사이트 허락에서는 결제 화면에서 하는 일·돈 이야기가 든 스크립트도 돈 관련으로 본다
-    const moneySite = money || urls.some(isCheckout) || isMoneyText(code);
+    const moneySite = money || urls.some(isCheckout);
     // 화면과 요소가 든 프레임이 모두 허락한 사이트이고, 다른 사이트로 보내지 않을 때만
     const sites = now ? [...new Set(urls.map(siteOf))] : [null];
     const covered = !!now?.els && !sites.includes(null) && !NEVER_SITE.has(name) && !(name === 'browser_drop' && Array.isArray(i.paths) && i.paths.length)
@@ -522,7 +524,7 @@ export class McpRegistry {
     const site = covered && levels.every((l) => l && (!moneySite || l === 'site_money')) ? (moneySite ? 'site_money' : 'site') : null;
     const d = this.decide(w, 'browser', `browser:${host}:${kind}`, cls, session, { input, money, site });
     if (d.r === 'deny') return out('deny', d.why, { reason: st('사람이 이 항목을 「항상 거절」로 정했습니다: {item}', { item: `${host} · ${kind}` }) });
-    return out(d.r, d.why, { site: d.r === 'ask' && covered && !moneySite ? sites.find((_, n) => !levels[n]) ?? null : null });
+    return out(d.r, d.why, { money: hit ? moneyWhy(hit) : null, site: d.r === 'ask' && covered && !moneySite ? sites.find((_, n) => !levels[n]) ?? null : null });
   }
 
   private gateBrowser(w: Who, access: McpAccess, name: string, input: unknown, lastUrl: { v: string }, session: SessionAllow, link: Link | null = null, seen?: Seen): GateResult {
@@ -548,7 +550,7 @@ export class McpRegistry {
       return { allow: true };
     }
     const hub = this.browser;
-    const preview = truncate(redact(`${where} · ${d.kind}\n${JSON.stringify(input ?? {})}`), 600);
+    const preview = truncate(redact(`${d.money ? `⚠ ${st('돈이 오가는 일')}: ${d.money}\n` : ''}${where} · ${d.kind}\n${JSON.stringify(input ?? {})}`), 600);
     return { ask: { service: 'browser', label: `${st('브라우저')} · ${where}`, connId: 'browser', tool: name, cls: d.cls, grantKey: d.grantKey, preview, shot: () => hub.screenshot(w.orgId), session, ...(d.site ? { site: d.site } : {}) } };
   }
 
@@ -568,10 +570,11 @@ export class McpRegistry {
     const preview = truncate(redact(JSON.stringify(input ?? {})), 600);
     if (cls === 'read') { this.record(w, hit.row.id, name, cls, 'auto', input); return { allow: true }; }
     if (hit.access === 'read') { this.record(w, hit.row.id, name, cls, 'denied-role', input); return { allow: false, reason: st('이 역할은 「{label}」 연결을 읽기만 할 수 있습니다. 쓰기는 쓰기 권한이 있는 역할에 맡기거나 사람에게 부탁하세요.', { label: hit.row.label }) }; }
-    const d = this.decide(w, hit.row.id, grantKey, cls, session, { input, money: isMoneyTool(hit.row.service, name, input) });
+    const money = moneyTool(hit.row.service, name, input);
+    const d = this.decide(w, hit.row.id, grantKey, cls, session, { input, money: !!money });
     if (d.why === 'super') logSuper(this.store, w.orgId, w.teamId, 'mcp', `${hit.row.label} · ${name}`);
     if (d.r !== 'ask') { this.record(w, hit.row.id, name, cls, d.why, input); return d.r === 'allow' ? { allow: true } : { allow: false, reason: st('사람이 이 항목을 「항상 거절」로 정했습니다: {item}', { item: `${hit.row.label} · ${name}` }) }; }
-    return { ask: { service: hit.row.service, label: hit.row.label, connId: hit.row.id, tool: name, cls, grantKey, preview, session } };
+    return { ask: { service: hit.row.service, label: hit.row.label, connId: hit.row.id, tool: name, cls, grantKey, preview: money ? `⚠ ${st('돈이 오가는 일')}: ${moneyWhy(money)}\n${preview}` : preview, session } };
   }
 }
 

@@ -15,7 +15,8 @@ import { randomBytes } from 'node:crypto';
 import type { McpApprovalView } from '../shared/types.ts';
 import { redactSecrets } from '../shared/stepTitle.ts';
 import type { Store } from './store.ts';
-import { superOf, isMoneyText } from './teams/superPerm.ts';
+import { moneyWhy, superOf } from './teams/superPerm.ts';
+import { moneyCommand } from './teams/moneyAct.ts';
 import { newId, nowIso, truncate } from './util.ts';
 import { bus } from './bus.ts';
 import { st } from './i18n.ts';
@@ -31,7 +32,7 @@ export interface TermHost {
 }
 
 export type RunChoice = 'once' | 'session' | 'tool' | 'deny';
-export interface RunRequest { orgId: string; target: string; command: string; reason: string; session: string; timeoutSec?: number; lines?: number; /** 기다리지 않음 — 끝나면 감시 사건 */ detach?: boolean }
+export interface RunRequest { orgId: string; target: string; command: string; reason: string; session: string; timeoutSec?: number; lines?: number; /** 기다리지 않음 — 끝나면 감시 사건 */ detach?: boolean; /** 총괄이 실제로 돈이 드는 명령이라고 알림 → 슈퍼 권한·항상 허락이어도 묻는다 */ money?: boolean }
 export interface RunResult { status: 'done' | 'denied' | 'busy' | 'input' | 'timeout' | 'error' | 'detached'; text: string; code?: number | null }
 
 /** 되돌리기 어렵거나 서비스가 멈추는 명령 — 「항상 허락」 불가, 매번 묻는다 */
@@ -134,21 +135,22 @@ export class TermRun {
     const key = kind === 'ssh' || kind === 'tunnel' ? `ssh:${target}` : `local:${cwd}`;
     const prod = (kind === 'ssh' || kind === 'tunnel') && isProdTarget(name, target, group);
     const danger = isDangerous(cmd);
-    const money = isMoneyText(cmd);
+    const hit = moneyCommand(cmd);
+    const money = req.money ? '총괄이 실제로 돈이 드는 명령이라고 알림' : hit && moneyWhy(hit);
     const where = kind === 'ssh' || kind === 'tunnel' ? `SSH ${target}${prod ? ` · ⚠ ${st('운영 서버')}` : ''}` : `${st('로컬')} · ${cwd}`;
     const subject = `${name} (${where}) $ ${cmd}`;
 
     // 허락: 항상 허락 · 이 작업 동안 · 슈퍼 권한 · 아니면 카드
     let how: string | null = null;
     const sup = superOf(this.d.store, req.orgId);
-    const had = danger ? null : this.granted(req.orgId, req.session, key, cmd, prod);
+    const had = danger || req.money ? null : this.granted(req.orgId, req.session, key, cmd, prod);
     if (had) how = had;
     else if (sup && !money && (!prod || sup.autoProdTerminal) && !(danger && sup.safeDestructive)) how = 'super';
     if (!how) {
       const id = newId('tr');
       const view: McpApprovalView = {
         id, org_id: req.orgId, team_id: null, who: 'po', service: 'terminal', label: `${name} · ${where}`, tool: 'terminal_run', cls: danger ? 'danger' : 'write',
-        preview: `${redactSecrets(cmd)}\n\n${st('이유')}: ${redactSecrets(req.reason.trim())}${danger ? `\n⚠ ${st('되돌리기 어렵거나 서비스가 멈출 수 있는 명령 — 매번 허락')}` : ''}${pre ? `\n${st('(이 항목은 아직 열려 있지 않음 — 허락하면 새 터미널로 연다)')}` : ''}`,
+        preview: `${redactSecrets(cmd)}\n\n${st('이유')}: ${redactSecrets(req.reason.trim())}${danger ? `\n⚠ ${st('되돌리기 어렵거나 서비스가 멈출 수 있는 명령 — 매번 허락')}` : ''}${money ? `\n⚠ ${st('돈이 오가는 일')}: ${money}` : ''}${pre ? `\n${st('(이 항목은 아직 열려 있지 않음 — 허락하면 새 터미널로 연다)')}` : ''}`,
         created_at: nowIso(), options: danger ? ['once', 'deny'] : prod && !this.prodAlways(req.orgId) ? ['once', 'session', 'deny'] : ['once', 'session', 'tool', 'deny'],
       };
       const choice = await new Promise<RunChoice>((resolve) => {
