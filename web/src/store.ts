@@ -55,10 +55,14 @@ export const isDesktopApp = typeof navigator !== 'undefined' && /\bElectron\//.t
 declare global { interface Window { hlDesktop?: { focus(): void } } }
 
 /** 서버 알림 한 건을 맥 알림으로 띄운다(맥 앱 안에서만). 누르면 앱 창을 앞으로 가져와 그 대화로 간다. */
-export function showDesktopNotice(n: { title: string; body: string; url?: string; tag?: string }): void {
+export function showDesktopNotice(n: { id?: string; title: string; body: string; url?: string; tag?: string }): void {
   if (!isDesktopApp || typeof Notification === 'undefined' || Notification.permission === 'denied') return;
   const note = new Notification(n.title, { body: n.body.slice(0, 300), tag: n.tag, silent: false });
+  // 정말 떴는지 서버에 알린다. 답이 없으면 서버가 휴대폰으로 바로 보낸다
+  const ack = (what: 'shown' | 'opened') => { if (n.id) void api('/api/notice/ack', 'POST', { id: n.id, what }).catch(() => {}); };
+  note.onshow = () => ack('shown');
   note.onclick = () => {
+    ack('opened');
     window.hlDesktop?.focus();
     window.focus();
     const hash = n.url?.includes('#') ? n.url.slice(n.url.indexOf('#')) : '';
@@ -213,7 +217,7 @@ export function connect(): void {
     if (d?.sample) snapshot.set((p) => (p ? { ...p, resource: d.sample } : p));
   });
   s.addEventListener('notice', (ev) => {
-    const d = parse<{ notice: { title: string; body: string; url?: string; tag?: string } }>(ev);
+    const d = parse<{ notice: { id?: string; title: string; body: string; url?: string; tag?: string } }>(ev);
     if (d?.notice) showDesktopNotice(d.notice);
   });
   s.addEventListener('usage', (ev) => {

@@ -374,12 +374,21 @@ export function createApp(d: AppDeps): Hono<Env> {
   });
   app.post('/api/prs/refresh', async (c) => { await d.prs?.refresh(); return c.json({ ok: true, at: d.prs?.lastAt ?? null }); });
   app.post('/api/presence', async (c) => {
-    const b = await body(c, z.object({ device: z.string().min(4).max(60), view: z.string().max(80).nullable() }));
-    notifier.presence?.(b.device, b.view);
+    const b = await body(c, z.object({ device: z.string().min(4).max(60), view: z.string().max(80).nullable(), org: z.string().max(60).nullish(), hash: z.string().max(200).nullish(), idle_ms: z.number().min(0).optional(), active: z.boolean().optional() }));
+    const phone = /iPhone|iPad|Android|Mobile/i.test(c.req.header('user-agent') ?? '');
+    const drop = notifier.presence?.(b.device, b.view, { phone, org: b.org, hash: b.hash, idleMs: b.idle_ms, active: b.active }) ?? [];
+    return c.json({ ok: true, ...(phone && b.active ? { drop } : {}) });
+  });
+  // 알림이 이 기기에 떴음(맥에서 온 것만 센다) · 알림을 눌렀음
+  app.post('/api/notice/ack', async (c) => {
+    const b = await body(c, z.object({ id: z.string().min(1).max(2000), what: z.enum(['shown', 'opened']) }));
+    if (b.what === 'opened') for (const id of b.id.split(',')) notifier.seen?.({ id });
+    else if (c.get('access') === 'local' && /Macintosh/.test(c.req.header('user-agent') ?? '')) notifier.shownOnMac?.(b.id);
     return c.json({ ok: true });
   });
   app.post('/api/seen', async (c) => {
     const b = await body(c, z.object({ team_id: z.string().optional(), po: z.boolean().optional(), up_to: z.number().int().optional() }));
+    // 화면만 켜 두고 자리를 비워도 불리므로 알림 「확인함」으로는 세지 않는다(그건 /api/presence)
     if (b.team_id) store.markTeamSeen(b.team_id, b.up_to);
     if (b.po) store.markPoSeen(b.up_to, orgOf(c));
     return c.json({ ok: true });
@@ -467,7 +476,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.delete('/api/teams/:id/waits/:wid', (c) => { team(c.req.param('id')); return c.json({ ok: (orch.waits?.cancel(c.req.param('id'), c.req.param('wid'), '사용자') ?? 0) > 0 }); });
   app.post('/api/teams/:id/pin', async (c) => { const b = await body(c, z.object({ on: z.boolean() })); team(c.req.param('id')); orch.pin(c.req.param('id'), b.on); return c.json({ ok: true }); });
   app.post('/api/teams/:id/priority', async (c) => { const b = await body(c, z.object({ priority: priorityZ })); team(c.req.param('id')); orch.setPriority(c.req.param('id'), b.priority as Priority); return c.json({ ok: true }); });
-  app.post('/api/teams/:id/answer', async (c) => { const b = await body(c, sayZ); team(c.req.param('id')); return c.json({ ok: true, result: orch.answer(c.req.param('id'), b.text, '사용자', { when: b.when }) }); });
+  app.post('/api/teams/:id/answer', async (c) => { const b = await body(c, sayZ); team(c.req.param('id')); notifier.seen?.({ view: `team:${c.req.param('id')}` }); return c.json({ ok: true, result: orch.answer(c.req.param('id'), b.text, '사용자', { when: b.when }) }); });
   app.post('/api/teams/:id/message', async (c) => { const b = await body(c, sayZ); team(c.req.param('id')); return c.json({ result: orch.message(c.req.param('id'), b.text, 'user', undefined, { when: b.when }) }); });
   app.patch('/api/teams/:id/env', async (c) => {
     localOnly(c);
@@ -739,6 +748,7 @@ export function createApp(d: AppDeps): Hono<Env> {
     const m = mcp();
     const v = m.approvals.get(id);
     if (!v) return false;
+    notifier.seen?.(v.team_id ? { view: `team:${v.team_id}` } : { view: 'po', org: v.org_id });
     const norm = choice === 'allow' ? 'once' : choice === 'auto' ? 'tool' : choice;
     if (v.team_id) orch.answer(v.team_id, choiceText(norm === 'site' && !v.site ? 'once' : norm, v.site));
     else m.approvals.answer(v.id, norm, '사용자');
@@ -900,7 +910,7 @@ export function createApp(d: AppDeps): Hono<Env> {
       stallMin: z.number().int().min(1).max(600), beatSec: z.number().int().min(10).max(3600),
     }).partial(),
     autoApprove: z.boolean(), showCost: z.boolean(), defaultBudgetUsd: z.number().positive().max(10000).nullable(), poModel: z.enum(['opus', 'sonnet', 'haiku']), contextLimitTokens: z.number().int().min(20000).max(1_000_000),
-    remindUnreadMin: z.number().int().min(0).max(1440), leadWorkTeamNotify: z.boolean(), leadNotifyFallbackMin: z.number().int().min(1).max(1440), autoCleanDays: z.number().int().min(0).max(365), maxTeamMembers: z.number().int().min(1).max(MEMBER_LIMIT_MAX).optional(), ownerLogin: z.string().max(200).nullable(), slackWebhook: z.string().url().nullable().or(z.literal('').transform(() => null)),
+    remindUnreadMin: z.number().int().min(0).max(1440), leadWorkTeamNotify: z.boolean(), leadNotifyFallbackMin: z.number().int().min(1).max(1440), phoneHold: z.boolean(), phoneAwayMin: z.number().int().min(1).max(60), phoneWaitMin: z.number().int().min(1).max(60), autoCleanDays: z.number().int().min(0).max(365), maxTeamMembers: z.number().int().min(1).max(MEMBER_LIMIT_MAX).optional(), ownerLogin: z.string().max(200).nullable(), slackWebhook: z.string().url().nullable().or(z.literal('').transform(() => null)),
     embedding: z.object({ provider: z.enum(['off', 'ollama', 'voyage']), model: z.string().max(100), url: z.string().max(200) }).partial(),
     defaultAccount: z.string().max(40), poAccount: z.string().max(40).nullable(), lang: z.enum(['ko', 'en']),
     accountSwitch: z.object({ mode: z.enum(['off', 'ask', 'auto']), thresholdPct: z.number().int().min(10).max(100), order: z.array(z.string().max(40)).max(20) }).partial(),
@@ -941,7 +951,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.post('/api/push/test', async (c) => {
     const b = await body(c, z.object({ endpoint: z.string().url().optional() }));
     if (b.endpoint && notifier.sendTo) return c.json(await notifier.sendTo(b.endpoint, { title: st('기기 점검'), body: st('이 알림이 보이면 이 기기 푸시가 정상입니다.'), level: 'info', tag: 'push-check' }));
-    await notifier.send({ title: st('알림 시험'), body: st('이 알림이 보이면 설정이 끝났습니다.'), level: 'info' });
+    await notifier.send({ title: st('알림 시험'), body: st('이 알림이 보이면 설정이 끝났습니다.'), level: 'info', now: true });
     return c.json({ ok: true });
   });
   app.post('/api/push/report', async (c) => {

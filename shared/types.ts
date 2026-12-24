@@ -139,6 +139,12 @@ export interface Settings {
   leadWorkTeamNotify: boolean;
   /** 총괄이 맡긴 일의 결과를 총괄이 이 시간(분) 안에 전하지 않으면 팀 알림을 대신 보낸다 */
   leadNotifyFallbackMin: number;
+  /** PC 를 쓰는 중에는 휴대폰 알림을 미룬다(끄면 늘 둘 다) */
+  phoneHold: boolean;
+  /** 이 시간(분) 동안 맥 입력이 없으면 자리를 비운 것으로 본다 */
+  phoneAwayMin: number;
+  /** 맥에서 확인하지 않으면 이 시간(분) 뒤 휴대폰으로 */
+  phoneWaitMin: number;
   embedding: { provider: 'off' | 'ollama' | 'voyage'; model: string; url: string };
   /** 끝난 업무 팀의 worktree 를 이 일수가 지나면 변경을 패치로 남기고 자동 정리. 0 = 끔 */
   autoCleanDays: number;
@@ -167,6 +173,9 @@ export const DEFAULT_SETTINGS: Settings = {
   remindUnreadMin: 30,
   leadWorkTeamNotify: false,
   leadNotifyFallbackMin: 5,
+  phoneHold: true,
+  phoneAwayMin: 2,
+  phoneWaitMin: 3,
   poModel: 'opus',
   defaultAccount: 'default',
   poAccount: null,

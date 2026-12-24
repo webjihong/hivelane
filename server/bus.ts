@@ -18,7 +18,7 @@ export type BusEvent =
   | { type: 'script_out'; runId: number; chunk: string }
   | { type: 'usage'; usage: UsageView }
   /** 알림 한 건(맥 앱이 맥 알림으로 띄운다 — 앱 안에서는 웹 푸시가 안 되므로) */
-  | { type: 'notice'; notice: { title: string; body: string; url?: string; level?: string; tag?: string } };
+  | { type: 'notice'; notice: { id?: string; title: string; body: string; url?: string; level?: string; tag?: string } };
 
 export interface AgentEventRow { id: number; agent_id: string; team_id: string | null; kind: string; name: string | null; body: string; created_at: string }
 export interface ChatRow { id: number; role: string; body: string; proposal_id: string | null; links: string | null; tone: string | null; team_id: string | null; created_at: string; org_id?: string | null; activity?: string | null }

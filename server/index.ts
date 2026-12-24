@@ -96,6 +96,7 @@ function noticeCostRecalc(r: RecalcSummary, bak: string): void {
 }
 seedTemplates(store);
 const notifier = new AppNotifier(store, cfg.home);
+notifier.start();
 store.initSeenBaseline();
 const slots = new HeavySlots(store.getSettings().engine.slotsGreen);
 const usage: PlanUsage = new PlanUsage({ onChange: (u) => { accounts.watchLogin('default'); bus.emitEvent({ type: 'usage', usage: u }); } });

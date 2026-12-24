@@ -100,6 +100,23 @@ function SettingsLayout({ cur, children }: { cur: string; children: ReactElement
   );
 }
 
+/** 이 화면을 마지막으로 만진 때(무엇을 눌렀는지는 보지 않는다) */
+let touched = Date.now();
+const touchedAt = () => touched;
+if (typeof addEventListener === 'function') for (const k of ['pointerdown', 'keydown', 'touchmove', 'wheel']) addEventListener(k, () => { touched = Date.now(); }, { passive: true, capture: true });
+
+/** 이미 확인한 알림을 휴대폰 알림창에서 지운다(지금 연 대화의 것 포함) */
+async function closeSeenPush(drop: string[], view: string | null): Promise<void> {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration('/sw.js');
+    const at = view?.startsWith('team:') ? `#team-${view.slice(5)}` : null;
+    for (const n of (await reg?.getNotifications()) ?? []) {
+      const url = String((n.data as { url?: string } | null)?.url ?? '');
+      if (drop.includes(n.tag) || (at && n.tag !== 'hl-held' && url.split('#')[1]?.split('/')[0] === at.slice(1))) n.close();
+    }
+  } catch { /* 지원 안 함 */ }
+}
+
 export function App() {
   const full = useBox(snapshot);
   // 비용($) 표시 설정을 화면 전체에(Cost 등)
@@ -127,16 +144,25 @@ export function App() {
   useEffect(() => { if (r.name !== 'team') openAgent.set(null); }, [r]);
   // 지금 보고 있는 대화를 서버에 알린다 → 그 대화의 답은 알림을 울리지 않는다
   const view = r.name === 'team' ? `team:${r.id}` : r.name === 'po' ? 'po' : null;
+  const hash = location.hash;
   useEffect(() => {
     let device = '';
     try { device = localStorage.getItem('hl.device') ?? ''; if (!device) { device = `d-${Math.random().toString(36).slice(2, 10)}`; localStorage.setItem('hl.device', device); } } catch { device = 'd-nostore'; }
-    const tell = () => { void api('/api/presence', 'POST', { device, view: document.visibilityState === 'visible' && document.hasFocus() ? view : null }).catch(() => {}); };
+    let told = 0;
+    const tell = () => {
+      const active = document.visibilityState === 'visible' && document.hasFocus();
+      told = Date.now();
+      void api<{ drop?: string[] }>('/api/presence', 'POST', { device, view: active ? view : null, org, hash: hash.slice(0, 200), idle_ms: Date.now() - touchedAt(), active }).then((r) => { if (r.drop) void closeSeenPush(r.drop, view); }).catch(() => {});
+    };
+    // 오래 두었다가 다시 만지면 바로 알린다(「휴대폰에서 쓰는 중」 판정)
+    const again = () => { if (Date.now() - told > 10_000) tell(); };
+    addEventListener('pointerdown', again);
     tell();
     const iv = setInterval(tell, 25_000);
     document.addEventListener('visibilitychange', tell);
     addEventListener('focus', tell); addEventListener('blur', tell);
-    return () => { clearInterval(iv); document.removeEventListener('visibilitychange', tell); removeEventListener('focus', tell); removeEventListener('blur', tell); };
-  }, [view]);
+    return () => { clearInterval(iv); removeEventListener('pointerdown', again); document.removeEventListener('visibilitychange', tell); removeEventListener('focus', tell); removeEventListener('blur', tell); };
+  }, [view, org, hash]);
   // 읽지 않은 수: 탭 제목·앱 아이콘 배지
   const unreadTotal = full ? full.poUnread + full.teams.reduce((a, tm) => a + (tm.state === 'archived' ? 0 : tm.unread), 0) : 0;
   useEffect(() => {

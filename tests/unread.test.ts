@@ -73,9 +73,9 @@ describe('보고 있는 대화는 알리지 않음', () => {
   it('그 팀 채널을 띄운 기기가 있으면 그 팀 알림은 건너뛰고, 다른 팀·기한 지난 표시는 알림', async () => {
     const { store, cfg } = testEnv();
     const { AppNotifier } = await import('../server/notify/index.ts');
-    const n = new AppNotifier(store, cfg.home);
+    const n = new AppNotifier(store, cfg.home, { read: async () => null });
     const sent: string[] = [];
-    (n as unknown as { push: (x: { title: string }) => Promise<void> }).push = async (x) => { sent.push(x.title); };
+    (n as unknown as { push: (x: { title: string }, id: string, to: string) => Promise<void> }).push = async (x, _id, to) => { if (to === 'phone') sent.push(x.title); };
     n.presence('d1', 'team:a');
     await n.send({ title: 'A 답', body: '', scope: 'team:a' });
     await n.send({ title: 'B 답', body: '', scope: 'team:b' });
