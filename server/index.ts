@@ -49,6 +49,7 @@ import { attachTerminalWs } from './http/termws.ts';
 import { setStepNames } from './agents/guard.ts';
 import { recalcCosts, type RecalcSummary } from './costRecalc.ts';
 import { TermRun } from './termRun.ts';
+import { initSuperSeal } from './teams/superPerm.ts';
 import { leadNotify } from './notify/route.ts';
 import { Watcher } from './watch.ts';
 import { decideShowCost, setCostShown } from './costShow.ts';
@@ -191,6 +192,7 @@ bgHooks.long = (s, t) => {
 };
 orch.recover();
 { const n = sweepTemp(SERVER_TEMP).length; if (n) log.info(`강제 종료로 남은 임시 폴더 ${n}개 정리`); }
+await initSuperSeal(store, process.env.HIVELANE_SECRETS === 'memory' ? memorySecrets() : mcpKeychain);
 engine.start();
 
 const prs = new PrWatcher({ store, notifier });

@@ -19,7 +19,7 @@ import { ShortcutHost, ShortcutSettings } from './Shortcuts.tsx';
 import { RunPanel } from './RunPanel.tsx';
 import { TermFloats } from './TermFloat.tsx';
 import { HoursBar } from './OpHours.tsx';
-import { SuperBanner, OrgRail, OrgSettings, OrgsOverview, OtherOrgsNote } from './Orgs.tsx';
+import { SuperBanner, SuperPage, OrgRail, OrgSettings, OrgsOverview, OtherOrgsNote } from './Orgs.tsx';
 import { t } from './i18n.ts';
 import { costShownIn, setCostShown } from './ui.tsx';
 
@@ -180,6 +180,7 @@ export function App() {
   if (r.name === 'settings' && r.tab === 'keys') main = <div className="page"><SettingsLayout cur="keys"><ShortcutSettings ro={snap.access === 'remote'} /></SettingsLayout></div>;
   else if (r.name === 'settings' && r.tab === 'orgs') main = <div className="page"><SettingsLayout cur="orgs"><OrgSettings snap={snap} full={full} ro={snap.access === 'remote'} /></SettingsLayout></div>;
   else if (r.name === 'settings') { const top = r.tab?.split('/')[0] ?? ''; const tab = (['projects', 'standing', 'notify', 'remote', 'search', 'storage', 'display', 'accounts', 'backup', 'images', 'connections'].includes(top) ? top : 'engine') as SettingsTab; main = <div className="page"><SettingsLayout cur={tab}><Settings snap={snap} tab={tab} /></SettingsLayout></div>; }
+  else if (r.name === 'super') main = <div className="page"><SuperPage key={r.id} full={full} id={r.id} /></div>;
   else if (r.name === 'orgs') main = <div className="page"><OrgsOverview full={full} /></div>;
   else if (r.name === 'templates') main = <div className="page"><SettingsLayout cur="templates"><Templates snap={snap} /></SettingsLayout></div>;
   else if (r.name === 'scripts') main = <div className="page"><Scripts snap={snap} /></div>;

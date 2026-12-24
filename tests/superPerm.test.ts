@@ -139,7 +139,7 @@ describe('슈퍼 권한', () => {
     expect(permitLogs(store, DEFAULT_ORG)[0]!.decision).toBe('off');
   });
 
-  it('원격(휴대폰)에서 켜기는 거절', async () => {
+  it('원격에서 확인 없이 켜기는 거절 · 맥 화면에서는 켜짐', async () => {
     const { createApp } = await import('../server/http/app.ts');
     const { Engine } = await import('../server/po/engine.ts');
     const { PoHub } = await import('../server/po/hub.ts');
@@ -151,9 +151,9 @@ describe('슈퍼 권한', () => {
     const engine = new Engine({ store, orch, slots: new HeavySlots(1), sampler: { cpu: () => 10, mem: async () => 30, procs: async () => [] } });
     const po = new PoHub({ cfg, store, runner, orch, search: new Search(store), notifier });
     store.saveSettings({ ownerLogin: 'me@example.com' } as never);
-    const app = createApp({ cfg, store, orch, engine, po, search: new Search(store), notifier });
+    const app = createApp({ cfg, store, orch, engine, po, search: new Search(store), notifier, human: async () => null });
     const req = (remote: boolean) => app.request(`/api/orgs/${DEFAULT_ORG}/super`, { method: 'PUT', headers: { host: remote ? 'mac.tail1234.ts.net' : `127.0.0.1:${cfg.port}`, 'content-type': 'application/json', 'x-hivelane': '1', ...(remote ? { 'tailscale-user-login': 'me@example.com' } : {}) }, body: JSON.stringify({ on: true, duration: '1h' }) }, { incoming: { socket: { localPort: remote ? cfg.remotePort : cfg.port, remoteAddress: '127.0.0.1' } } });
-    expect((await req(true)).status).toBe(403);
+    expect((await req(true)).status).toBe(409);
     expect(superOf(store, DEFAULT_ORG)).toBeNull();
     expect((await req(false)).status).toBe(200);
     expect(superOf(store, DEFAULT_ORG)?.on).toBe(true);

@@ -1497,6 +1497,16 @@ pre.mc-scopes { white-space: pre-wrap; max-height: 160px; overflow: auto; }
 .org-dot.super { box-shadow: 0 0 0 3px var(--crit); }
 .super-card { border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; }
 .super-card.on { border: 2px solid var(--crit); }
+.super-acts { display: flex; gap: 8px; }
+.super-page { max-width: 560px; display: flex; flex-direction: column; gap: 8px; }
+.super-page h2 { font-size: 18px; margin: 0; overflow-wrap: anywhere; } .super-page h3 { font-size: 14px; margin: 6px 0 0; }
+.super-page ul { margin: 0; padding-left: 20px; } .super-page li { margin: 2px 0; } .super-page p { margin: 0; }
+.super-now { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 2px solid var(--crit); border-radius: 8px; padding: 8px 10px; }
+.super-limit { border-left: 3px solid var(--crit); padding-left: 8px; }
+.super-durs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; } .super-durs .btn { justify-content: center; min-height: 44px; padding: 0 4px; }
+.super-durs .btn[aria-checked="true"] { border-color: var(--crit); box-shadow: inset 0 0 0 1px var(--crit); font-weight: 700; }
+.super-go { width: 100%; min-height: 48px; justify-content: center; }
+.super-sure { display: flex; flex-direction: column; gap: 10px; border: 2px solid var(--crit); border-radius: 8px; padding: 12px; }
 .super-sub { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
 
 /* 권한 판단 기록(카드형) */

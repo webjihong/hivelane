@@ -355,17 +355,16 @@ const putSuper = (orgId: string, body: Record<string, unknown>, msg?: string) =>
 export function SuperBanner({ full, org }: { full: StateSnapshot; org: string }) {
   const s = full.superByOrg?.[org];
   if (!s?.on) return null;
-  const ro = full.access === 'remote';
   return (
     <div className="super-bar" role="status">
       <b>⚡ {t('슈퍼 권한 ON')}</b>
       <span>{t('만료 {t}', { t: untilText(s.until) })} · {t('돈이 오가는 일만 사람에게 · 그 밖의 권한 요청은 자동 허용')}{!s.safeSecrets || !s.safeDestructive ? ` · ${t('안전 하위 옵션 일부 꺼짐')}` : ''}</span>
-      {!ro && <button className="btn" type="button" onClick={() => void putSuper(org, { on: false }, t('슈퍼 권한을 껐습니다'))}>{t('끄기')}</button>}
+      <span className="super-acts"><button className="btn" type="button" onClick={() => void putSuper(org, { on: false }, t('슈퍼 권한을 껐습니다'))}>{t('끄기')}</button><a className="btn" href={`#super-${org}`}>{t('기간 바꾸기')}</a></span>
     </div>
   );
 }
 
-/** 설정 › 조직: 슈퍼 권한(맥에서만 켬 · 확인 창 · 기간 · 안전 하위 옵션) */
+/** 설정 › 조직: 슈퍼 권한(원격은 확인 화면으로 · 하위 옵션은 맥에서만 · 확인 창 · 기간 · 안전 하위 옵션) */
 function SuperCard({ o, s, ro }: { o: OrgView; s: SuperS | null | undefined; ro: boolean }) {
   const [dur, setDur] = useState<'1h' | 'today' | '7d' | 'forever'>('1h');
   const [secrets, setSecrets] = useState(s?.safeSecrets ?? true);
@@ -379,13 +378,13 @@ function SuperCard({ o, s, ro }: { o: OrgView; s: SuperS | null | undefined; ro:
   };
   return (
     <div className={`super-card${on ? ' on' : ''}`}>
-      <div className="set-row"><label>⚡ {t('슈퍼 권한')}<small>{t('돈이 오가는 일만 빼고 모든 권한 요청을 묻지 않고 허용(기존 하드 차단 포함) · 우선순위: 슈퍼 권한 > 총괄 판단 > 사람 · 켜고 끄기는 맥에서만')}</small></label>
-        <span className="set-v">{on ? <><b className="crit-t">{t('켜짐 · 만료 {t}', { t: untilText(s!.until) })}</b> {!ro && <button className="btn" type="button" onClick={() => void putSuper(o.id, { on: false }, t('슈퍼 권한을 껐습니다'))}>{t('끄기')}</button>}</> : !ro ? (
+      <div className="set-row"><label>⚡ {t('슈퍼 권한')}<small>{t('돈이 오가는 일만 빼고 모든 권한 요청을 묻지 않고 허용(기존 하드 차단 포함) · 우선순위: 슈퍼 권한 > 총괄 판단 > 사람 · 휴대폰에서도 켜고 끌 수 있고, 아래 안전 옵션은 맥에서만 바꿉니다')}</small></label>
+        <span className="set-v">{on ? <><b className="crit-t">{t('켜짐 · 만료 {t}', { t: untilText(s!.until) })}</b> <button className="btn" type="button" onClick={() => void putSuper(o.id, { on: false }, t('슈퍼 권한을 껐습니다'))}>{t('끄기')}</button> <a className="btn" href={`#super-${o.id}`}>{t('기간 바꾸기')}</a></> : !ro ? (
           <>
             <select value={dur} onChange={(e) => setDur(e.target.value as typeof dur)} aria-label={t('기간')}><option value="1h">{t('1시간')}</option><option value="today">{t('오늘')}</option><option value="7d">{t('7일')}</option><option value="forever">{t('계속')}</option></select>
             <button className="btn" type="button" onClick={turnOn}>{t('켜기')}</button>
           </>
-        ) : <span className="muted small">{t('맥에서만 켤 수 있습니다')}</span>}</span></div>
+        ) : <a className="btn" href={`#super-${o.id}`}>{t('켜기')}…</a>}</span></div>
       <div className="super-sub small">
         <label className="chk"><input type="checkbox" disabled={ro} checked={on ? s!.safeSecrets : secrets} onChange={(e) => (on ? void putSuper(o.id, { on: true, safeSecrets: e.target.checked }) : setSecrets(e.target.checked))} />{t('비밀값·토큰을 밖으로 보내는 행동은 계속 막기')}</label>
         <label className="chk"><input type="checkbox" disabled={ro} checked={on ? s!.safeDestructive : destr} onChange={(e) => (on ? void putSuper(o.id, { on: true, safeDestructive: e.target.checked }) : setDestr(e.target.checked))} />{t('강제·삭제 push, 보호 브랜치 push, 되돌리기 어려운 삭제(루트 rm -rf·DB drop)는 계속 막기')}</label>
@@ -394,5 +393,74 @@ function SuperCard({ o, s, ro }: { o: OrgView; s: SuperS | null | undefined; ro:
         <span className="muted">{t('「돈 빼고 전부」를 원하면 위 두 칸을 끄세요. 끄면 그 행동도 묻지 않고 실행됩니다.')} {t('켜진 동안 「총괄이 권한 요청 판단」도 함께 켜져, 슈퍼 권한이 자동 허용하지 못한 요청 중 총괄이 판단할 수 있는 것은 총괄이 처리합니다.')}</span>
       </div>
     </div>
+  );
+}
+
+type Dur = '1h' | 'today' | '7d' | 'forever';
+interface SuperPlan { until: Record<Dur, string | null>; safeSecrets: boolean; safeDestructive: boolean; autoProdTerminal: boolean }
+/** 이 기기의 푸시 주소(누른 기기에는 「켜졌습니다」 알림을 보내지 않게) */
+const myEndpoint = async (): Promise<string | undefined> => { try { return (await (await navigator.serviceWorker?.getRegistration('/sw.js'))?.pushManager.getSubscription())?.endpoint; } catch { return undefined; } };
+
+/** 슈퍼 권한 켜기·기간 바꾸기 확인 화면(휴대폰 · 만료 알림에서도 열린다). 기간 고르기 → 한 번 더 확인 */
+export function SuperPage({ full, id }: { full: StateSnapshot; id: string }) {
+  const o = full.orgs?.find((x) => x.id === id);
+  const s = full.superByOrg?.[id];
+  const [plan, setPlan] = useState<SuperPlan | null>(null);
+  const [dur, setDur] = useState<Dur>('1h');
+  const [sure, setSure] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // 끝나는 시각은 서버(맥) 시계로. 화면을 오래 두면 달라지므로 확인 단계에서 다시 받는다
+  useEffect(() => { void act(async () => setPlan(await api<SuperPlan>(`/api/orgs/${id}/super`))); }, [id, sure]);
+  // 두 번 두드려 그대로 켜지지 않게 확인 단추는 잠시 뒤에 눌린다
+  useEffect(() => { setReady(false); if (!sure) return; const h = setTimeout(() => setReady(true), 900); return () => clearTimeout(h); }, [sure]);
+  if (!o) return <p className="muted">{t('조직이 없습니다')}</p>;
+  const on = !!s?.on;
+  const until = plan ? (dur === 'forever' ? t('끌 때까지 꺼지지 않습니다') : t('{t} 에 꺼집니다', { t: untilText(plan.until[dur]) })) : '…';
+  const go2 = async () => {
+    setBusy(true);
+    const ok = await act(async () => { await api(`/api/orgs/${id}/super`, 'PUT', { on: true, duration: dur, confirm: true, endpoint: await myEndpoint() }); await refreshState(); return true; }, on ? t('슈퍼 권한 기간을 바꿨습니다') : t('슈퍼 권한을 켰습니다'));
+    setBusy(false);
+    if (ok) setSure(false);
+  };
+  return (
+    <section className="super-page">
+      <h2>⚡ {t('슈퍼 권한')} · {o.name}</h2>
+      {on && <div className="super-now"><b>{t('켜짐 · 만료 {t}', { t: untilText(s!.until) })}</b><button className="btn" type="button" onClick={() => void putSuper(id, { on: false }, t('슈퍼 권한을 껐습니다'))}>{t('끄기')}</button></div>}
+      <h3>{t('묻지 않고 진행됩니다')}</h3>
+      <ul>
+        <li>{t('push · PR 병합 · 릴리스')}</li>
+        <li>{t('운영 명령(배포 · 인프라 · 운영 DB)')}</li>
+        <li>{t('외부 연결에 쓰기(보내기 · 고치기 · 지우기)')}</li>
+        <li>{t('브라우저에서 누르기 · 저장 · 스크립트')}</li>
+        {plan && !plan.safeSecrets && <li className="crit-t">⚠ {t('비밀값·토큰을 밖으로 보내는 행동(맥에서 막기를 꺼 둠)')}</li>}
+        {plan && !plan.safeDestructive && <li className="crit-t">⚠ {t('강제·삭제 push, 보호 브랜치 push, 되돌리기 어려운 삭제(맥에서 막기를 꺼 둠)')}</li>}
+        {plan?.autoProdTerminal && <li className="crit-t">⚠ {t('운영 서버(SSH) 터미널에서 총괄이 실행하는 명령(맥에서 켜 둠)')}</li>}
+      </ul>
+      <h3>{t('계속 묻거나 막습니다')}</h3>
+      <ul>
+        <li>{t('묻기: 돈이 나가는 일(결제 · 구매 · 환불 · 유료 플랜 · 광고비). 「항상 허락」해 둔 것은 묻지 않습니다')}</li>
+        {plan && !plan.autoProdTerminal && <li>{t('묻기: 운영 서버(SSH) 터미널에서 총괄이 실행하는 명령')}</li>}
+        {plan?.safeSecrets && <li>{t('막기: 비밀값·토큰을 밖으로 보내기')}</li>}
+        {plan?.safeDestructive && <li>{t('막기: 강제·삭제 push, 보호 브랜치 push, 되돌리기 어려운 삭제')}</li>}
+      </ul>
+      <p className="super-limit">{t('한계: 내용이 보이지 않는 스크립트가 결제를 하면 막지 못합니다.')}</p>
+      {!sure ? (
+        <>
+          <div className="super-durs" role="radiogroup" aria-label={t('기간')}>
+            {([['1h', t('1시간')], ['today', t('오늘')], ['7d', t('7일')], ['forever', t('계속')]] as const).map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={dur === k} className="btn" onClick={() => setDur(k)}>{l}</button>)}
+          </div>
+          <p className={dur === 'forever' ? 'crit-t' : 'muted'}><b>{until}</b></p>
+          <button className="btn super-go" type="button" disabled={!plan} onClick={() => setSure(true)}>{on ? t('기간 바꾸기') : t('켜기')}…</button>
+        </>
+      ) : (
+        <div className="super-sure" role="alertdialog" aria-label={t('한 번 더 확인')}>
+          <b>{on ? t('「{org}」의 슈퍼 권한 기간을 바꿀까요?', { org: o.name }) : t('「{org}」에 슈퍼 권한을 켤까요?', { org: o.name })}</b>
+          <p className={dur === 'forever' ? 'crit-t' : ''}><b>{until}</b></p>
+          <button className="btn super-go" type="button" onClick={() => setSure(false)}>{t('취소')}</button>
+          <button className="btn danger super-go" type="button" disabled={!ready || busy || !plan} onClick={() => void go2()}>{on ? t('네, 기간을 바꿉니다') : t('네, 켭니다')}</button>
+        </div>
+      )}
+    </section>
   );
 }

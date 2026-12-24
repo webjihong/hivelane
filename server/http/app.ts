@@ -8,7 +8,8 @@ import { bins } from '../binaries.ts';
 import { revertCostRecalc } from '../costRecalc.ts';
 import { VERSION } from '../version.ts';
 import { expandFrom, purgeMessages } from '../purge.ts';
-import { setSuper, superView } from '../teams/superPerm.ts';
+import { logSuper, setSuper, superPlan, superView } from '../teams/superPerm.ts';
+import { notHuman } from './human.ts';
 import { permitLogs } from '../teams/permits.ts';
 import { argKey } from '../mcp/browserLook.ts';
 import { isDevSite, siteFromInput } from '../../shared/site.ts';
@@ -45,7 +46,7 @@ import { z } from 'zod';
 import { bus, type BusEvent } from '../bus.ts';
 import type { AppConfig } from '../config.ts';
 import { logger } from '../log.ts';
-import { st } from '../i18n.ts';
+import { serverLang, st } from '../i18n.ts';
 import type { Notifier } from '../notify/index.ts';
 import type { Engine } from '../po/engine.ts';
 import type { PoHub } from '../po/hub.ts';
@@ -60,7 +61,7 @@ import type { ClaudeAiState, Priority, StateSnapshot, TemplateRole } from '../..
 
 const log = logger('http');
 
-export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; gitClean?: GitCleanWatcher; ollama?: OllamaManager; hours?: OpHours; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; termRun?: import('../termRun.ts').TermRun; imageGen?: ImageGen; mcp?: { reg: McpRegistry; approvals: McpApprovals; browser?: BrowserHub } }
+export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; gitClean?: GitCleanWatcher; ollama?: OllamaManager; hours?: OpHours; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; termRun?: import('../termRun.ts').TermRun; imageGen?: ImageGen; mcp?: { reg: McpRegistry; approvals: McpApprovals; browser?: BrowserHub }; /** 사람 화면에서 온 요청인가(시험에서 바꿔 끼움) */ human?: typeof notHuman }
 type Env = { Bindings: HttpBindings; Variables: { access: 'local' | 'remote'; login: string | null } };
 
 /** 지시·답·총괄 대화 한 번에 보낼 수 있는 글자 수(긴 로그·명세 붙여넣기도 되게) · 상시 지시서 */
@@ -778,13 +779,32 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.get('/api/orgs', (c) => c.json(store.listOrgs(!!c.req.query('all'))));
   // 「총괄이 권한 요청 판단」 최근 기록(누가·근거·명령)
   app.get('/api/orgs/:id/permits', (c) => c.json(permitLogs(store, c.req.param('id'))));
-  // 슈퍼 권한: 켜기·끄기·기간·안전 하위 옵션은 맥에서만(원격 불가)
+  // 슈퍼 권한: 켜기·기간은 맥과 원격(주인 계정)에서, 안전 하위 옵션은 맥에서만. 켜는 쪽은 사람 화면에서 온 요청만(human.ts). 끄기는 늘 바로
+  app.get('/api/orgs/:id/super', (c) => { const id = c.req.param('id'); if (!store.getOrg(id)) throw new HttpError(404, st('조직이 없습니다')); return c.json(superPlan(store, id)); });
   app.put('/api/orgs/:id/super', async (c) => {
-    localOnly(c);
     const id = c.req.param('id');
     if (!store.getOrg(id)) throw new HttpError(404, st('조직이 없습니다'));
-    const b = await body(c, z.object({ on: z.boolean(), duration: z.enum(['1h', 'today', '7d', 'forever']).optional(), safeSecrets: z.boolean().optional(), safeDestructive: z.boolean().optional(), autoProdTerminal: z.boolean().optional(), warnSoon: z.boolean().optional() }));
-    return c.json(setSuper(store, id, { ...b, by: '사용자' }));
+    const b = await body(c, z.object({ on: z.boolean(), duration: z.enum(['1h', 'today', '7d', 'forever']).optional(), safeSecrets: z.boolean().optional(), safeDestructive: z.boolean().optional(), autoProdTerminal: z.boolean().optional(), warnSoon: z.boolean().optional(), confirm: z.boolean().optional(), endpoint: z.string().max(2000).optional() }));
+    const remote = c.get('access') === 'remote';
+    const dev = deviceOf(c.req.header('user-agent'));
+    const from = remote ? `원격 ${dev ?? '기기'} · ${c.get('login')}` : `맥${dev && dev !== 'Mac' ? ` · ${dev}` : ''}`;
+    if (!b.on) { setSuper(store, id, { on: false, by: '사용자', from }); return c.json({ on: false }); }
+    if (remote && [b.safeSecrets, b.safeDestructive, b.autoProdTerminal, b.warnSoon].some((x) => x !== undefined)) throw new HttpError(403, st('슈퍼 권한의 안전 옵션은 맥에서만 바꿀 수 있습니다'));
+    if (remote && !b.confirm) throw new HttpError(409, st('원격에서는 한 번 더 확인이 필요합니다'));
+    const why = await (d.human ?? notHuman)(c.env?.incoming, remote);
+    if (why) {
+      logSuper(store, id, null, 'super_denied', `슈퍼 권한 켜기 거절: ${why} · ${from}`, 'deny', '엔진');
+      throw new HttpError(403, st('슈퍼 권한은 사람이 Hivelane 화면에서 직접 켤 때만 켜집니다({why})', { why: `${st(why.replace(/\(.*\)$/, ''))}${why.match(/\(.*\)$/)?.[0] ?? ''}` }));
+    }
+    const was = superView(store, id);
+    const { confirm: _c, endpoint, ...p } = b;
+    const next = setSuper(store, id, { ...p, duration: b.duration ?? (remote ? '1h' : undefined), by: '사용자', from });
+    // 켜지거나 기간이 바뀌면 맥과 다른 기기에 바로(미루지 않음)
+    if (!was || was.until !== next.until) {
+      const until = next.until ? st('{t} 까지', { t: new Date(next.until).toLocaleString(serverLang() === 'en' ? 'en-US' : 'ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }) : st('끌 때까지 계속');
+      void notifier.send({ title: `[${store.getOrg(id)!.name}] ${was ? st('슈퍼 권한 기간을 바꿨습니다') : st('슈퍼 권한을 켰습니다')}`, body: `${until} · ${remote ? st('원격({device})에서', { device: dev ?? '-' }) : st('맥에서')}\n${st('돈이 드는 일만 묻습니다. 직접 한 것이 아니면 눌러서 끄세요.')}`, level: 'warn', url: `/?org=${id}#super-${id}`, tag: `super-${id}`, now: true, ...(endpoint ? { except: endpoint } : {}) });
+    }
+    return c.json(superView(store, id));
   });
   // 운영 시간: 설정·팀 예외는 맥에서만, 「지금 켜기」(이번만·몇 시까지)는 휴대폰에서도
   const hoursOf = (id: string) => { if (!store.getOrg(id) || !d.hours) throw new HttpError(404, st('조직이 없습니다')); return d.hours; };

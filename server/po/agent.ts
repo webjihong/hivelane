@@ -383,7 +383,7 @@ export class PoAgent {
           const pr = (p.procs as string[] | undefined) ?? [];
           return `[사건] 운영 시간 끝(${String(p.ended)}) · 다음 시작 ${String(p.next)}\n팀 상태:\n${((p.teams as string[] | undefined) ?? []).map((x) => `- ${x}`).join('\n') || '- 없음'}\n남은 백그라운드 프로세스: ${pr.length ? `\n${pr.slice(0, 30).map((x) => `- ${x}`).join('\n')}${p.mode === 'clean' ? '' : '\n(설정이 「알리기만」이라 끄지 않았다)'}` : '없음'}\n→ 사용자에게 오늘 한 일·남은 일${pr.length ? '·남은 프로세스' : ''}를 짧게 정리해 알린다. 프로세스를 직접 끄지 않는다. 팀을 다시 켜지 않는다.`;
         }
-        if (e.type === 'super_soon') return `[사건] 슈퍼 권한이 약 ${String(p.minutes ?? '')}분 뒤(${String(p.until ?? '').slice(0, 16)} UTC) 꺼진다. 일하는 팀이 있으면 사용자에게 한 줄로 알리고 기한을 늘릴지 묻는다(설정 › 조직 · 맥에서만).`;
+        if (e.type === 'super_soon') return `[사건] 슈퍼 권한이 약 ${String(p.minutes ?? '')}분 뒤(${String(p.until ?? '').slice(0, 16)} UTC) 꺼진다. 일하는 팀이 있으면 사용자에게 한 줄로 알리고 기한을 늘릴지 묻는다(맥·휴대폰의 설정 › 조직이나 만료 알림에서 사용자가 직접 · 네가 켜거나 늘리지 않는다).`;
         if (e.type === 'forward') return `[다른 조직에서 전달] ${String(p.from_name ?? '')} 총괄(사용자 지시로 전달):\n${String(p.message ?? '')}`;
         return `[사건] ${EVENT_LABEL[e.type] ?? e.type} · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) · ${truncate(JSON.stringify(p), 400)}`;
       }).join('\n'));

@@ -13,7 +13,7 @@ import { PhoneHold, usingMac, type Seen } from './hold.ts';
 const log = logger('notify');
 
 /** scope: 이 알림이 속한 대화('team:<id>' | 'po'). 누군가 그 대화를 화면에 띄워 보고 있으면 알리지 않는다. */
-export interface Notice { title: string; body: string; url?: string; level?: 'info' | 'warn' | 'crit' | 'good'; tag?: string; scope?: string; /** 미루지 않고 모든 기기에(알림 시험) */ now?: boolean }
+export interface Notice { title: string; body: string; url?: string; level?: 'info' | 'warn' | 'crit' | 'good'; tag?: string; scope?: string; /** 미루지 않고 모든 기기에(알림 시험 · 슈퍼 권한 켜짐) */ now?: boolean; /** 이 기기(푸시 주소)에는 보내지 않는다(누른 그 기기) */ except?: string }
 /** 화면이 알려 주는 것: 어떤 기기에서 무엇을 보고 있고, 마지막으로 만진 지 얼마나 됐나 */
 export interface Presence { phone?: boolean; idleMs?: number; org?: string | null; hash?: string | null; active?: boolean }
 
@@ -164,7 +164,7 @@ export class AppNotifier implements Notifier {
     if (!this.vapid) return;
     const payload = JSON.stringify({ title: `Hivelane · ${n.title}`, body: n.body.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1'), url: n.url ?? '/', tag: n.tag, level: n.level ?? 'info', id, ...(to === 'phone' ? { drop: this.hold.drops() } : {}) });
     for (const s of this.store.pushSubs()) {
-      if (onMac(s.device) !== (to === 'mac')) continue;
+      if (onMac(s.device) !== (to === 'mac') || s.endpoint === n.except) continue;
       if (skipForDesktop(s.device, this.desktopClients)) { log.info(`푸시 생략(맥 앱이 맥 알림으로 띄움) · ${s.device} · ${n.title}`); continue; }
       try {
         await webpush.sendNotification({ endpoint: s.endpoint, keys: JSON.parse(s.keys) }, payload, { TTL: 86_400, urgency: 'high', vapidDetails: this.vapidDetails() });
