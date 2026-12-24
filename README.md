@@ -358,6 +358,8 @@ npm run e2e          # run one team on a practice repository with real Claude (H
 
 During development, use a separate data folder, e.g. `HIVELANE_HOME=/tmp/hl-dev npm run dev`, so you don't mix it with your real data.
 
+Push to `main` with `npm run push` (add `-- --dry` to only list the commits), not `git push`: it pushes as the repository owner's account for that run only, without switching your active `gh` account or git settings.
+
 <details>
 <summary>Retaking the README screenshots (with fake demo data)</summary>
 

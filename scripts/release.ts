@@ -12,7 +12,7 @@ import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bumpCask } from './cask.ts';
-import { authEnv, ownerOf } from './releaseAuth.ts';
+import { ownerAuth } from './releaseAuth.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 const args = process.argv.slice(2);
@@ -20,15 +20,12 @@ const version = args.find((a) => /^\d+\.\d+\.\d+$/.test(a)) ?? '';
 const dry = args.includes('--dry');
 const fail = (m: string) => { console.error(`✗ ${m}`); process.exit(1); };
 
-const owner = process.env.HIVELANE_RELEASE_ACCOUNT || ownerOf(execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: ROOT, encoding: 'utf8' }).trim());
 const RUN_ENV: NodeJS.ProcessEnv = (() => {
-  if (!owner) return process.env;
   try {
-    const token = execFileSync('gh', ['auth', 'token', '-u', owner], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-    if (!token) throw new Error('empty');
-    console.log(`· git push·gh release 는 ${owner} 계정으로(이 실행에만 · gh 활성 계정은 그대로)`);
-    return { ...process.env, ...authEnv(token) };
-  } catch { fail(`gh 에 ${owner} 계정 토큰이 없습니다. gh auth login 으로 ${owner} 계정을 추가하세요(활성 계정은 바꾸지 않아도 됩니다).`); return process.env; }
+    const { owner, env } = ownerAuth(ROOT);
+    if (owner) console.log(`· git push·gh release 는 ${owner} 계정으로(이 실행에만 · gh 활성 계정은 그대로)`);
+    return { ...process.env, ...env };
+  } catch (e) { fail((e as Error).message); return process.env; }
 })();
 const sh = (cmd: string, a: string[], opts: { show?: boolean } = {}) => {
   console.log(`$ ${cmd} ${a.join(' ')}`);

@@ -356,6 +356,8 @@ npm run e2e          # 실제 Claude(Haiku)로 연습 저장소에서 팀 한 �
 
 개발할 때는 `HIVELANE_HOME=/tmp/hl-dev npm run dev`처럼 데이터 폴더를 따로 쓰면 실제 데이터와 섞이지 않습니다.
 
+`main` 에 올릴 때는 `git push` 대신 `npm run push` 를 씁니다(`-- --dry` 는 올릴 커밋만 보여 줌). 저장소 주인 계정으로 push 하며, 그 실행에만 적용되고 `gh` 활성 계정·git 설정은 바꾸지 않습니다.
+
 <details>
 <summary>README 스크린샷 다시 찍기(가짜 데모 데이터로)</summary>
 
