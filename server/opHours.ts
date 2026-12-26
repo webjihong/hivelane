@@ -186,7 +186,7 @@ export class OpHours implements HoursGate {
     // 상태를 먼저 적고 푼다: 도중에 서버가 꺼져도 시작 사건은 한 번만, 못 푼 팀은 다음 틱의 release 가 마저 푼다
     if (starting) {
       this.save(org, s);
-      const held = this.teams(org).filter((t) => t.state === 'paused' && !['hours', 'deps', 'login'].includes(t.pause_kind ?? ''));
+      const held = this.teams(org).filter((t) => t.state === 'paused' && !['hours', 'deps', 'login', 'restart'].includes(t.pause_kind ?? ''));
       const { resumed, replayed } = await this.release(org);
       if (prev.done) {
         store.addPoEvent('hours_start', null, { end: clock(endAt), late: startAt ? Math.max(0, Math.round((now - startAt) / 60_000)) : 0, manual: !startAt, resumed: resumed.map((t) => `${t.name} (${t.id})`), held: held.map((t) => `${t.name} (${t.id})${t.paused_reason ? ` — ${truncate(t.paused_reason, 80)}` : ''}`), replayed }, org);

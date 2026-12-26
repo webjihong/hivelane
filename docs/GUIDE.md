@@ -189,6 +189,37 @@ Opening the conversation, answering the card or clicking the notification counts
 
 <img src="images/en/connections.png" alt="Settings › Connections" width="800" />
 
+### Restarting the server from your Mac or phone
+
+New code or a new version takes effect after the server restarts. Press **Restart…** in the yellow banner at the top, or **Restart server…** at the bottom of Settings. It also works from your phone (remote owner account). Only requests pressed on a screen a person is using are accepted; the Lead and teams cannot restart the server.
+
+| Choice | What it does |
+|---|---|
+| **Restart when idle** (default) | Restarts by itself once no team, Lead turn, background task, run panel command, terminal without tmux, or AI account sign-in is in progress. You see what it is waiting for and can cancel. |
+| **Hold new turns and wait** | For when there is never an idle moment after scheduling. Current turns finish; new instructions are kept and handled after the restart. If they are not done within 30 minutes, work resumes and only the schedule stays. |
+| **Restart now** | Lists what will be interrupted and asks once more. |
+
+The **confirmation screen** shows the current commit and the commit after the restart, what changes, and whether the database structure changes.
+
+**Checks before restart.** If any of them fails, the server does not restart and you see why.
+- The new code is actually started with a copy of the database on another port. This trial server does not wake teams, and it cannot make outgoing connections or write outside its own folder.
+- It also checks that the screen build matches the server code, free disk space (database size + 1 GB), the executable, and that there is a build to go back to.
+
+**If the new server does not start, it goes back to the previous build by itself.**
+- Each time the server starts, the running code, screen and packages are cloned to `~/.hivelane/fallback` (the last 2). A build is used for going back only after it has run for a minute without trouble.
+- A watcher process, separate from the server, watches the new server. It rolls back if the server does not respond normally within 90 seconds, keeps crashing, or stops responding within 45 seconds after starting.
+- Until it is confirmed healthy, the new server does not wake teams or accept changes.
+- If the database structure changes, it is backed up right before to `~/.hivelane/backups/pre-restart-*.db`. A rollback restores that backup, so **records from while the new server was up are lost** (usually seconds, a few minutes at most). That database stays in `~/.hivelane/failed-restart-*`. If the structure is unchanged, the database is left alone and nothing is lost.
+- To avoid loops, it restarts at most 5 times an hour. After two rollbacks with the same code, it is blocked until you get a new commit.
+
+When it is done you see "Reconnected · commit" and get a notification (success, rolled back, or failed), and teams continue. Who restarted, when and from where is kept under **Past restarts** on the confirmation screen.
+
+**Limits**
+- This only applies what is already on the Mac. Get code (`git pull`) and build the screen (`npm run build`) on your Mac.
+- It works only when the server runs as an always-on service (`npm run service:install` or the Mac app).
+- The first restart that brings in this feature has to be done on your Mac.
+- It cannot roll back if the Mac shuts down while watching, or if Homebrew removes the node the server was using.
+
 ## 8. AI accounts and models
 
 Hivelane decides **who (which account) works with which model** per team and per role, and keeps work going when an account hits its limit.

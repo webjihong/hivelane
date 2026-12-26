@@ -4,3 +4,4 @@ dist/
 *.log
 coverage/
 desktop/.stage/
+.qa-*

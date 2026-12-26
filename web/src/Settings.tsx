@@ -3,6 +3,7 @@ import { MembersEditor } from './Members.tsx';
 import { lang, locale, setLang, t, tn } from './i18n.ts';
 import { copyWithToast } from './copy.ts';
 import { ConnectionsSection } from './Connections.tsx';
+import { RestartRow } from './Restart.tsx';
 import { VersionRow } from './Update.tsx';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { EngineSettings, Model, OllamaView, Project, SearchStatusView, StorageView, Settings as SettingsT, StateSnapshot, TeamView } from '../../shared/types.ts';
@@ -932,6 +933,7 @@ export function Settings({ snap, tab = 'engine' }: { snap: StateSnapshot; tab?: 
           </div>
         </Section>}
       </div>
+      <RestartRow snap={snap} />
       <VersionRow snap={snap} ro={ro} />
     </>
   );

@@ -10,5 +10,6 @@ import notify from './notify.ts';
 import orchestrator from './orchestrator.ts';
 import po from './po.ts';
 import projects from './projects.ts';
+import restart from './restart.ts';
 
-export const SERVER_EN: Record<string, string> = { ...common, ...orchestrator, ...http, ...po, ...engine, ...agents, ...notify, ...projects, ...backup, ...accounts, ...misc };
+export const SERVER_EN: Record<string, string> = { ...common, ...orchestrator, ...http, ...po, ...engine, ...agents, ...notify, ...projects, ...backup, ...accounts, ...misc, ...restart };

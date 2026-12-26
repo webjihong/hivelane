@@ -100,7 +100,7 @@ describe('공통 관문', () => {
   });
 
   it('읽기 API 개수: 새로 만들면 비밀값이 나가는지·상태를 바꾸는지 보고(guard.ts HUMAN_READS) 숫자를 고친다', () => {
-    expect(new Set(routes(world(yes).app).filter((r) => r.method === 'GET').map((r) => r.path)).size).toMatchInlineSnapshot(`51`);
+    expect(new Set(routes(world(yes).app).filter((r) => r.method === 'GET').map((r) => r.path)).size).toMatchInlineSnapshot(`52`);
   });
 
   it('시험 서버 예외는 데이터 폴더와 포트가 모두 기본값이 아닐 때만', () => {

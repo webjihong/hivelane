@@ -43,6 +43,8 @@ export class PoHub {
 
   /** 어느 총괄이든 일하는 중인가(서버 재시작 판단용) */
   get busy(): boolean { return [...this.agents.values()].some((a) => a.busy); }
+  /** 재시작 기다림이 풀림 */
+  poke(): void { for (const a of this.agents.values()) a.poke(); }
   busyOf(orgId: string): boolean { return this.agents.get(orgId)?.busy ?? false; }
   backgroundOf(orgId: string) { return this.agents.get(orgId)?.background() ?? []; }
   activityOf(orgId: string): PoActivity | null { return this.agents.get(orgId)?.activity() ?? null; }

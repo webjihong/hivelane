@@ -1,4 +1,5 @@
 import type { OpHours } from '../opHours.ts';
+import { restartGate } from '../restart/gate.ts';
 import { VERSION } from '../version.ts';
 import type { PoActivity, TurnActivity } from '../../shared/types.ts';
 import { turnSteps } from '../agents/turnSteps.ts';
@@ -62,7 +63,7 @@ function progLine(store: Store, t: TeamRow): string {
   const p = progressView(store, t);
   if (!p || p.done_at) return '';
   const cur = p.current != null ? p.steps[p.current]?.text : null;
-  const ph = t.pause_kind === 'login' && t.state === 'paused' ? 'AI 계정 로그인 기다림(다시 로그인하면 자동으로 이어 감)' : t.pause_kind === 'deps' && t.state === 'paused' ? '다른 팀 기다림' : { run: '일하는 중', wait: '사람 기다림', paused: '멈춤', queued: '대기열', done: '끝' }[p.phase];
+  const ph = t.pause_kind === 'restart' && t.state === 'paused' ? '서버 재시작 기다림(다시 뜨면 자동으로 이어 감)' : t.pause_kind === 'login' && t.state === 'paused' ? 'AI 계정 로그인 기다림(다시 로그인하면 자동으로 이어 감)' : t.pause_kind === 'deps' && t.state === 'paused' ? '다른 팀 기다림' : { run: '일하는 중', wait: '사람 기다림', paused: '멈춤', queued: '대기열', done: '끝' }[p.phase];
   return ` · 진행 ${p.pct}%(${ph}${cur ? ` · 지금: ${truncate(cur, 60)}` : ''}${p.remaining_min != null ? ` · 남은 AI 약 ${p.remaining_min}분` : ''}${p.est_total_min != null ? ` · 전체 AI 예상 ${p.est_total_min}분` : ''} · 일한 AI ${Math.round(p.active_ms / 60000)}분${p.wait_min ? ` · 사람 기다림 ${p.wait_min}분` : ''}${p.note ? ` · ${truncate(p.note, 80)}` : ''})`;
 }
 
@@ -307,11 +308,15 @@ export class PoAgent {
     return a;
   }
 
+  /** 재시작 기다림이 풀림: 남겨 둔 메시지·사건부터 이어서 */
+  poke(): void { void this.pump(); }
+
   private async pump(): Promise<void> {
     if (this.running) return;
     this.running = true;
     try {
       while (this.jobs.length || this.queue.hasQueued() || this.pendingResume()) {
+        if (restartGate.hold) return; // 서버 재시작을 기다리는 중: 메시지는 대기열(DB)에 남는다
         if (this.holdForLogin()) return;
         // 먼저 처리할 것이 있으면 그것만 · 아니면 대기 메시지·사건을 한 턴에 묶는다
         const first = this.queue.hasFirst();

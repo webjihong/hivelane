@@ -6,10 +6,11 @@
  *   npx tsx scripts/service.ts restart                 화면 빌드 후 다시 시작
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { loadConfig } from '../server/config.ts';
+import { fallbackDir, launcherText } from '../server/restart/files.ts';
 
 const LABEL = 'com.webjihong.hivelane';
 const ROOT = join(import.meta.dirname, '..');
@@ -38,8 +39,6 @@ function tailscaleBin(): string | null {
 function appBundle(): string {
   const app = join(cfg.home, 'Hivelane.app');
   const node = process.execPath;
-  const tsx = join(ROOT, 'node_modules', 'tsx', 'dist', 'esm', 'index.mjs');
-  const q = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`;
   mkdirSync(join(app, 'Contents', 'MacOS'), { recursive: true });
   mkdirSync(join(app, 'Contents', 'Resources'), { recursive: true });
   writeFileSync(join(app, 'Contents', 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
@@ -59,7 +58,7 @@ function appBundle(): string {
 </plist>
 `);
   const exe = join(app, 'Contents', 'MacOS', 'Hivelane');
-  writeFileSync(exe, `#!/bin/sh\n# Hivelane 서버(launchd 가 띄움) — 로그인 항목에 Hivelane 으로 보이게 하는 껍데기\ncd ${q(ROOT)} && exec ${q(node)} --import ${q(tsx)} ${q(join(ROOT, 'server', 'index.ts'))}\n`, { mode: 0o755 });
+  writeFileSync(exe, launcherText(ROOT, node), { mode: 0o755 });
   // 아이콘: web/public/icon-512.png → icns (실패해도 무시)
   const png = join(ROOT, 'web', 'public', 'icon-512.png');
   const icns = join(app, 'Contents', 'Resources', 'Hivelane.icns');
@@ -176,5 +175,10 @@ const [cmd = 'status', ...rest] = process.argv.slice(2);
 const withTs = rest.includes('--tailscale');
 if (cmd === 'install') await install(withTs);
 else if (cmd === 'uninstall') uninstall(withTs);
-else if (cmd === 'restart') { console.log('화면 빌드'); sh('npm', ['run', 'build'], { quiet: true }); sh('launchctl', ['kickstart', '-k', `${domain}/${LABEL}`]); console.log((await waitHealthy()) ? '다시 시작 OK' : '응답 없음'); }
+else if (cmd === 'restart') {
+  console.log('화면 빌드'); sh('npm', ['run', 'build'], { quiet: true });
+  // 원격 재시작이 실패해 보관한 판으로 돌고 있었으면 다시 이 저장소를 띄우게 한다
+  const exe = join(cfg.home, 'Hivelane.app', 'Contents', 'MacOS', 'Hivelane');
+  if (existsSync(exe) && readFileSync(exe, 'utf8').includes(fallbackDir(cfg.home))) writeFileSync(exe, launcherText(ROOT, process.execPath));
+  sh('launchctl', ['kickstart', '-k', `${domain}/${LABEL}`]); console.log((await waitHealthy()) ? '다시 시작 OK' : '응답 없음'); }
 else status();

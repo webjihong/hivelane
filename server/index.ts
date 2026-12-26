@@ -22,7 +22,7 @@ import { OllamaManager } from './search/ollama.ts';
 import { bus } from './bus.ts';
 import { parseJson, truncate } from './util.ts';
 import { OpHours } from './opHours.ts';
-import { bgCount, bgHooks, stopAllBg, sweepBackground } from './agents/background.ts';
+import { bgAll, bgCount, bgHooks, stopAllBg, sweepBackground } from './agents/background.ts';
 import { ghLookup, TeamWaits } from './teams/waits.ts';
 import type { PrView } from '../shared/types.ts';
 import { SERVER_TEMP, sweepTemp } from './tmpSweep.ts';
@@ -53,23 +53,34 @@ import { initSuperSeal } from './teams/superPerm.ts';
 import { leadNotify } from './notify/route.ts';
 import { Watcher } from './watch.ts';
 import { decideShowCost, setCostShown } from './costShow.ts';
+import type { RestartBusy } from '../shared/restart.ts';
+import { backupBeforeMigrate, readOp } from './restart/files.ts';
+import { restartGate } from './restart/gate.ts';
+import { RestartManager } from './restart/index.ts';
+
 
 const cfg = loadConfig();
 ensureDirs(cfg);
 initLog(cfg.logsDir);
 const log = logger('main');
 // 복구를 골랐으면 DB 를 열기 전에 풀어 둔 백업으로 바꿔 끼운다
-try { const r = applyPendingRestore(cfg); if (r) log.warn(`백업으로 복구함: ${r}`); } catch (e) { log.error('백업 복구 실패(지금 DB 그대로 씀)', e); }
+// 재시작 전 점검의 시험 기동: DB 사본·다른 포트로 「뜨는지」만 본다 — 팀·알림·외부 연결·주기 작업을 하나도 시작하지 않는다
+const trial = process.env.HIVELANE_TRIAL === '1';
+if (!trial) try { const r = applyPendingRestore(cfg); if (r) log.warn(`백업으로 복구함: ${r}`); } catch (e) { log.error('백업 복구 실패(지금 DB 그대로 씀)', e); }
 
 // AI 실행 파일: 맥 앱은 설치 파일에 넣지 않고 ~/.hivelane/bin 에 받아 둔다(소스 설치는 node_modules 그대로)
 const binaries = new Binaries({ home: cfg.home, onChange: () => bus.emitEvent({ type: 'state', reason: 'binaries' }) });
 initBinaries(binaries);
 // 시작할 때마다 이 앱이 요구하는 정확한 버전이 있는지 보고, 없을 때만(첫 실행·버전 바뀜) 받는다
-if (binaries.needsDownload('claude')) void binaries.ensure('claude').catch(() => undefined);
+if (!trial && binaries.needsDownload('claude')) void binaries.ensure('claude').catch(() => undefined);
+// 원격 재시작으로 막 다시 뜬 서버인가: 감시자가 정상이라고 할 때까지 새 턴·변경 요청을 받지 않는다(되돌리면 그 사이 기록이 사라지므로)
+if (!trial && RestartManager.pending(cfg.home)) { restartGate.booting = true; restartGate.hold = true; }
+// 새 코드가 DB 구조를 바꾸려 하면 먼저 복제해 둔다(되돌릴 때 이 백업으로)
+if (!trial) { const r = backupBeforeMigrate(cfg, readOp(cfg.home)); if (r) log.warn(`DB 구조 변경 ${r.added.length}건(${r.added.join(', ')}) · 바꾸기 전 백업 ${r.backup}`); }
 const store = new Store(openDb(cfg.dbPath));
 initServerI18n(() => store.getSettings().lang ?? 'ko', SERVER_EN);
 // 비용 과대 기록 바로잡기(한 번만): 세션 누적액을 턴마다 통째로 더하던 것을 증분으로 다시 계산 — 먼저 DB 를 백업한다
-if (!store.getKv<string | null>('cost_recalc:v1', null)) {
+if (!trial && !store.getKv<string | null>('cost_recalc:v1', null)) {
   try {
     const bak = join(cfg.home, 'backups', `pre-cost-recalc-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
     mkdirSync(dirname(bak), { recursive: true });
@@ -97,17 +108,17 @@ function noticeCostRecalc(r: RecalcSummary, bak: string): void {
 }
 seedTemplates(store);
 const notifier = new AppNotifier(store, cfg.home);
-notifier.start();
+if (trial) { restartGate.hold = true; notifier.send = async () => {}; } else notifier.start();
 store.initSeenBaseline();
 const slots = new HeavySlots(store.getSettings().engine.slotsGreen);
 const usage: PlanUsage = new PlanUsage({ onChange: (u) => { accounts.watchLogin('default'); bus.emitEvent({ type: 'usage', usage: u }); } });
-void usage.refresh();
-const usageTimer = setInterval(() => void usage.refresh(), 300_000);
+if (!trial) void usage.refresh();
+const usageTimer = setInterval(() => { if (!trial) void usage.refresh(); }, 300_000);
 setCostShown(() => store.getSettings().showCost === true);
 usageTimer.unref();
 const accounts: AccountManager = new AccountManager({ cfg, store, defaultUsage: usage, onChange: () => bus.emitEvent({ type: 'state', reason: 'accounts' }), notify: (title, body, to) => void notifier.send({ title, body, level: 'warn', url: to?.url ?? '/#settings/accounts', tag: to?.tag ?? 'acct-switch' }) });
 // 비용 표시 기본값을 처음 한 번 정한다: API 키 계정이 하나라도 있으면 켬, 모두 구독 로그인이면 끔(이후엔 사용자 선택 유지)
-{
+if (!trial) {
   let tries = 0;
   const decide = () => {
     if (store.getSettings().showCost != null) return;
@@ -121,17 +132,24 @@ const accounts: AccountManager = new AccountManager({ cfg, store, defaultUsage: 
   setTimeout(decide, 20_000).unref();
 }
 // 기본 계정 말고 추가한 계정들도 5분마다 사용량을 읽는다
-const accountsTimer = setInterval(() => { for (const a of accounts.list()) if (a.id !== 'default') void accounts.usage(a.id).refresh(); }, 300_000);
+const accountsTimer = setInterval(() => { if (!trial) for (const a of accounts.list()) if (a.id !== 'default') void accounts.usage(a.id).refresh(); }, 300_000);
 accountsTimer.unref();
 // 시작하자마자 한 번(예전엔 15초 뒤라 그동안 화면이 「사용량 모름」)
-for (const a of accounts.list()) if (a.id !== 'default') void accounts.usage(a.id).refresh();
+if (!trial) for (const a of accounts.list()) if (a.id !== 'default') void accounts.usage(a.id).refresh();
 const runner = new AgentRunner({ store, slots, onRateLimit: () => usage.poke() });
 const imageGen = new ImageGen({ store, onChange: () => bus.emitEvent({ type: 'state', reason: 'image' }) });
 // Codex 는 이미지 생성을 켰는데 쓸 codex 가 없을 때만(첫 실행엔 받지 않음 · 버전이 바뀌면 다시)
-if (imageGen.config().enabled && !imageGen.codexPath() && binaries.needsDownload('codex')) void binaries.ensure('codex').catch(() => undefined);
+if (!trial && imageGen.config().enabled && !imageGen.codexPath() && binaries.needsDownload('codex')) void binaries.ensure('codex').catch(() => undefined);
 // 저장소에서 직접 도는 서버면 지금 커밋(조직 간 회신의 「반영됨」 판단용)
-const selfRoot = join(import.meta.dirname, '..');
-const runningSha = installKind() === 'source' ? headOf(selfRoot) : null;
+// (되돌린 뒤 보관한 판으로 돌고 있으면 원래 저장소와 그 판의 커밋)
+const restart: RestartManager = new RestartManager({
+  cfg, store, busy: () => restartBusy(), shutdown: (why) => void shutdown(why), onChange: () => bus.emitEvent({ type: 'state', reason: 'restart' }),
+  notify: (title, body, level) => void notifier.send({ title, body, level, url: '/#settings/engine', tag: 'restart', now: level !== 'warn' }),
+  release: () => { orch.releaseRestart(); po.poke(); },
+  notes: (v) => { const u = updates.view(); return u.latest === v ? u.notes : null; },
+});
+const selfRoot = restart.repoRoot ?? join(import.meta.dirname, '..');
+const runningSha = restart.running.sha;
 const mcpReg = new McpRegistry(store, process.env.HIVELANE_SECRETS === 'memory' ? memorySecrets() : mcpKeychain, `http://127.0.0.1:${cfg.port}/api/mcp/oauth/callback`);
 const browserHub = new BrowserHub(store, cfg.home);
 mcpReg.browser = browserHub;
@@ -162,13 +180,11 @@ const waits = new TeamWaits({ store, orch, prs: () => prList(), lookup: ghLookup
 const engine = new Engine({ store, orch, slots, sampler: realSampler(), notifier, hours, waits });
 orch.room = () => ({ zone: engine.last.zone, cpu: engine.last.cpu, mem: engine.last.mem });
 const gitClean = new GitCleanWatcher({ cfg, store, orch, onChange: () => bus.emitEvent({ type: 'state', reason: 'git-clean' }) });
-// 재시작을 기다리던 조직 간 회신에 「반영됨」 보내기
-try { flushPendingDeploys(store, runningSha); } catch (e) { log.warn('반영됨 회신 실패', e); }
 // 서버가 꺼져 있던 시간은 「일한 시간」이 아니다
 try { restartClocks(store); } catch (e) { log.warn('진행률 시계 정리 실패', e); }
 const po = new PoHub({ cfg, store, runner, orch, search, notifier, onGitCleaned: () => void gitClean.refresh(), accounts, mcp });
 // 완전 삭제 뒤 일하는 중이라 미뤄 둔 AI 세션 비우기(그 턴이 끝나면)
-setInterval(() => {
+if (!trial) setInterval(() => {
   try {
     flushRotations(store, claudeDirs(cfg), (id) => {
       const a = store.getAgent(id);
@@ -179,36 +195,27 @@ setInterval(() => {
   } catch (e) { log.warn('세션 비우기 실패', e); }
 }, 15_000).unref();
 
-// 지난 서버가 뒤에서 돌리던 작업: 남은 프로세스를 정리하고 꺼진 것을 알린다(팀이 이어서 일하기 전에)
-for (const x of await sweepBackground(store).catch((e) => { log.warn('뒤에서 돌던 작업 정리 실패', e); return []; })) {
-  const what = x.tasks.map((t) => truncate(t.command ?? t.description, 100)).join(' · ');
-  if (x.teamId) store.addMessage({ team_id: x.teamId, from_label: 'PO 엔진', kind: 'engine', body: st('서버가 다시 시작돼 뒤에서 돌던 작업이 꺼짐 · {what}', { what }) });
-  else store.addChat({ org_id: orgOfAgent(x.agentId), role: 'event', tone: 'warn', body: st('서버가 다시 시작돼 뒤에서 돌던 작업이 꺼짐 · {what}', { what }) });
-}
 // 오래 도는 작업은 한 번 알리기만 한다(끄지 않음)
 bgHooks.long = (s, t) => {
   const body = st('뒤에서 도는 작업이 {n}분 넘게 돌고 있습니다. 필요 없으면 「끄기」를 누르세요 · {what}', { n: Math.round(bgHooks.longMs / 60_000), what: truncate(t.command ?? t.description, 160) });
   if (s.teamId) store.addMessage({ team_id: s.teamId, from_label: 'PO 엔진', kind: 'engine', body });
   else store.addChat({ org_id: orgOfAgent(s.agentId), role: 'event', tone: 'info', body });
 };
-orch.recover();
-{ const n = sweepTemp(SERVER_TEMP).length; if (n) log.info(`강제 종료로 남은 임시 폴더 ${n}개 정리`); }
 await initSuperSeal(store, process.env.HIVELANE_SECRETS === 'memory' ? memorySecrets() : mcpKeychain);
-engine.start();
 
 const prs = new PrWatcher({ store, notifier });
 prList = () => prs.prs;
-void prs.refresh();
-const prTimer = setInterval(() => void prs.refresh(), 120_000);
+if (!trial) void prs.refresh();
+const prTimer = setInterval(() => { if (!trial) void prs.refresh(); }, 120_000);
 prTimer.unref();
 const repos = new RepoWatcher({ store });
-void repos.refresh(true);
-const repoTimer = setInterval(() => void repos.refresh(true), 300_000);
+if (!trial) void repos.refresh(true);
+const repoTimer = setInterval(() => { if (!trial) void repos.refresh(true); }, 300_000);
 repoTimer.unref();
 // 실행 패널: 무거운 명령은 자원 엔진 자리 · 실패는 실행한 사람(사용자)에게 알림 · 명령 조각은 터미널 그룹 폴더에서
 const scripts = new ScriptRunner(store, { slots, notify: (title, body, url) => void notifier.send({ title, body, level: 'warn', url, tag: 'script-fail' }), snippets: () => terminals.snippets(), groupCwd: (g) => terminals.groups().find((x) => x.id === g)?.cwd ?? null });
 const ollama = new OllamaManager({ store, logsDir: cfg.logsDir, onChange: () => {} });
-void ollama.ensure(); // 검색 방식이 Ollama 면 Hivelane 과 함께 켠다
+if (!trial) void ollama.ensure(); // 검색 방식이 Ollama 면 Hivelane 과 함께 켠다
 try { const n = store.backfillChatIndex(); if (n) log.info(`총괄 대화 ${n}줄 검색 색인`); } catch (e) { log.warn('총괄 대화 색인 실패', e); }
 // 빠진 벡터 채우기: 부팅 1분 뒤, 그다음 10분마다(빠진 것만이라 가볍다)
 setTimeout(() => void search.fillMissing(), 60_000).unref();
@@ -224,10 +231,10 @@ const backups = new BackupManager({
   notify: (title, body, ok) => void notifier.send({ title, body, level: ok ? 'good' : 'warn', url: '/#settings/backup', tag: 'backup' }),
   exit: underLaunchd ? () => void shutdown('restore') : undefined,
 });
-backups.start();
+if (!trial) backups.start();
 // 새 버전 확인(GitHub 최신 릴리스, 시작 때·6시간마다) → 화면·메뉴 막대에 안내, 버전마다 알림 한 번
 const updates = new UpdateChecker({ store, upgradeLog: join(cfg.logsDir, 'brew-upgrade.log'), onChange: () => bus.emitEvent({ type: 'state', reason: 'update' }), notify: (title, body) => void notifier.send({ title, body, level: 'info', url: '/#home', tag: 'update' }) });
-updates.start();
+if (!trial) updates.start();
 // 터미널(node-pty) — 그룹은 설정에 남고, 터미널은 서버가 켜져 있는 동안만
 // tmux 가 있으면 터미널을 Hivelane 전용 tmux 세션에서 돌려 서버가 다시 시작해도 살린다
 const tmuxBin = findTmux();
@@ -241,11 +248,13 @@ po.watcher = watcher;
 const termRun = new TermRun({ store, host: () => terminals.termHost(), watch: (orgId, label, done) => { const w = watcher.add(orgId, { kind: 'terminal', label }); watcher.attach(w.id, done); return w.id; }, chat: (orgId, m) => void store.addChat({ org_id: orgId, role: 'event', ...m }), notify: (orgId, title, body) => leadNotify(store, notifier, orgId, { title, body, level: 'crit', url: `/?org=${orgId}#po`, tag: `termrun-${orgId}` }) });
 po.termRun = termRun;
 po.terminals = terminals; // 총괄이 터미널을 보고 점검할 수 있게(읽기·읽기 전용 점검·입력만)
-try { terminals.restore(); } catch (e) { log.warn('tmux 터미널 되찾기 실패', e); }
-const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, gitClean, ollama, hours, accounts, backups, updates, terminals, termRun, imageGen, mcp });
+if (!trial) try { terminals.restore(); } catch (e) { log.warn('tmux 터미널 되찾기 실패', e); }
+const app = createApp({ cfg, store, orch, engine, po, search, notifier, prs, repos, scripts, usage, gitClean, ollama, hours, accounts, backups, updates, terminals, termRun, imageGen, mcp, restart, trial });
+// 보통은 하던 일을 이어 붙이고 문을 연다. 재시작으로 뜬 서버는 문부터 열고(감시자가 확인할 수 있게) 확인을 받은 뒤 일을 시작한다
+if (!trial && !restartGate.booting) await wake();
 const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (info) => {
   log.info(`Hivelane 관제실 http://${cfg.host}:${info.port} · 데이터 ${cfg.home}`);
-  void browserHub.begin().catch((e) => log.warn('남은 브라우저 정리 실패', e));
+  if (!trial) void browserHub.begin().catch((e) => log.warn('남은 브라우저 정리 실패', e));
 });
 // tailscale serve 전용 리스너: 여기로 들어온 요청은 항상 원격(주인 계정 확인 + 원격 제한)
 const remoteServer = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: cfg.remotePort }, (info) => {
@@ -253,6 +262,17 @@ const remoteServer = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: cfg.
 });
 // 터미널 입출력(WebSocket) — 두 리스너 모두(원격은 주인 계정만)
 attachTerminalWs([server as unknown as import('node:http').Server, remoteServer as unknown as import('node:http').Server], { store, terminals, port: cfg.port, remotePort: cfg.remotePort, dev: cfg.dev, testServer: cfg.testServer });
+
+if (restartGate.booting) {
+  await restart.waitConfirmed();
+  restartGate.booting = false;
+  restartGate.hold = false;
+  log.info('재시작 확인됨 · 일을 시작합니다');
+  await wake();
+  po.poke();
+  bus.emitEvent({ type: 'state', reason: 'restart' });
+}
+if (!trial) void restart.start();
 
 // 맥이 잠들면 팀이 멈춘다: 서버가 살아 있는 동안 잠자기 방지(전원 연결 시)
 let caffeinate: ChildProcess | null = null;
@@ -262,24 +282,51 @@ if (process.platform === 'darwin' && !process.env.HIVELANE_NO_CAFFEINATE) {
 }
 
 let closing = false;
-// 새 버전이 깔리면(brew upgrade·DMG 교체·git pull) 일하는 팀·총괄이 없을 때 스스로 내려가 새 버전으로 다시 뜬다(launchd KeepAlive)
-if (underLaunchd) {
-  const updTimer = setInterval(() => {
+// 새 버전이 깔리면(brew upgrade·DMG 교체·git pull) 쉬는 틈에 점검을 거쳐 다시 시작한다(restart — 안 뜨면 직전 판으로 되돌림)
+if (underLaunchd && !trial) {
+  const updTimer = setInterval(() => void (async () => {
+    if (await restart.autoUpdate()) return;
+    // 되돌릴 판을 둘 수 없는 설치(보관 실패·모르는 서비스 모양)는 예전처럼 바로 다시 뜬다
     const next = diskVersion();
-    if (next === VERSION || next === '0.0.0') return;
-    // tmux 없이 열린 터미널도 「일하는 중」 — 다시 시작하면 셸이 꺼진다(tmux 터미널은 살아남는다)
-    const busy = store.listTeams("state IN ('running','reviving')").length > 0 || po.busy || terminals.fragileCount() > 0;
-    if (busy) return;
+    if (next === VERSION || next === '0.0.0' || restartBusy().some((b) => b.wait)) return;
     log.info(`새 버전 ${next} 감지(지금 ${VERSION}) · 일하는 팀이 없어 다시 시작`);
     clearInterval(updTimer);
-    // 저장소에서 직접 도는 서버(git pull·릴리스로 버전이 바뀜)는 화면도 새로 빌드해야 새 화면이 나온다
     if (installKind() === 'source') {
-      const r = spawnSync('npm', ['run', 'build'], { cwd: join(import.meta.dirname, '..'), stdio: 'ignore', timeout: 300_000, env: { ...process.env, NODE_ENV: '' } });
+      const r = spawnSync('npm', ['run', 'build'], { cwd: selfRoot, stdio: 'ignore', timeout: 300_000, env: { ...process.env, NODE_ENV: '' } });
       log.info(`화면 빌드 ${r.status === 0 ? '완료' : `실패(${r.status ?? r.error?.message})`}`);
     }
     void shutdown('update');
-  }, 60_000);
+  })().catch((e) => log.warn('새 버전 확인 실패', e)), 60_000);
   updTimer.unref();
+}
+
+/** 지금 다시 시작하면 끊기는 것 */
+function restartBusy(): RestartBusy[] {
+  const out: RestartBusy[] = [];
+  const add = (kind: RestartBusy['kind'], name: string, note: string, wait = true) => { out.push({ kind, name, note, wait }); };
+  for (const t of store.listTeams("state IN ('running','reviving')")) add('team', t.name, st('하던 턴이 끊기고, 다시 뜨면 이어서 합니다'));
+  for (const o of store.listOrgs()) if (po.busyOf(o.id)) add('lead', o.name, st('답하던 것이 끊기고, 다시 뜨면 메시지를 처음부터 처리합니다'));
+  for (const b of bgAll()) add('background', truncate(b.task.command ?? b.task.description, 80), b.teamId ? st('{team} 이(가) 뒤에서 돌리는 작업 · 꺼집니다', { team: store.getTeam(b.teamId)?.name ?? b.teamId }) : st('총괄이 뒤에서 돌리는 작업 · 꺼집니다'));
+  for (const s of scripts.runningNames()) add('script', truncate(s, 80), st('실행 패널에서 도는 명령 · 꺼집니다'));
+  for (const t of terminals.list()) if (t.alive && terminals.isFragile(t.id)) add('terminal', t.name, st('셸이 꺼지고 화면 기록이 사라집니다'));
+  for (const a of accounts.loggingIn()) add('login', a, st('로그인하던 것을 처음부터 다시 해야 합니다'));
+  for (const o of store.listOrgs()) if (browserHub.status(o.id).running) add('browser', o.name, st('전용 브라우저 창이 닫힙니다(로그인 상태는 남음)'), false);
+  return out;
+}
+
+/** 일을 시작한다: 하던 팀 이어 가기 · 자원 엔진. 재시작으로 뜬 서버는 정상 확인을 받은 뒤에 부른다 */
+async function wake(): Promise<void> {
+  // 재시작을 기다리던 조직 간 회신에 「반영됨」 보내기
+  try { flushPendingDeploys(store, runningSha); } catch (e) { log.warn('반영됨 회신 실패', e); }
+  // 지난 서버가 뒤에서 돌리던 작업: 남은 프로세스를 정리하고 꺼진 것을 알린다(팀이 이어서 일하기 전에)
+  for (const x of await sweepBackground(store).catch((e) => { log.warn('뒤에서 돌던 작업 정리 실패', e); return []; })) {
+    const what = x.tasks.map((t) => truncate(t.command ?? t.description, 100)).join(' · ');
+    if (x.teamId) store.addMessage({ team_id: x.teamId, from_label: 'PO 엔진', kind: 'engine', body: st('서버가 다시 시작돼 뒤에서 돌던 작업이 꺼짐 · {what}', { what }) });
+    else store.addChat({ org_id: orgOfAgent(x.agentId), role: 'event', tone: 'warn', body: st('서버가 다시 시작돼 뒤에서 돌던 작업이 꺼짐 · {what}', { what }) });
+  }
+  orch.recover();
+  { const n = sweepTemp(SERVER_TEMP).length; if (n) log.info(`강제 종료로 남은 임시 폴더 ${n}개 정리`); }
+  engine.start();
 }
 
 function orgOfAgent(id: string): string { return (store.db.prepare('SELECT org_id FROM agents WHERE id = ?').get(id) as { org_id: string | null } | undefined)?.org_id ?? 'o-default'; }
@@ -295,6 +342,7 @@ async function shutdown(sig: string) {
   terminals.stopAll();
   ollama.stop();
   backups.stop();
+  restart.stop();
   caffeinate?.kill();
   server.close();
   remoteServer.close();

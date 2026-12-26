@@ -38,6 +38,8 @@ export async function stopAllBg(): Promise<number> {
   await Promise.all(all.map((f) => f().catch(() => false)));
   return all.length;
 }
+/** 지금 뒤에서 도는 작업 전부(재시작하면 꺼지는 것 보여 주기) */
+export const bgAll = (): { teamId: string | null; task: BgTask }[] => [...SESSIONS.values()].flatMap((s) => s.tasks().map((task) => ({ teamId: s.teamId, task })));
 export const bgCount = (): number => [...SESSIONS.values()].reduce((n, s) => n + s.tasks().length, 0);
 
 const kvKey = (agentId: string) => `bg:${agentId}`;

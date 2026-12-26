@@ -1,6 +1,7 @@
 /** 서버와 화면이 함께 쓰는 타입. */
 
 import type { OpHoursView } from './opHours.ts';
+import type { RestartBrief } from './restart.ts';
 import type { SplitCfg, SplitView } from './split.ts';
 export type Priority = 'urgent' | 'normal' | 'low';
 /** 언어: 화면은 기기마다(web/src/i18n.ts), AI 답변·알림·서버 글은 settings.lang */
@@ -704,6 +705,8 @@ export interface StateSnapshot {
   version: string;
   /** 새 버전 확인(없으면 아직 확인 기능이 없는 서버) */
   update?: UpdateView;
+  /** 서버 재시작(없으면 이 기능이 없는 옛 서버) */
+  restart?: RestartBrief;
   /** 터미널 그룹·열린 터미널(없으면 터미널 기능이 없는 옛 서버) */
   terminals?: TerminalsView;
   access: 'local' | 'remote';

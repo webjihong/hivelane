@@ -220,6 +220,7 @@ export class TerminalManager {
   /** 살아 있는 터미널 수 */
   aliveCount(): number { return [...this.live.values()].filter((l) => l.view.alive).length; }
   /** 서버가 다시 시작하면 꺼지는 터미널 수(tmux 가 없을 때) — 업데이트 재시작을 미룰 때 본다 */
+  isFragile(id: string): boolean { const l = this.live.get(id); return !!l?.view.alive && !l.tmux; }
   fragileCount(): number { return [...this.live.values()].filter((l) => l.view.alive && !l.tmux).length; }
 
   view(): TerminalsView { return { groups: this.groups(), terminals: this.list(), unavailable: this.loadError, persistent: !!this.tmux, snippets: this.snippets() }; }

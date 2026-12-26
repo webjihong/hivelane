@@ -81,6 +81,8 @@ async function waitHealthy(ms = 30000) {
 function serviceOwner() {
   if (!existsSync(PLIST)) return null;
   const xml = readFileSync(PLIST, 'utf8');
+  // 재시작이 실패해 보관한 판으로 되돌아간 상태도 이 앱의 서비스다(여기서 다시 설치하면 안 뜨는 판으로 돌아간다)
+  if (xml.includes('ELECTRON_RUN_AS_NODE') && xml.includes(esc(join(DATA, 'fallback') + '/'))) return 'app';
   return xml.includes(`<string>${esc(process.execPath)}</string>`) && xml.includes(esc(SERVER)) ? 'app' : 'other';
 }
 function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;'); }

@@ -9,7 +9,7 @@ import { revertCostRecalc } from '../costRecalc.ts';
 import { VERSION } from '../version.ts';
 import { expandFrom, purgeMessages } from '../purge.ts';
 import { logSuper, setSuper, superPlan, superView } from '../teams/superPerm.ts';
-import { HUMAN_READS, needsHuman, worthLogging } from './guard.ts';
+import { HUMAN_READS, isWrite, needsHuman, worthLogging } from './guard.ts';
 import { notHuman, notHumanText, notSession, whyText } from './human.ts';
 import { permitLogs } from '../teams/permits.ts';
 import { argKey } from '../mcp/browserLook.ts';
@@ -27,6 +27,9 @@ import type { PlanUsage } from '../po/usage.ts';
 import type { AccountManager, LoginBy } from '../accounts.ts';
 import type { BackupManager } from '../backup/index.ts';
 import type { UpdateChecker } from '../updates.ts';
+import { BOOT, type RestartManager } from '../restart/index.ts';
+import { restartGate } from '../restart/gate.ts';
+import type { RestartBy } from '../../shared/restart.ts';
 import type { ImageGen } from '../imagegen.ts';
 import { TermError, type TerminalManager } from '../terminals.ts';
 import { readSshConfig } from '../ssh.ts';
@@ -62,7 +65,7 @@ import type { ClaudeAiState, Priority, StateSnapshot, TemplateRole } from '../..
 
 const log = logger('http');
 
-export interface AppDeps { cfg: AppConfig; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; gitClean?: GitCleanWatcher; ollama?: OllamaManager; hours?: OpHours; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; termRun?: import('../termRun.ts').TermRun; imageGen?: ImageGen; mcp?: { reg: McpRegistry; approvals: McpApprovals; browser?: BrowserHub }; /** 사람 화면에서 온 요청인가(시험에서 바꿔 끼움) */ human?: typeof notHuman; /** 이 서버가 띄운 세션의 연결인가(시험에서 바꿔 끼움) */ session?: typeof notSession }
+export interface AppDeps { cfg: AppConfig; restart?: RestartManager; /** 재시작 전 점검의 시험 기동 */ trial?: boolean; store: Store; orch: Orchestrator; engine: Engine; po: PoHub; search: Search; notifier: Notifier; prs?: PrWatcher; repos?: RepoWatcher; scripts?: ScriptRunner; usage?: PlanUsage; gitClean?: GitCleanWatcher; ollama?: OllamaManager; hours?: OpHours; accounts?: AccountManager; backups?: BackupManager; updates?: UpdateChecker; terminals?: TerminalManager; termRun?: import('../termRun.ts').TermRun; imageGen?: ImageGen; mcp?: { reg: McpRegistry; approvals: McpApprovals; browser?: BrowserHub }; /** 사람 화면에서 온 요청인가(시험에서 바꿔 끼움) */ human?: typeof notHuman; /** 이 서버가 띄운 세션의 연결인가(시험에서 바꿔 끼움) */ session?: typeof notSession }
 type Env = { Bindings: HttpBindings; Variables: { access: 'local' | 'remote'; login: string | null } };
 
 /** 지시·답·총괄 대화 한 번에 보낼 수 있는 글자 수(긴 로그·명세 붙여넣기도 되게) · 상시 지시서 */
@@ -135,6 +138,11 @@ export function createApp(d: AppDeps): Hono<Env> {
     else if (worthLogging(c.req.method, c.req.path)) httpLog.info(`변경 ${c.req.method} ${c.req.path} · ${res.status} · ${c.get('access') === 'remote' ? '원격' : '맥'} ${deviceOf(c.req.header('user-agent')) ?? '-'}`);
     return r instanceof Response ? r : undefined;
   });
+  // 막 다시 뜬 서버가 정상 확인을 받기 전: 되돌리면 사라질 변경을 받지 않는다
+  app.use('*', async (c, next) => {
+    if ((restartGate.booting || d.trial) && isWrite(c.req.method)) return c.json({ error: st('서버가 막 다시 시작해 확인하는 중입니다. 잠시 뒤 다시 하세요.'), code: 'booting' }, 503);
+    await next();
+  });
   app.use('*', async (c, next) => (needsHuman(c.req.method, c.req.path) ? humanOnly(c, next) : next()));
   for (const p of HUMAN_READS) app.use(p, humanOnly);
   const gate = async (c: Context<Env>, next: () => Promise<void>): Promise<Response | void> => {
@@ -194,7 +202,7 @@ export function createApp(d: AppDeps): Hono<Env> {
     const pub = store.getSettings();
     const settings = pub.slackWebhook && (await human(c)) ? { ...pub, slackWebhook: null } : pub;
     const snap: StateSnapshot = {
-      api: API_VERSION, version: VERSION, update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings, resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(), roleCatalog: listRoles(store),
+      api: API_VERSION, version: VERSION, restart: d.restart?.brief(), update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings, resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(), roleCatalog: listRoles(store),
       teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id), hours: d.hours?.teamView(t.id) ?? null })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id), activity: po.activityOf(o.id), queue: po.queueOf(o.id), watches: po.watchesOf(o.id), background: po.backgroundOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, mcpApprovals: [...(d.mcp?.approvals.list() ?? []), ...(d.termRun?.list() ?? [])], hoursByOrg: d.hours ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.hours!.view(o.id)])) : undefined, splitByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, splitCfg(store, o.id)])), superByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, superView(store, o.id)])), acctUsage: d.accounts?.usageSnap(store.listOrgs(), snapshotTeams(store.listTeams()).map((t) => ({ id: t.id, account: orch.rolesOf(t.id).find((r) => r.key === 'pm')?.account }))), vapidPublicKey: notifier.vapidPublicKey(), binaries: bins()?.status(),
     };
     return c.json(snap);
@@ -1011,7 +1019,24 @@ export function createApp(d: AppDeps): Hono<Env> {
     log.info(`화면 진단 · ${b.standalone ? '설치 앱' : '브라우저'} · ${b.ua}\n  빌드 ${b.build} · 화면 ${b.vw}px · dpr ${b.dpr} · 기본 글자 ${b.fontPx}px · 문서 ${b.doc} · 본문 ${b.main} · 대화창 ${b.chat}${b.over.length ? `\n  넘침:\n  ${b.over.join('\n  ')}` : ''}`);
     return c.json({ ok: true });
   });
-  app.get('/api/health', (c) => c.json({ ok: true, version: VERSION, build: webBuild(cfg.webDist) }));
+  // 화면과 재시작 감시자가 「새 서버가 떴나」를 본다. boot = 이 프로세스, kept = 되돌린 판이면 그 이름, ready = 팀이 이어서 일하기 시작함
+  app.get('/api/health', (c) => c.json({ ok: true, version: VERSION, build: webBuild(cfg.webDist), boot: BOOT, sha: d.restart?.running.sha ?? null, kept: d.restart?.keptId ?? null, ready: !restartGate.booting, ...(d.trial ? { trial: true } : {}) }));
+
+  /* ---------- 서버 재시작(맥·원격 주인 · 사람 화면에서만 — 공통 관문) ---------- */
+  const rst = () => { if (!d.restart) throw new HttpError(404, 'no restart manager'); return d.restart; };
+  const restartBy = (c: Context<Env>): RestartBy => ({ from: c.get('access') === 'remote' ? 'remote' : 'mac', device: deviceOf(c.req.header('user-agent')), login: c.get('access') === 'remote' ? c.get('login') : null });
+  app.get('/api/restart', (c) => c.json(rst().view()));
+  app.post('/api/restart/check', (c) => { void rst().runCheck(); return c.json(rst().view()); });
+  app.post('/api/restart', async (c) => {
+    const b = await body(c, z.object({ mode: z.enum(['idle', 'now']), hold: z.boolean().optional(), confirm: z.boolean().optional() }));
+    if (b.mode === 'now') {
+      if (!b.confirm) throw new HttpError(400, st('끊길 일을 확인한 뒤 다시 눌러 주세요'));
+      rst().now(restartBy(c));
+    } else rst().reserve(restartBy(c), { hold: b.hold });
+    return c.json(rst().view());
+  });
+  app.post('/api/restart/hold', async (c) => { const b = await body(c, z.object({ on: z.boolean() })); rst().setHold(b.on); return c.json(rst().view()); });
+  app.delete('/api/restart', (c) => { rst().cancel(restartBy(c)); return c.json(rst().view()); });
   /* ---------- 새 버전 ---------- */
   // 이미지 생성(Codex) 설정·사용량
   const img = () => { if (!d.imageGen) throw new HttpError(404, 'no image generator'); return d.imageGen; };

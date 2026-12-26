@@ -169,6 +169,8 @@ export class AccountManager {
     return v;
   }
 
+  /** 로그인하는 중인 계정 이름 */
+  loggingIn(): string[] { return [...this.logins].filter(([, l]) => l.view.phase === 'waiting').map(([id]) => this.get(id)?.name ?? id); }
   private loginStates(): Record<string, LoginState> { return this.deps.store.getKv<Record<string, LoginState>>(LOGIN_STATE, {}); }
   private setLoginState(id: string, s: LoginState): void { this.deps.store.setKv(LOGIN_STATE, { ...this.loginStates(), [id]: s }); }
   private lastLogin(id: string): AcctLoginRecord | null { return this.deps.store.getKv<AcctLoginRecord[]>(LOGIN_LOG, []).find((r) => r.account_id === id) ?? null; }

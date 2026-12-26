@@ -26,5 +26,6 @@
  * 21 = 로그인 풀림 멈춤(acctUsage.blockedAt · pause_kind login)
  * 22 = 사람이 브라우저 창에서 할 일(TeamView.question.browser)
  * 23 = 원격에서 슈퍼 권한 켜기(GET /api/orgs/:id/super)
+ * 24 = 원격 서버 재시작(StateSnapshot.restart · GET /api/restart · pause_kind restart)
  */
-export const API_VERSION = 23;
+export const API_VERSION = 24;

@@ -53,6 +53,9 @@ export class ScriptRunner {
 
   private get db() { return this.store.db; }
 
+  /** 지금 도는 명령 이름(재시작하면 꺼진다) */
+  runningNames(): string[] { return [...this.live.values()].map((v) => this.get(v.scriptId)?.name ?? v.scriptId); }
+
   list(): ScriptView[] {
     const rows = this.db.prepare('SELECT * FROM scripts ORDER BY project_id, sort, created_at').all() as Row[];
     return rows.map((r) => this.view(r));
