@@ -20,6 +20,7 @@ import { addWorktree, collectChanges, wipCount, isGoneWorktreeError, prepareDeps
 import { saveWorktreePatch } from '../projects/archive.ts';
 import { ASKER_SQL, effectiveBlocked, GH_RELEASE_APPROVAL, splitApproval, type AgentRow, type Store, type TeamRow } from '../store.ts';
 import { matchesAny } from '../util.ts';
+import { judgeBash } from '../agents/guard.ts';
 import { nowIso, parseJson, truncate } from '../util.ts';
 import { descendants, listProcs, signalTree } from '../po/resources.ts';
 import { pmPrompt, rolePrompt } from '../agents/prompts.ts';
@@ -73,11 +74,13 @@ interface Live {
   loop: Promise<void> | null;
   pending: string[];
   reported: { status: 'done' | 'failed'; summary: string } | null;
-  asked: { question: string; options: string[]; /** 사람에게 띄울 브라우저 탭 */ page?: WinInfo; auto?: boolean; doneUrl?: string | null; kind?: 'approval' | 'tools'; command?: string; tools?: string[]; reason?: string; /** 팀이 실제로 돈이 드는 명령이라고 알림 */ money?: boolean } | null;
+  asked: { question: string; options: string[]; /** 사람에게 띄울 브라우저 탭 */ page?: WinInfo; auto?: boolean; doneUrl?: string | null; kind?: 'approval' | 'tools'; command?: string; tools?: string[]; reason?: string; /** 팀이 실제로 돈이 드는 명령이라고 알림 */ money?: boolean; /** 작업 폴더 밖 쓰기 — 무엇을 어디에(늘 사람이 답함) */ outside?: string } | null;
   /** 사람이 승인한 명령(한 번 실행하면 소진) */
   approved: Set<string>;
   /** 이 작업 동안 허락된 명령(총괄 승인 범위 「이 작업 동안」) */
   approvedTask: Set<string>;
+  /** 승인이 필요해 막힌 명령 → 이유(실행한 폴더에 따라 달라지므로 승인 요청 때 그대로 쓴다) */
+  needs: Map<string, { why: string; outside?: string }>;
   pausePending: boolean;
   hardPaused: boolean;
   errors: number;
@@ -142,7 +145,7 @@ export class Orchestrator {
 
   private L(teamId: string): Live {
     let l = this.live.get(teamId);
-    if (!l) { l = { handle: null, subHandles: new Set(), loop: null, pending: [], reported: null, asked: null, pausePending: false, hardPaused: false, errors: 0, overlapsSent: new Set(), starting: false, cancelled: false, loginHold: [], approved: new Set(), approvedTask: new Set() }; this.live.set(teamId, l); }
+    if (!l) { l = { handle: null, subHandles: new Set(), loop: null, pending: [], reported: null, asked: null, pausePending: false, hardPaused: false, errors: 0, overlapsSent: new Set(), starting: false, cancelled: false, loginHold: [], approved: new Set(), approvedTask: new Set(), needs: new Map() }; this.live.set(teamId, l); }
     return l;
   }
   isRunning(teamId: string): boolean { const l = this.live.get(teamId); return !!(l?.loop || l?.starting); }
@@ -483,6 +486,10 @@ export class Orchestrator {
   private envFor(team: TeamRow, project: Project | null): { envMine: boolean; userMcp?: boolean; blocked: string[]; approval?: TurnSpec['approval']; extraWritable: string[]; note: string; superRelaxed?: TurnSpec['superRelaxed'] } {
     const base = [...effectiveBlocked(project), ...(project?.deps_strategy === 'symlink' ? DEPS_MUTATE : [])];
     const l = this.L(team.id);
+    const taken = {
+      take: (cmd: string) => l.approved.delete(cmd) || l.approvedTask.has(cmd),
+      denied: (cmd: string, v: { why: string; outside?: string }) => { l.needs.delete(cmd); l.needs.set(cmd, v); if (l.needs.size > 50) l.needs.delete(l.needs.keys().next().value!); },
+    };
     // 슈퍼 권한: 돈이 오가는 일만 사람 승인, 나머지 막을·승인 명령은 그대로 실행(안전 하위 옵션 패턴만 계속 막음) · 자동 허용은 기록
     const sup = superOf(this.deps.store, team.org_id);
     if (sup) {
@@ -491,18 +498,18 @@ export class Orchestrator {
       const memories = mine ? (project ? project.memory_paths : this.deps.store.listProjects().flatMap((p) => p.memory_paths)) : [];
       return {
         envMine: mine, userMcp: mine && !!this.deps.store.getOrg(org)?.user_mcp, blocked: superBlocked(sup, [...(project?.protected_branches ?? []), project?.base_ref ?? '']), extraWritable: memories,
-        approval: { patterns: [], judge: (cmd) => { const h = moneyCommand(cmd); return h && moneyWhy(h); }, take: (cmd) => l.approved.delete(cmd) || l.approvedTask.has(cmd) },
+        approval: { patterns: [], judge: (cmd) => { const h = moneyCommand(cmd); return h && moneyWhy(h); }, ...taken },
         superRelaxed: { patterns: base, log: (cmd) => logSuper(this.deps.store, org, team.id, 'command', cmd) },
-        note: `\n\n## 슈퍼 권한(이 조직 · ${sup.until ? `${sup.until.slice(0, 16).replace('T', ' ')} UTC 까지` : '계속'})\n- 돈이 오가는 일(결제·구매·구독·송금·환불·결제 수단·유료 플랜·광고비)만 mcp__hivelane__request_approval 로 사람 승인을 받는다. node x.js·npm run x 처럼 플랫폼이 내용을 알 수 없는 실행은 자동으로 막히지 않으니, 실제로 돈이 나가는 스크립트면 실행 전에 money: true 로 직접 요청한다. 그 밖의 명령·push·릴리스·배포는 묻지 않고 실행된다(모두 기록된다).${sup.safeDestructive ? '\n- 그래도 강제·삭제 push, 보호 브랜치 push, 루트·홈 rm -rf, DB drop/truncate 는 막힌다.' : ''}${sup.safeSecrets ? '\n- 비밀값·토큰을 밖으로 보내는 명령은 막힌다.' : ''}\n- 임시 권한(request_tools)은 바로 받는다. 위험한 일은 스스로 한 번 더 확인하고 한다.`,
+        note: `\n\n## 슈퍼 권한(이 조직 · ${sup.until ? `${sup.until.slice(0, 16).replace('T', ' ')} UTC 까지` : '계속'})\n- 돈이 오가는 일(결제·구매·구독·송금·환불·결제 수단·유료 플랜·광고비)만 mcp__hivelane__request_approval 로 사람 승인을 받는다. node x.js·npm run x 처럼 플랫폼이 내용을 알 수 없는 실행은 자동으로 막히지 않으니, 실제로 돈이 나가는 스크립트면 실행 전에 money: true 로 직접 요청한다. 작업 폴더 밖에 쓰는 명령도 같은 방법으로 승인을 받는다. 그 밖의 명령·push·릴리스·배포는 묻지 않고 실행된다(모두 기록된다).${sup.safeDestructive ? '\n- 그래도 강제·삭제 push, 보호 브랜치 push, 루트·홈 rm -rf, DB drop/truncate 는 막힌다.' : ''}${sup.safeSecrets ? '\n- 비밀값·토큰을 밖으로 보내는 명령은 막힌다.' : ''}\n- 임시 권한(request_tools)은 바로 받는다. 위험한 일은 스스로 한 번 더 확인하고 한다.`,
       };
     }
     if (team.env_mode !== 'mine') {
       // 격리 팀: 운영 DB·배포는 그대로 막고, GitHub 릴리스(만들기·올리기·고치기)만 사람 승인 1회 뒤 실행
       const release = base.filter((p) => p === GH_RELEASE_APPROVAL);
-      if (!release.length) return { envMine: false, blocked: base, extraWritable: [], note: '' };
+      if (!release.length) return { envMine: false, blocked: base, extraWritable: [], approval: { patterns: [], ...taken }, note: '' };
       return {
         envMine: false, blocked: base.filter((p) => p !== GH_RELEASE_APPROVAL), extraWritable: [],
-        approval: { patterns: release, take: (cmd) => l.approved.delete(cmd) || l.approvedTask.has(cmd) },
+        approval: { patterns: release, ...taken },
         note: '\n\n## GitHub 릴리스\n- `gh release create|upload|edit` 는 mcp__hivelane__request_approval 로 사람 승인을 받은 뒤 같은 명령을 그대로 한 번 실행한다. `gh release delete` 등 막힌 명령은 승인해도 실행되지 않는다(사람이 직접 실행).',
       };
     }
@@ -512,7 +519,7 @@ export class Orchestrator {
     const userMcp = !!this.deps.store.getOrg(team.org_id ?? 'o-default')?.user_mcp;
     return {
       envMine: true, userMcp, blocked: hard, extraWritable: memories,
-      approval: { patterns: approval, take: (cmd) => l.approved.delete(cmd) || l.approvedTask.has(cmd) },
+      approval: { patterns: approval, ...taken },
       note: `\n\n## 작업 환경: 사용자의 Claude Code 와 동일\n- 사용자 전역 설정·플러그인·스킬${userMcp ? '·MCP 도구' : ''}를 쓸 수 있다${userMcp ? '' : '(사용자 MCP 서버는 조직 설정에서 허용하지 않아 꺼져 있다)'}. 프로젝트 메모리 폴더(${memories.join(', ') || '없음'})에 기억을 쓸 수 있다.\n- 운영 DB·배포·인프라 명령(${approval.join(' · ') || '없음'})은 mcp__hivelane__request_approval 로 사람 승인을 받은 뒤에만 실행된다. 승인 없이 실행하면 거부된다.\n- 외부 서비스(슬랙·노션·GitHub 등)에 글을 쓰거나 보내는 일은 사용자가 시켰을 때만 한다.`,
     };
   }
@@ -748,7 +755,7 @@ export class Orchestrator {
         // 슈퍼 권한일 때 승인으로 오는 돈이 오가는 일 → 늘 사람 · 그 밖은 하드 차단 판정(비밀값·운영·되돌리기 어려운 일은 사람)
         const superOn = !!superOf(store, after.org_id);
         const hit = superOn && a.kind === 'approval' ? moneyCommand(a.command ?? '') : null;
-        const hard = a.money ? '하드 차단: 돈이 오가는 일(팀이 실제로 돈이 드는 명령이라고 알림)' : hit ? `하드 차단: 돈이 오가는 일(${moneyWhy(hit)})` : a.kind && permitsOn ? await this.permitHard(after, a.kind, a.command, a.tools) : null;
+        const hard = a.money ? '하드 차단: 돈이 오가는 일(팀이 실제로 돈이 드는 명령이라고 알림)' : a.outside ? `하드 차단: 작업 폴더 밖에 쓰기 — ${a.outside}` : hit ? `하드 차단: 돈이 오가는 일(${moneyWhy(hit)})` : a.kind && permitsOn ? await this.permitHard(after, a.kind, a.command, a.tools) : null;
         const poReview = !!a.kind && !hard && permitsOn;
         // 사람에게 가는 이유(총괄 도구·사건에 그대로 보인다)
         const block = !a.kind || poReview ? null : hard ? { code: 'hard', detail: hard } : { code: 'off', detail: '옵션 꺼짐(조직 설정 「총괄이 권한 요청 판단」)' };
@@ -953,11 +960,13 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
         // 승인해도 실행할 수 없는(하드 차단) 명령은 묻지 않는다 — 사람이 직접 실행하도록 안내
         const team = store.getTeam(teamId);
         const env = team ? this.envFor(team, store.getProject(team.project_id)) : null;
-        const hard = env ? matchesAny(cmd, env.blocked) : null;
-        if (hard) return `이 명령은 막힌 명령이라 승인해도 실행되지 않는다(패턴: ${hard}). 승인을 묻지 말고, 사람이 직접 실행해야 한다고 명령 전체와 함께 report/ask_human 으로 알려라:\n${cmd}`;
-        if (env && !money && !matchesAny(cmd, env.approval?.patterns ?? []) && !env.approval?.judge?.(cmd)) return '이 명령은 승인 없이 실행할 수 있다(승인 대상이 아님). 그대로 실행해라.';
+        const v = env ? judgeBash(cmd, team!.worktree_path ?? this.deps.cfg.home, { writableRoots: [team!.worktree_path ?? this.deps.cfg.home, ...env.extraWritable], blocked: env.blocked, approval: env.approval }) : null;
+        if (v?.do === 'block') return `이 명령은 막힌 명령이라 승인해도 실행되지 않는다(패턴: ${matchesAny(cmd, env!.blocked)}). 승인을 묻지 말고, 사람이 직접 실행해야 한다고 명령 전체와 함께 report/ask_human 으로 알려라:\n${cmd}`;
+        // 실행 판정과 같은 함수 + 방금 실제로 막힌 기록(cd 로 옮긴 폴더에서 막혔을 수 있다)
+        const need = v?.do === 'ask' ? v : l.needs.get(cmd);
+        if (env && !money && !need) return '이 명령은 승인 없이 실행할 수 있다(승인 대상이 아님). 그대로 실행해라.';
         const repo = cmd.match(/--repo[=\s]+(\S+)/)?.[1] ?? store.getProject(team?.project_id)?.name ?? '-';
-        l.asked = { question: st('이 명령을 실행해도 될까요?\n\n`{command}`\n\n대상 저장소: {repo}\n이유: {reason}\n\n승인은 이 명령 그대로 1번에만 유효합니다.', { command: cmd, repo, reason }), options: [st('승인'), st('거절')], kind: 'approval', command: cmd, reason, ...(money ? { money } : {}) };
+        l.asked = { question: st('이 명령을 실행해도 될까요?\n\n`{command}`\n\n대상 저장소: {repo}\n이유: {reason}\n\n승인은 이 명령 그대로 1번에만 유효합니다.', { command: cmd, repo, reason }), options: [st('승인'), st('거절')], kind: 'approval', command: cmd, reason, ...(money ? { money } : {}), ...(need?.outside ? { outside: need.outside } : {}) };
         return '승인을 요청했다. 지금 턴을 끝내라. 승인되면 다음 메시지로 알려 주니 같은 명령을 그대로(한 글자도 바꾸지 말고) 한 번 실행해라.';
       },
       requestTools: (tools, reason) => {

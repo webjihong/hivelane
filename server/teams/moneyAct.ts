@@ -7,156 +7,11 @@
  * 한계: `node x.js`·`npm run x`·`make x` 처럼 내용을 알 수 없는 실행은 이름으로 판정하지 않는다(통과) — 실제로 돈이 드는지는
  *   실행하는 쪽이 안다. 그래서 팀·총괄이 스스로 알리는 인자(request_approval·terminal_run 의 money)를 둔다.
  */
+import { base, parse, said, SHELLS, type Cmd, type Ctx } from '../agents/shell.ts';
+
 export interface MoneyHit { /** 걸린 부분(카드에 보임 · 비밀값 없이) */ part: string; why: string }
 
 const cut = (s: string, n = 80): string => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };
-
-/* ---------- 셸 해석 ---------- */
-interface Cmd { words: string[]; /** 표준 입력으로 들어가는 글(heredoc · <<<) */ stdin: string | null; /** 출력이 가는 파일 */ out: string | null; /** 파이프로 앞에 붙은 명령 */ from: Cmd | null }
-interface Ctx { vars: Map<string, string>; files: Map<string, string>; depth: number }
-
-const KEYWORD = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time']);
-
-/** 닫는 괄호까지(따옴표·중첩 고려). from 은 여는 괄호 다음 */
-function closeParen(s: string, from: number): number {
-  let d = 1; let q = '';
-  for (let i = from; i < s.length; i++) {
-    const c = s[i]!;
-    if (c === '\\' && q !== "'") { i++; continue; }
-    if (q) { if (c === q) q = ''; continue; }
-    if (c === "'" || c === '"') q = c;
-    else if (c === '(') d++;
-    else if (c === ')' && --d === 0) return i;
-  }
-  return -1;
-}
-
-/** 셸 글을 단순 명령들로. 치환 안의 명령도 함께. 해석하지 못하면 null */
-function parse(src: string, ctx: Ctx): Cmd[] | null {
-  const s = src.replace(/\\\r?\n/g, ' ');
-  const out: Cmd[] = [];
-  let cur: Cmd = { words: [], stdin: null, out: null, from: null };
-  let w = ''; let has = false; let bad = false;
-  let redir: '' | 'out' | 'in' | 'here' | 'str' = '';
-  const heres: { cmd: Cmd; tag: string; raw: boolean }[] = [];
-  let quoted = false; // 지금 낱말에 따옴표가 있었나(<<'EOF' 는 본문을 그대로)
-
-  const endWord = () => {
-    if (!has) return;
-    const v = w; const raw = quoted; w = ''; has = false; quoted = false;
-    if (redir) {
-      if (redir === 'out') cur.out = v; else if (redir === 'str') cur.stdin = v; else if (redir === 'here') heres.push({ cmd: cur, tag: v, raw });
-      redir = ''; return;
-    }
-    if (!cur.words.length) {
-      if (KEYWORD.has(v)) return;
-      const a = v.match(/^([A-Za-z_]\w*)\+?=([\s\S]*)$/);
-      if (a) { ctx.vars.set(a[1]!, a[2]!); return; }
-    }
-    cur.words.push(v);
-  };
-  const endCmd = (pipe = false) => {
-    endWord(); redir = '';
-    const c = cur;
-    if (c.words.length) {
-      // 변수 기록: export A=b · for v in a b c
-      if (/^(export|declare|local|readonly|typeset)$/.test(c.words[0]!)) for (const x of c.words.slice(1)) { const a = x.match(/^([A-Za-z_]\w*)=([\s\S]*)$/); if (a) ctx.vars.set(a[1]!, a[2]!); }
-      if (c.words[0] === 'for' && c.words[2] === 'in') ctx.vars.set(c.words[1]!, c.words.slice(3).join(' '));
-      out.push(c);
-    }
-    cur = { words: [], stdin: null, out: null, from: pipe && c.words.length ? c : null };
-  };
-  /** 치환 안의 명령을 따로 판정 대상에 넣고, 글자만 내는 echo·printf 면 그 글로 바꾼다 */
-  const sub = (inner: string): string => {
-    const r = ctx.depth > 6 ? null : parse(inner, { ...ctx, depth: ctx.depth + 1 });
-    if (!r) { bad = true; return '$()'; }
-    out.push(...r);
-    return r.length === 1 && !r[0]!.from ? said(r[0]!) ?? '$()' : '$()';
-  };
-  const variable = (i: number, quoted: boolean): number => {
-    const m = s.slice(i).match(/^\$(?:\{([A-Za-z_]\w*)(?:\[[@*\d]+\])?(?::?[-=]([^{}]*))?\}|([A-Za-z_]\w*))/);
-    if (!m) { w += '$'; has = true; return i; }
-    const v = ctx.vars.get(m[1] ?? m[3]!) ?? m[2];
-    if (v === undefined) { w += m[0]; has = true; } else if (quoted) { w += v; has = true; } else {
-      const ps = v.split(/\s+/);
-      ps.forEach((p, n) => { if (n) endWord(); if (p) { w += p; has = true; } });
-    }
-    return i + m[0].length - 1;
-  };
-
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i]!;
-    if (c === "'") { const e = s.indexOf("'", i + 1); if (e < 0) return null; w += s.slice(i + 1, e); has = quoted = true; i = e; continue; }
-    if (c === '$' && s[i + 1] === "'") {
-      let e = i + 2; while (e < s.length && s[e] !== "'") e += s[e] === '\\' ? 2 : 1;
-      if (e >= s.length) return null;
-      w += s.slice(i + 2, e).replace(/\\x([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16))).replace(/\\n/g, '\n').replace(/\\(.)/g, '$1'); has = true; i = e; continue;
-    }
-    if (c === '"') {
-      has = quoted = true; i++;
-      for (; i < s.length && s[i] !== '"'; i++) {
-        if (s[i] === '\\') { const n = s[++i] ?? ''; w += /["\\$`]/.test(n) ? n : `\\${n}`; } else if (s[i] === '$' && s[i + 1] === '(') { const e = closeParen(s, i + 2); if (e < 0) return null; w += s[i + 2] === '(' ? '0' : sub(s.slice(i + 2, e)); i = e; } else if (s[i] === '`') { const e = s.indexOf('`', i + 1); if (e < 0) return null; w += sub(s.slice(i + 1, e)); i = e; } else if (s[i] === '$') i = variable(i, true);
-        else w += s[i];
-      }
-      if (i >= s.length) return null;
-      continue;
-    }
-    if (c === '\\') { w += s[++i] ?? ''; has = true; continue; }
-    if (c === '`') { const e = s.indexOf('`', i + 1); if (e < 0) return null; w += sub(s.slice(i + 1, e)); has = true; i = e; continue; }
-    if ((c === '$' || c === '<' || c === '>') && s[i + 1] === '(') {
-      const e = closeParen(s, i + 2); if (e < 0) return null;
-      const v = c === '$' && s[i + 2] === '(' ? '0' : sub(s.slice(i + 2, e));
-      // 따옴표 없는 치환은 낱말로 나뉜다
-      v.split(/\s+/).forEach((p, n) => { if (n) endWord(); if (p) { w += p; has = true; } });
-      i = e; continue;
-    }
-    if (c === '$') { i = variable(i, false); continue; }
-    if (c === '#' && !has) { while (i < s.length && s[i] !== '\n') i++; i--; continue; }
-    if (c === '\n') {
-      endCmd();
-      while (heres.length) { // heredoc 본문
-        const h = heres.shift()!;
-        const lines = s.slice(i + 1).split('\n');
-        const n = lines.findIndex((l) => l.trim() === h.tag);
-        const text = lines.slice(0, n < 0 ? undefined : n).join('\n');
-        h.cmd.stdin = text;
-        // 따옴표 없는 <<EOF 는 본문의 $( ) · ` ` 를 실행한다
-        if (!h.raw) for (let k = 0; k < text.length; k++) {
-          if (text[k] === '\\') { k++; continue; }
-          if (text[k] === '$' && text[k + 1] === '(' && text[k + 2] !== '(') { const e = closeParen(text, k + 2); if (e > 0) { sub(text.slice(k + 2, e)); k = e; } } else if (text[k] === '`') { const e = text.indexOf('`', k + 1); if (e > 0) { sub(text.slice(k + 1, e)); k = e; } }
-        }
-        i += n < 0 ? s.length : lines.slice(0, n + 1).join('\n').length + 1;
-      }
-      // heredoc 끝줄 뒤에서 이어 간다(다음 명령 시작)
-      continue;
-    }
-    if (/\s/.test(c)) { endWord(); continue; }
-    if (c === '&' && s[i + 1] === '>') { endWord(); redir = 'out'; i += s[i + 2] === '>' ? 2 : 1; continue; }
-    if (c === '|' || c === ';' || c === '&') {
-      if (s[i + 1] === c || (c === '|' && s[i + 1] === '&')) { const pipe = c === '|' && s[i + 1] === '&'; i++; endCmd(pipe); } else endCmd(c === '|');
-      continue;
-    }
-    if (c === '(' || c === ')') { endCmd(); continue; }
-    if (c === '>' || c === '<') {
-      if (/^\d$/.test(w)) { w = ''; has = false; } else endWord();
-      if (c === '<' && s.startsWith('<<<', i)) { redir = 'str'; i += 2; } else if (c === '<' && s[i + 1] === '<') { redir = 'here'; i += s[i + 2] === '-' ? 2 : 1; } else if (s[i + 1] === '&') { i++; while (/[\d-]/.test(s[i + 1] ?? '')) i++; } else { redir = c === '>' ? 'out' : 'in'; if (/[>|]/.test(s[i + 1] ?? '')) i++; }
-      continue;
-    }
-    w += c; has = true;
-  }
-  endCmd();
-  return bad ? null : out;
-}
-
-const base = (w: string): string => w.replace(/^.*\//, '').toLowerCase();
-/** echo·printf·cat <<X 가 내보내는 글(모르면 null) */
-function said(c: Cmd): string | null {
-  const b = base(c.words[0] ?? '');
-  if (b === 'echo') return c.words.slice(1).filter((x, i) => i > 0 || !/^-[neE]+$/.test(x)).join(' ');
-  if (b === 'printf') { const [f = '', ...r] = c.words.slice(1); let i = 0; return f.replace(/%s/g, () => r[i++] ?? '').replace(/\\n/g, '\n'); }
-  if ((b === 'cat' || b === 'tee') && c.stdin !== null) return c.stdin;
-  return null;
-}
 
 /* ---------- 돈 행동의 말 ---------- */
 /** 결제·광고비가 나가는 서비스의 API 주소 */
@@ -202,7 +57,6 @@ function moneyUrl(raw: string, body = ''): string | null {
 }
 
 /* ---------- 명령 하나 ---------- */
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish']);
 const HTTP = new Set(['curl', 'wget', 'http', 'https', 'xh', 'xhs', 'httpie', 'curlie']);
 /** 앞에 붙어 뒤의 명령을 실행하는 것 */
 const WRAP = new Set(['env', 'sudo', 'doas', 'command', 'builtin', 'exec', 'nohup', 'time', 'timeout', 'gtimeout', 'nice', 'caffeinate', 'stdbuf', 'setsid', 'xargs', 'watch', 'parallel', 'npx', 'bunx', 'pnpx', 'uvx', 'pipx', 'docker', 'podman', 'docker-compose', 'kubectl', 'find', 'fd', 'ssh', 'script', 'arch', 'op', 'doppler', 'dotenv', 'aws-vault', 'npm', 'pnpm', 'yarn', 'bun']);

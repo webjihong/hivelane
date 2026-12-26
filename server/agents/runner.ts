@@ -7,7 +7,7 @@ import {
 import { logger } from '../log.ts';
 import type { AgentRow, Store, TeamRow } from '../store.ts';
 import { matchesAny, truncate } from '../util.ts';
-import { checkBash, checkWritePath, describeTool, isHeavy, writeTarget, WRITE_TOOLS } from './guard.ts';
+import { checkWritePath, judgeBash, describeTool, isHeavy, writeTarget, WRITE_TOOLS } from './guard.ts';
 import type { HeavySlots } from '../po/slots.ts';
 import type { Priority, Provider, ToolPreset } from '../../shared/types.ts';
 import { setPhase } from './phase.ts';
@@ -95,7 +95,7 @@ export interface TurnSpec {
   /** 조직이 claude.ai 계정 연결 「claude-artifacts」를 켬(맥의 claude 실행 파일 · CLAUDE_CODE_ARTIFACT=1) */
   claudeArtifacts?: boolean;
   /** 사람 승인 뒤에만 실행하는 명령 패턴과 승인된 명령 확인(한 번 쓰면 소진) */
-  approval?: { patterns: string[]; /** 글 규칙이 아닌 판정(돈이 오가는 행동) — 걸린 이유 또는 null */ judge?(command: string): string | null; take(command: string): boolean };
+  approval?: { patterns: string[]; /** 글 규칙이 아닌 판정(돈이 오가는 행동) — 걸린 이유 또는 null */ judge?(command: string): string | null; take(command: string): boolean; /** 승인이 필요해 막은 명령을 알린다(그 명령의 승인 요청이 그대로 접수되게) */ denied?(command: string, v: { why: string; outside?: string }): void };
   /** 나누기 정책: 팀원(role · 메인은 null)이 그 파일을 쓰거나 git 을 써도 되는지 — 안 되면 이유 */
   laneGuard?: (role: string | null, path: string | null, command?: string) => string | null;
   resume?: string | null;
@@ -331,17 +331,17 @@ export class AgentRunner {
         if (lane) return deny(lane);
       }
       let extra: string | null = null;
+      let approved = false;
       if (tool === 'Bash') {
         const cmd = String((input.tool_input as { command?: unknown })?.command ?? '');
-        const r = checkBash(cmd, input.cwd || spec.cwd, writable, spec.blockedPatterns ?? []);
-        if (r) return deny(r);
+        const v = judgeBash(cmd, input.cwd || spec.cwd, { writableRoots: writable, blocked: spec.blockedPatterns ?? [], approval: spec.approval });
+        if (v.do === 'block') return deny(v.reason);
         const lane = spec.laneGuard?.((input as { agent_type?: string }).agent_type ?? null, null, cmd);
         if (lane) return deny(lane);
         if (spec.superRelaxed && matchesAny(cmd, spec.superRelaxed.patterns)) spec.superRelaxed.log(cmd);
-        const pat = spec.approval?.patterns.find((p) => { try { return new RegExp(p).test(cmd); } catch { return false; } });
-        const needs = pat ? `패턴: ${pat}` : spec.approval?.judge?.(cmd) ?? null;
-        if (needs) {
-          if (!spec.approval!.take(cmd.trim())) return deny(`사람 승인이 필요한 명령입니다(${needs}). mcp__hivelane__request_approval(command=이 명령 그대로, reason=이유) 로 승인을 요청하고 턴을 끝내라. 승인되면 같은 명령을 그대로 다시 실행한다.`);
+        if (v.do === 'ask') {
+          if (!spec.approval?.take(cmd.trim())) { spec.approval?.denied?.(cmd.trim(), v); return deny(v.reason); }
+          approved = true;
           store.addAgentEvent({ agent_id: owner, team_id: teamId, kind: 'note', name: 'Bash', body: st('사람 승인된 명령 실행: {cmd}', { cmd: truncate(cmd, 200) }) });
         }
         if (isHeavy(cmd, spec.heavyPatterns ?? [])) {
@@ -369,7 +369,8 @@ export class AgentRunner {
       const inj = (input as { agent_type?: string }).agent_type ? null : spec.injectContext?.();
       if (inj) extra = inj;
       // 내 환경 모드: 가드를 통과한 도구는 권한 목록과 상관없이 허용(사용자 MCP·플러그인 도구 포함)
-      if (spec.envMine) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', ...(extra ? { additionalContext: extra } : {}) } };
+      // 사람이 승인한 명령도(폴더 밖 쓰기는 Claude Code 자체 확인이 다시 막을 수 있다)
+      if (spec.envMine || approved) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', ...(extra ? { additionalContext: extra } : {}) } };
       // 읽기만 하는 도구·명령(가드 통과)은 명시적으로 허용한다 — 백그라운드 작업 알림으로 시작된 차례에서 Claude Code 가
       // 허용 목록의 읽기까지 거절하던 것(「The user doesn't want to take this action right now」) 대응. 쓰기·운영 명령은 그대로
       if ((spec.allowedTools.includes(tool) || tool.startsWith('mcp__hivelane__') || Object.values(spec.subagents ?? {}).some((d) => d.tools?.includes(tool))) && isReadCall(tool, input.tool_input)) {

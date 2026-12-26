@@ -84,7 +84,7 @@ export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: stri
       browser: z.boolean().optional().describe('사람이 이 조직 브라우저 창에서 직접 해야 하는 일(로그인·2단계 인증·캡차)일 때만 true. 지금 보던 탭이 맥에 뜬다. 결정·승인 질문에는 쓰지 않는다'),
       done_url: z.string().url().max(2000).optional().describe('browser: true 일 때, 끝나면 닿는 주소(예: https://admin.example.com/home). 닿으면 답을 기다리지 않고 이어서 한다. 확실할 때만'),
     }, async (a) => text(await impl.askHuman(a.question, a.options, a.browser ? { doneUrl: a.done_url } : undefined))),
-    ...(opts.approval ? [T('request_approval', '운영 DB·배포·인프라처럼 사람 승인이 필요한 명령을 요청한다. 호출한 뒤 바로 턴을 끝내라. 승인되면 같은 명령을 그대로 실행한다.', {
+    ...(opts.approval ? [T('request_approval', '운영 DB·배포·인프라·작업 폴더 밖 쓰기처럼 사람 승인이 필요한 명령을 요청한다. 호출한 뒤 바로 턴을 끝내라. 승인되면 같은 명령을 그대로 실행한다.', {
       command: z.string().min(2).describe('실행할 명령 그대로(한 글자도 바꾸지 않는다)'), reason: z.string().min(3).describe('왜 필요한지, 무엇이 바뀌는지, 되돌리는 방법'),
       money: z.boolean().optional().describe('이 명령이 실제로 돈을 나가게 하면(결제·구매·환불·유료 플랜·광고비) true. 스크립트처럼 겉으로 알 수 없는 실행도 사람에게 간다. 시험용·읽기면 쓰지 않는다'),
     }, async (a) => text(impl.requestApproval(a.command, a.reason, a.money)))] : []),

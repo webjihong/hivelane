@@ -233,7 +233,7 @@ Switching only happens between Claude accounts, or between Codex accounts. Creat
 
 ## 9. Safety rails
 
-- Teams can't write outside their own worktree (guards on write tools and shell redirection).
+- Teams can't write outside their own worktree (temporary folders are allowed). For shell commands, only real write targets count: redirections, and the target paths of commands such as `cp`, `mv`, `tee` and `sed -i`. If a team really needs it, it asks for approval, and once a person approves, that one command runs once. Files that a `node` or `python` script opens by itself can't be seen by this check.
 - By default, commits, pushes, reset, rebase, worktree operations, production DB/deploy commands and sudo are blocked (adjustable per project). **Merging is done by a human.**
 - You can set a cost cap per task; when it's exceeded, a human is asked.
 - Remote access is allowed only for the owner account. Settings can only be changed on the Mac, except AI account login, choice and switching order, and turning super permission on or off.
