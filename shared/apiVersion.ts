@@ -27,5 +27,6 @@
  * 22 = 사람이 브라우저 창에서 할 일(TeamView.question.browser)
  * 23 = 원격에서 슈퍼 권한 켜기(GET /api/orgs/:id/super)
  * 24 = 원격 서버 재시작(StateSnapshot.restart · GET /api/restart · pause_kind restart)
+ * 25 = 배운 것 수를 조직마다(StateSnapshot.knowledge · 전체 합 knowledgeCount 없앰)
  */
-export const API_VERSION = 24;
+export const API_VERSION = 25;

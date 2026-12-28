@@ -95,6 +95,9 @@ function OrgTabs({ tabs, cur, onPick }: { tabs: { id: string; name: string; colo
   );
 }
 
+/** 탭 하나의 줄(탭의 수도 이 줄 수) — 'common' = 공통 */
+export const knowledgeIn = (rows: KnowledgeView[], tab: string): KnowledgeView[] => rows.filter((k) => (k.org_id ?? 'common') === tab);
+
 export function KnowledgeDrawer({ onClose }: { onClose: () => void }) {
   const [rows, setRows] = useState<KnowledgeView[] | null>(null);
   const snap = useBox(snapshot);
@@ -102,14 +105,14 @@ export function KnowledgeDrawer({ onClose }: { onClose: () => void }) {
   // 기본 탭: 지금 보고 있는 조직(전체 보기면 공통)
   const [tab, setTab] = useState<string>(() => (route.get().name === 'orgs' ? 'common' : currentOrg.get()));
   const load = async () => { const r = await act(() => api<KnowledgeView[]>('/api/knowledge')); if (r) setRows(r); };
-  useEffect(() => { void load(); }, []);
+  // 총괄이 배우거나 잊었을 때·다른 화면에서 옮기거나 지웠을 때도 열어 둔 목록을 다시 받는다
+  useEffect(() => { void load(); }, [snap?.knowledge?.rev]);
   useEffect(() => { const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; addEventListener('keydown', h); return () => removeEventListener('keydown', h); }, [onClose]);
   const multi = orgs.length > 1;
-  const tabOf = (k: KnowledgeView) => k.org_id ?? 'common';
-  const shown = !rows ? [] : multi ? rows.filter((k) => tabOf(k) === tab) : rows;
+  const shown = !rows ? [] : multi ? knowledgeIn(rows, tab) : rows;
   const skills = shown.filter((k) => k.kind === 'skill');
   const notes = shown.filter((k) => k.kind === 'note');
-  const tabs = [{ id: 'common', name: t('공통'), color: null, n: rows?.filter((k) => !k.org_id).length ?? 0 }, ...orgs.map((o) => ({ id: o.id, name: o.name, color: o.color, n: rows?.filter((k) => k.org_id === o.id).length ?? 0 }))];
+  const tabs = [{ id: 'common', name: t('공통'), color: null, n: knowledgeIn(rows ?? [], 'common').length }, ...orgs.map((o) => ({ id: o.id, name: o.name, color: o.color, n: knowledgeIn(rows ?? [], o.id).length }))];
   const list = (
     <>
       {multi && tab === 'common' && <div className="muted small kn-common-note">{t('모든 조직 총괄이 읽음, 총괄은 고치지 못함')}</div>}

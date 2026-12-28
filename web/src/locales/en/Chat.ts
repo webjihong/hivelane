@@ -45,6 +45,8 @@ export default {
   '대기 · 지시하면 깨어남': 'Idle · wakes on instruction',
   '팀 구성·진행 확인·맥 진단': 'Team setup · progress · Mac diagnostics',
   '배운 것 {n}': 'Learned {n}',
+  '배운 것': 'Learned',
+  '공통 {n}': 'Shared {n}',
   '총괄에게 할 일을 지시하거나 진행 상황을 물어보세요. 총괄이 팀 구성을 제안하면 여기서 승인합니다.': 'Give the Lead a task or ask about progress. When the Lead proposes a team, approve it here.',
   '생각 중': 'Thinking',
   '총괄에게 지시하거나 질문하기': 'Instruct or ask the Lead',

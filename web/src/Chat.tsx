@@ -17,7 +17,7 @@ import { NewBelow, useStickToBottom } from './stick.tsx';
 import { t } from './i18n.ts';
 import { ActivitySummary, ThinkingCard } from './TurnActivity.tsx';
 import { Safe } from './Safe.tsx';
-import { apiAtLeast, normActivity } from './compat.ts';
+import { apiAtLeast, knowledgeOf, normActivity } from './compat.ts';
 import { queueBadge } from './QueueBar.tsx';
 import { dockStyle, PoDock } from './Dock.tsx';
 import { assembleFrom, checkRoles, compositionLabel, defaultPicks, picksOf, WORK_TYPE_LABEL, WORK_TYPES, type WorkType } from '../../shared/roles.ts';
@@ -223,6 +223,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
   };
   const sendText = async (v: string, mode?: SendMode) => { const r = await act(() => api('/api/chat', 'POST', { text: v, ...(mode ? { mode } : {}) })); sb.stickNow(); return r !== undefined; };
   const queue = snap.poByOrg?.[org]?.queue;
+  const learned = knowledgeOf(snap, org);
 
   return (
     <QuoteKey.Provider value={poDraftKey(org)}>
@@ -232,7 +233,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
         <a href="#list" className="tc-back" aria-label={t('채널 목록')}>←</a>
         <span className={`sdot ${snap.poBusy ? 'run' : 'idle'}`} />
         <div className="tc-title"><h1>{t('총괄')}</h1><div className="tc-sub">{snap.poBusy ? (normActivity(snap.poByOrg?.[org]?.activity)?.progress?.doing ?? t('생각 중…')) : t('대기 · 지시하면 깨어남')} · {t('팀 구성·진행 확인·맥 진단')}</div></div>
-        <button className="btn kn-btn" type="button" onClick={() => setKn(true)}>{t('배운 것 {n}', { n: snap.knowledgeCount })}</button>
+        <button className="btn kn-btn" type="button" onClick={() => setKn(true)}>{learned ? t('배운 것 {n}', { n: learned.n }) : t('배운 것')}{!!learned?.common && <span className="muted"> · {t('공통 {n}', { n: learned.common })}</span>}</button>
       </div>
       <ProgressStrip teams={snap.teams} />
       <ApprovalBatch list={(snap.mcpApprovals ?? []).filter((a) => a.who === 'po' && a.org_id === org)} />

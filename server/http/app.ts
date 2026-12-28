@@ -203,7 +203,7 @@ export function createApp(d: AppDeps): Hono<Env> {
     const settings = pub.slackWebhook && (await human(c)) ? { ...pub, slackWebhook: null } : pub;
     const snap: StateSnapshot = {
       api: API_VERSION, version: VERSION, restart: d.restart?.brief(), update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings, resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(), roleCatalog: listRoles(store),
-      teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id), hours: d.hours?.teamView(t.id) ?? null })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledgeCount: store.knowledgeCount(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id), activity: po.activityOf(o.id), queue: po.queueOf(o.id), watches: po.watchesOf(o.id), background: po.backgroundOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, mcpApprovals: [...(d.mcp?.approvals.list() ?? []), ...(d.termRun?.list() ?? [])], hoursByOrg: d.hours ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.hours!.view(o.id)])) : undefined, splitByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, splitCfg(store, o.id)])), superByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, superView(store, o.id)])), acctUsage: d.accounts?.usageSnap(store.listOrgs(), snapshotTeams(store.listTeams()).map((t) => ({ id: t.id, account: orch.rolesOf(t.id).find((r) => r.key === 'pm')?.account }))), vapidPublicKey: notifier.vapidPublicKey(), binaries: bins()?.status(),
+      teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id), hours: d.hours?.teamView(t.id) ?? null })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledge: store.knowledgeCounts(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id), activity: po.activityOf(o.id), queue: po.queueOf(o.id), watches: po.watchesOf(o.id), background: po.backgroundOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, mcpApprovals: [...(d.mcp?.approvals.list() ?? []), ...(d.termRun?.list() ?? [])], hoursByOrg: d.hours ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.hours!.view(o.id)])) : undefined, splitByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, splitCfg(store, o.id)])), superByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, superView(store, o.id)])), acctUsage: d.accounts?.usageSnap(store.listOrgs(), snapshotTeams(store.listTeams()).map((t) => ({ id: t.id, account: orch.rolesOf(t.id).find((r) => r.key === 'pm')?.account }))), vapidPublicKey: notifier.vapidPublicKey(), binaries: bins()?.status(),
     };
     return c.json(snap);
   });
@@ -289,11 +289,14 @@ export function createApp(d: AppDeps): Hono<Env> {
   });
   /* ---------- worktree·로컬 브랜치 정리(화면) ---------- */
   const gc = () => { if (!d.gitClean) throw new HttpError(404, st('정리 기능을 쓸 수 없습니다')); return d.gitClean; };
+  /** 고른 조직 프로젝트의 정리 거리만(지운 뒤의 응답도 같게) */
+  const cleanOf = (c: Context<Env>) => {
+    const pids = new Set(store.listProjects(orgOf(c)).map((p) => p.id));
+    return { summary: gc().summaryFor(pids), scans: gc().views.filter((v) => pids.has(v.project_id)) };
+  };
   app.get('/api/git-clean', async (c) => {
     if (c.req.query('refresh')) await gc().refresh();
-    // 고른 조직 프로젝트의 정리 거리만
-    const pids = new Set(store.listProjects(orgOf(c)).map((p) => p.id));
-    return c.json({ summary: gc().summaryFor(pids), scans: gc().views.filter((v) => pids.has(v.project_id)) });
+    return c.json(cleanOf(c));
   });
   app.post('/api/teams/:id/clean-worktree', async (c) => {
     localOnly(c);
@@ -305,7 +308,7 @@ export function createApp(d: AppDeps): Hono<Env> {
     localOnly(c);
     const b = await body(c, z.object({ project_id: z.string().min(1), ids: z.array(z.string().min(3)).min(1).max(500), discard: z.boolean().default(false) }));
     const lines = await gc().apply(b.project_id, b.ids, b.discard);
-    return c.json({ lines, summary: gc().summary, scans: gc().views });
+    return c.json({ lines, ...cleanOf(c) });
   });
   /* ---------- 백업(저장소: 이 맥 폴더·NAS·S3) · 열어 보기 · 복구 ---------- */
   const bk = () => { if (!d.backups) throw new HttpError(404, st('백업 기능을 쓸 수 없습니다')); return d.backups; };

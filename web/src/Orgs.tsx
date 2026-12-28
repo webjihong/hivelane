@@ -175,7 +175,7 @@ function OrgEditor({ o, ro, snap }: { o: OrgView; ro: boolean; snap: StateSnapsh
       <HoursCard o={o} v={snap.hoursByOrg?.[o.id]} teams={snap.teams.filter((tm) => (tm.org_id ?? 'o-default') === o.id)} ro={ro} />
       <label className="org-brief">{t('총괄 지시서(이 조직)')}<small className="muted">{t('이 조직 총괄이 늘 지킬 것 · 기획 문서 경로 등')}</small>
         <textarea rows={4} disabled={ro} value={f.po_brief} onChange={(e) => setF({ ...f, po_brief: e.target.value })} onBlur={blur('po_brief')} /></label>
-      <div className="muted small">{t('프로젝트 {p} · 진행 중 팀 {n}', { p: snap.projects.filter((p) => (p.org_id ?? 'o-default') === o.id).length, n: snap.teams.filter((tm) => (tm.org_id ?? 'o-default') === o.id && tm.state !== 'archived').length })}</div>
+      <div className="muted small">{t('프로젝트 {p} · 진행 중 팀 {n}', { p: snap.projects.filter((p) => (p.org_id ?? 'o-default') === o.id).length, n: snap.teams.filter((tm) => (tm.org_id ?? 'o-default') === o.id && !['done', 'failed', 'archived'].includes(tm.state)).length })}</div>
     </div>
   );
 }

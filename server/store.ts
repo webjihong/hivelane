@@ -10,7 +10,7 @@ import { newId, nowIso, parseJson } from './util.ts';
 import { costStep } from './costRecalc.ts';
 import {
   DEFAULT_SETTINGS,
-  type AgentDetail, type AgentState, type KnowledgeView, type AgentView, type ChatView, type Model, type Priority, type Project,
+  type AgentDetail, type AgentState, type KnowledgeCounts, type KnowledgeView, type AgentView, type ChatView, type Model, type Priority, type Project,
   type MemberPick, type ProposalView, type RunMode, type Settings, type TeamDetail, type OrgView, type ImageGenRecord, type TeamState, type TeamTemplate, type TeamView, type TemplateRole,
   type CleanupLogView, type FinishedTeamView, type TurnActivity, type TeamWaitView,
 } from '../shared/types.ts';
@@ -590,9 +590,12 @@ export class Store {
     if (orgId) return this.db.prepare('SELECT * FROM po_knowledge WHERE org_id = ? OR org_id IS NULL ORDER BY kind DESC, name').all(orgId) as KnowledgeView[];
     return this.db.prepare('SELECT * FROM po_knowledge ORDER BY kind DESC, name').all() as KnowledgeView[];
   }
-  knowledgeCount(orgId?: string | null): number {
-    const r = orgId ? this.db.prepare('SELECT count(*) n FROM po_knowledge WHERE org_id = ? OR org_id IS NULL').get(orgId) : this.db.prepare('SELECT count(*) n FROM po_knowledge').get();
-    return (r as { n: number }).n;
+  /** 조직마다 그 조직 것만 센 수 + 공통(org_id NULL). 전체 합은 어느 화면에도 쓰이지 않아 주지 않는다. rev 는 목록이 바뀌면 달라진다(열어 둔 목록 다시 받기) */
+  knowledgeCounts(): KnowledgeCounts {
+    const rows = this.db.prepare('SELECT org_id o, count(*) n, max(updated_at) at FROM po_knowledge GROUP BY org_id').all() as { o: string | null; n: number; at: string }[];
+    const byOrg: Record<string, number> = Object.fromEntries(this.listOrgs().map((o) => [o.id, 0]));
+    for (const r of rows) if (r.o !== null && r.o in byOrg) byOrg[r.o] = r.n;
+    return { byOrg, common: rows.find((r) => r.o === null)?.n ?? 0, rev: rows.map((r) => `${r.o ?? ''}:${r.n}:${r.at}`).join('|') };
   }
 
   /** orgId 를 주면 그 조직 것을 먼저, 없으면 공통 메모에서 찾는다 */

@@ -16,6 +16,13 @@ export function needsRestart(snap: Pick<StateSnapshot, 'api'> | null | undefined
 /** 이 기능에 필요한 데이터 모양을 서버가 보내는가 */
 export const apiAtLeast = (snap: Pick<StateSnapshot, 'api'> | null | undefined, v: number): boolean => serverApi(snap) >= v;
 
+/** 이 조직이 배운 것의 수와 공통 수. 옛 서버(전체 합만 줌)면 null → 수를 쓰지 않는다 */
+export function knowledgeOf(snap: Pick<StateSnapshot, 'knowledge'> | null | undefined, org: string): { n: number; common: number } | null {
+  const k = obj(snap?.knowledge);
+  const by = obj(k?.byOrg);
+  return by ? { n: num(by[org]) ?? 0, common: num(k?.common) ?? 0 } : null;
+}
+
 /** 행동 목록: 배열이 아니면 빈 배열, 이상한 항목은 뺀다 */
 export function normSteps(v: unknown): TurnStep[] {
   if (!Array.isArray(v)) return [];

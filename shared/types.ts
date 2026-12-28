@@ -465,6 +465,9 @@ export interface AuthLoginView { phase: 'idle' | 'waiting' | 'done' | 'failed'; 
 /** AI 계정 로그인 기록: 언제 · 어느 접속에서 · 어느 계정에. 코드·토큰은 담지 않는다 */
 export interface AcctLoginRecord { at: string; account_id: string; name: string; from: 'mac' | 'remote'; device: string | null; login: string | null; email: string | null; prev_email: string | null; /** 전과 다른 계정으로 로그인함 */ changed: boolean }
 
+/** 배운 것의 수: 조직마다 그 조직 것만 · 공통은 따로 · rev 는 목록이 바뀌면 달라짐 */
+export interface KnowledgeCounts { byOrg: Record<string, number>; common: number; rev: string }
+
 /** PO 가 배운 것. skill = 절차(필요할 때 꺼내 씀), note = 늘 기억할 사실·선호 */
 export interface KnowledgeView {
   /** 조직(워크스페이스) id · 기억은 null 이면 공통 메모 */
@@ -725,7 +728,8 @@ export interface StateSnapshot {
   teams: TeamView[];
   proposals: ProposalView[];
   poBusy: boolean;
-  knowledgeCount: number;
+  /** 총괄이 배운 것의 수(조직마다 · 공통은 따로). 없으면 전체 합만 주던 옛 서버 → 화면은 수를 숨긴다 */
+  knowledge?: KnowledgeCounts;
   /** 내가 아직 안 본 PO 답변 수 */
   poUnread: number;
   prs: PrView[];

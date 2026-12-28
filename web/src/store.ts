@@ -147,9 +147,11 @@ export function scopeSnap(s: StateSnapshot | null, org: string): StateSnapshot |
   const pids = new Set(projects.map((p) => p.id));
   const inProj = (pid: string | null | undefined) => (pid ? pids.has(pid) : id === s.orgs![0]!.id);
   const po = s.poByOrg?.[id];
+  const names = new Set(projects.map((p) => p.name)); // PR 오류는 프로젝트 이름으로 온다
   return {
     ...s, projects, teams: s.teams.filter(mine), proposals: s.proposals.filter(mine),
     scripts: s.scripts.filter((x) => inProj(x.project_id)), prs: s.prs.filter((x) => inProj(x.project_id)), repos: s.repos.filter((x) => inProj(x.project_id)),
+    prErrors: Object.fromEntries(Object.entries(s.prErrors ?? {}).filter(([k]) => names.has(k))),
     poBusy: po ? po.busy : s.poBusy, poUnread: po ? po.unread : s.poUnread,
     finishedCount: s.finishedByOrg?.[id] ?? s.finishedCount, gitClean: s.gitCleanByOrg?.[id] ?? s.gitClean,
   };
@@ -165,7 +167,7 @@ export const proposalOutcome = box<Record<string, 'approved' | 'rejected'>>({});
 
 /** 서버가 화면보다 옛 버전(재시작 전)이어도 새 목록 값이 비지 않게 */
 function withDefaults(s: StateSnapshot): StateSnapshot {
-  return { ...s, prs: s.prs ?? [], prErrors: s.prErrors ?? {}, repos: s.repos ?? [], scripts: s.scripts ?? [], finishedCount: s.finishedCount ?? { done: 0, failed: 0, archived: 0 }, gitClean: s.gitClean ?? { remove: 0, ask: 0, takenAt: null, running: false }, usage: s.usage ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, poUnread: s.poUnread ?? 0, knowledgeCount: s.knowledgeCount ?? 0 };
+  return { ...s, prs: s.prs ?? [], prErrors: s.prErrors ?? {}, repos: s.repos ?? [], scripts: s.scripts ?? [], finishedCount: s.finishedCount ?? { done: 0, failed: 0, archived: 0 }, gitClean: s.gitClean ?? { remove: 0, ask: 0, takenAt: null, running: false }, usage: s.usage ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, poUnread: s.poUnread ?? 0 };
 }
 
 export async function refreshState(): Promise<void> {

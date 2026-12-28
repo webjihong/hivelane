@@ -46,7 +46,7 @@ You can also ask the Lead for things like these:
 | "Pause the app team" / "Do that one first" | Pause, resume, priority |
 | "Why is my Mac slow?" | Diagnoses who's using CPU and memory |
 | "Clean up git" | Shows unused worktrees and local branches split into Removable / Needs review / Kept → "Delete the removable ones" |
-| "Learn this" / "Remember this" / "Forget that" | The Lead remembers procedures and facts (view and edit them under "What the Lead has learned") |
+| "Learn this" / "Remember this" / "Forget that" | The Lead remembers procedures and facts (view and edit them under "What the Lead has learned"). The number on the button counts only the current organization; notes every Lead reads are shown separately as "Shared n" |
 | "Create a check team" | Creates a standing team |
 
 **How the Lead picks a team.** It looks at the *kind of work* and picks roles from the role list (Settings › Team templates › Roles).

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { poPrompt } from '../server/agents/prompts.ts';
+import { DEFAULT_ORG } from '../server/store.ts';
 import { DEFAULT_SETTINGS } from '../shared/types.ts';
 import { testEnv } from './helpers.ts';
 
@@ -12,14 +13,14 @@ describe('PO 학습', () => {
     expect(b.created).toBe(false);
     expect(b.row.id).toBe(a.row.id);
     expect(b.row.when_to_use).toBe('CPU 높을 때');
-    expect(store.knowledgeCount()).toBe(1);
+    expect(store.knowledgeCounts().byOrg[DEFAULT_ORG]).toBe(1);
     const hits = store.db.prepare("SELECT text FROM search_fts WHERE source_type = 'knowledge'").all() as { text: string }[];
     expect(hits).toHaveLength(1);
     expect(hits[0]!.text).toContain('고친 절차');
     store.touchKnowledge(a.row.id);
     expect(store.getKnowledge('cpu-원인')!.uses).toBe(1);
     expect(store.deleteKnowledge('cpu-원인')).toBe(true);
-    expect(store.knowledgeCount()).toBe(0);
+    expect(store.knowledgeCounts().byOrg[DEFAULT_ORG]).toBe(0);
     expect((store.db.prepare("SELECT count(*) n FROM search_fts WHERE source_type = 'knowledge'").get() as { n: number }).n).toBe(0);
   });
   it('프롬프트: 스킬은 목록만, 메모는 본문, 길면 잘라 알림', () => {
