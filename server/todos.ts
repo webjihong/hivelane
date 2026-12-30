@@ -249,6 +249,91 @@ export class Todos {
     }
   }
 
+  /* ---------- 팀 계획과 잇기 ---------- */
+  /** set_plan 에 온 단계별 할 일 번호를 확인한다. 받은 할 일을 뺀 계획은 같은 할 일로 한 번만 되돌려 보낸다 */
+  planned(teamId: string, items: string[], given: number[][] | undefined, skip: { id: number; reason: string }[], first: boolean): { error: string } | { links: number[][]; commit: () => string } {
+    const mine = this.ofTeam(teamId, ['sent', 'doing']);
+    if (!mine.length) return { links: [], commit: () => '' };
+    const ids = new Set(mine.map((t) => t.id));
+    const old = this.db.prepare('SELECT text, done, todo_ids FROM checklist WHERE team_id = ?').all(teamId) as { text: string; done: number; todo_ids: string | null }[];
+    const links = items.map((text, i) => {
+      const inText = [...text.matchAll(/할 일\s*#(\d+)|\[#(\d+)\]/g)].map((m) => Number(m[1] ?? m[2]));
+      const kept = given ? [] : parseJson<number[]>(old.find((o) => o.text === text)?.todo_ids, []);
+      return [...new Set([...(given?.[i] ?? []), ...inText, ...kept])].filter((n) => ids.has(n));
+    });
+    // 새 일의 첫 계획이고 받은 할 일이 하나뿐이면 그 일의 계획이다
+    if (first && mine.length === 1 && !skip.length && !links.some((l) => l.length)) links.forEach((l) => l.push(mine[0]!.id));
+    const skipped = new Map(skip.filter((s) => ids.has(s.id) && s.reason.trim()).map((s) => [s.id, s.reason]));
+    const inPlan = new Set(links.flat());
+    // 이어진 단계를 이미 다 끝낸 것은 다시 짠 계획에 없어도 된다
+    const over = (id: number) => { const s = old.filter((o) => parseJson<number[]>(o.todo_ids, []).includes(id)); return s.length > 0 && s.every((o) => o.done); };
+    const missing = mine.filter((t) => !inPlan.has(t.id) && !skipped.has(t.id) && !over(t.id));
+    const fresh = missing.filter((t) => t.asked === 0);
+    if (fresh.length) {
+      for (const t of missing) this.db.prepare('UPDATE todos SET asked = 1 WHERE id = ?').run(t.id);
+      return { error: `거절: 받은 할 일 ${missing.map((t) => `#${t.id} 「${truncate(t.title, 60)}」`).join(' · ')} 이(가) 계획에 없다. 이 할 일을 하는 단계를 넣고 todos(단계마다 할 일 번호 배열, items 와 같은 순서)로 이어서 다시 set_plan 해라. 이미 끝냈거나 하지 않을 것은 todo_skip 에 번호와 이유를 적는다.` };
+    }
+    return { links, commit: () => {
+      for (const t of mine) {
+        if (skipped.has(t.id)) { this.set(t, { state: 'ready', hold: 1, asked: 0, why: skipped.get(t.id)! }, '팀', '계획에 안 넣음', skipped.get(t.id)!); this.miss(teamId, [t], skipped.get(t.id)!); }
+        else if (inPlan.has(t.id) && (t.state === 'sent' || t.asked)) this.set(t, { state: 'doing', asked: 0 }, '팀', t.state === 'sent' ? '팀이 받음' : undefined);
+      }
+      return missing.length ? ` 할 일 ${missing.map((t) => `#${t.id}`).join(', ')} 은(는) 여전히 계획에 없어 총괄에게 알린다.` : '';
+    } };
+  }
+  /** 지금 계획이 이 팀이 하는 중인 할 일에 이어져 있나(지난 일의 계획은 세지 않음) */
+  private planHas(teamId: string): boolean {
+    const mine = new Set(this.ofTeam(teamId, ['sent', 'doing']).map((t) => t.id));
+    return (this.db.prepare('SELECT todo_ids FROM checklist WHERE team_id = ? AND todo_ids IS NOT NULL').all(teamId) as { todo_ids: string }[]).some((x) => parseJson<number[]>(x.todo_ids, []).some((i) => mine.has(i)));
+  }
+  private miss(teamId: string, ts: TodoRow[], reason: string | null): void {
+    this.store.addPoEvent('todo_missed', teamId, { todos: ts.map((t) => `#${t.id} ${t.title}`), reason });
+  }
+  /** 팀 턴이 끝남: 이 턴이 시작되기 전에 받은 할 일이 계획에 없으면 총괄에게 한 번 알린다 */
+  turnEnded(teamId: string, startedAt: string): void {
+    if (!this.planHas(teamId) && !this.ofTeam(teamId, ['sent']).some((t) => t.asked === 1)) return;
+    const left = this.ofTeam(teamId, ['sent']).filter((t) => t.asked < 2 && (t.sent_at ?? '') < startedAt);
+    if (!left.length) return;
+    for (const t of left) this.set(t, { asked: 2 }, '엔진');
+    this.miss(teamId, left, null);
+  }
+  /** 팀이 스스로 정한 것·찾은 결함 */
+  fromTeam(teamId: string, p: { title: string; kind: 'self' | 'defect'; basis?: TodoBasis; why: string }): string {
+    const org = this.store.orgOfTeam(teamId);
+    if (p.kind === 'self' && !p.basis) return '적지 않았다: 스스로 정한 것은 basis 가 필요하다(visible · differs · risk · rule). 어디에도 안 맞으면 올리지 않아도 된다.';
+    const title = clean(p.title, 200);
+    const same = this.db.prepare("SELECT id FROM todos WHERE org_id = ? AND team_id = ? AND kind = ? AND title = ? AND state != 'cancelled'").get(org, teamId, p.kind, title) as { id: number } | undefined;
+    if (same) return `이미 적혀 있다(#${same.id}).`;
+    const t = this.add(org, p.kind === 'self' ? { ...p, title, team_id: teamId, state: 'done', evidence: 'self' } : { title, kind: 'defect', why: p.why, team_id: teamId, hold: true }, '팀');
+    return p.kind === 'self' ? `적었다(#${t.id}). 사용자의 확인을 기다리지 말고 계속해라. 바꾸라고 하면 지시로 온다.` : `결함으로 적었다(#${t.id}). 총괄이 언제 고칠지 정한다. 지금 일의 범위 밖이면 고치지 마라.`;
+  }
+  /** PR·감시 결과를 할 일에 잇고 개발·운영 표시를 붙인다(엔진 주기) */
+  marks(): void {
+    const prs = this.prs();
+    for (const t of this.db.prepare("SELECT * FROM todos WHERE team_id IS NOT NULL AND state IN ('doing','check','sent')").all() as TodoRow[]) {
+      // 그 팀의 할 일이 이것 하나뿐일 때만 팀 PR 을 저절로 잇는다(여럿이면 보고 글의 주소·총괄이 잇는다)
+      if (this.ofTeam(t.team_id!, ['doing', 'check', 'sent']).length !== 1) continue;
+      const org = t.org_id;
+      for (const p of prs) if (p.team_id === t.team_id && p.created_at > (t.sent_at ?? t.created_at) && this.store.orgOfTeam(p.team_id!) === org && !this.links(t.id, 'pr').some((l) => l.ref === p.url)) this.link(t.id, 'pr', p.url, p.state);
+    }
+    for (const l of this.db.prepare("SELECT l.todo_id, l.ref, l.note FROM todo_links l JOIN todos t ON t.id = l.todo_id WHERE l.kind = 'pr' AND l.note != 'MERGED' AND t.state != 'cancelled'").all() as { todo_id: number; ref: string; note: string }[]) {
+      const p = prs.find((x) => x.url === l.ref);
+      if (p && p.state !== l.note) this.link(l.todo_id, 'pr', l.ref, p.state);
+    }
+    const ready = this.db.prepare("SELECT t.* FROM todos t WHERE t.dev_at IS NULL AND t.gone = 0 AND t.state IN ('doing','check','done') AND EXISTS (SELECT 1 FROM todo_links l WHERE l.todo_id = t.id AND l.kind = 'pr' AND l.note = 'MERGED') AND NOT EXISTS (SELECT 1 FROM todo_links l WHERE l.todo_id = t.id AND l.kind = 'pr' AND l.note NOT IN ('MERGED','CLOSED'))").all() as TodoRow[];
+    for (const t of ready) this.set(t, { dev_at: nowIso() }, '엔진', '개발 반영', 'PR 병합됨');
+  }
+  /** 감시(CI·배포)가 끝남 */
+  watched(id: string, status: string): void {
+    for (const t of this.linked('watch', id)) {
+      const env = this.links(t.id, 'watch').find((l) => l.ref === id)?.note.split('|')[1] ?? '';
+      this.link(t.id, 'watch', id, `${status}|${env}`);
+      if (status !== 'success' || !env || t.state === 'cancelled') continue;
+      if (env === 'prod') this.set(t, { prod_at: nowIso(), dev_at: t.dev_at ?? nowIso(), ...(t.state === 'check' ? { state: 'done' as const, evidence: 'watch' } : {}) }, '엔진', '운영 반영');
+      else if (!t.dev_at) this.set(t, { dev_at: nowIso() }, '엔진', '개발 반영');
+    }
+  }
+
   /* ---------- 서버가 스스로 남기는 것 ---------- */
   /** 사용자가 팀 채널에서 직접 시킨 일(짧은 말·물음은 빼고) */
   fromTeamChannel(teamId: string, msgId: number, text: string): TodoRow | null {
@@ -263,14 +348,23 @@ export class Todos {
   rejected(proposalId: string): void { for (const t of this.linked('proposal', proposalId)) if (t.state === 'ready') this.set(t, { hold: 1, why: st('팀 제안이 거절됨') }, '사용자', '팀 제안 거절'); }
 
   /** 팀 완료·실패 보고 → 받아 간 할 일의 상태 */
-  reported(teamId: string, status: 'done' | 'failed', summary: string, direct: boolean): void {
+  reported(teamId: string, status: 'done' | 'failed', summary: string, direct: boolean, waiting = ''): void {
+    const linkedPlan = this.planHas(teamId);
+    const left: TodoRow[] = [];
     for (const t of this.ofTeam(teamId, ['sent', 'doing'])) {
+      if (new RegExp(`#${t.id}\\b`).test(waiting)) continue; // 아직 팀에 전해지지 않은 지시
       const line = resultOf(summary);
       if (status === 'failed') { this.set(t, { state: 'ready', hold: 1, why: st('팀이 실패로 보고함: {line}', { line: truncate(line, 200) }) }, '팀', '실패 보고', line); continue; }
       this.link(t.id, 'report', `${teamId}:${nowIso()}`);
+      // 계획에 다른 할 일만 있고 이것은 받았다는 표시가 없으면 끝났다고 보지 않는다(총괄이 판단)
+      if (t.state === 'sent' && linkedPlan) { left.push(t); continue; }
+      for (const u of new Set(summary.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g) ?? [])) this.link(t.id, 'pr', u, this.prs().find((p) => p.url === u)?.state ?? '');
       // 사용자가 팀에 직접 시킨 일은 사용자가 보고를 바로 받았다
       this.set(t, { state: direct ? 'done' : 'check', result: line, evidence: 'report' }, '팀', direct ? '끝남' : '팀 완료 보고', line);
     }
+    const tell = left.filter((t) => t.asked < 2);
+    for (const t of tell) this.set(t, { asked: 2 }, '엔진');
+    if (tell.length) this.miss(teamId, tell, null);
   }
   /** 총괄이 팀 보고를 사용자에게 전함 → 끝남(총괄이 「확인 중」으로 직접 둔 것은 그대로) */
   relayed(teamIds: (string | null)[]): void { for (const id of new Set(teamIds)) if (id) for (const t of this.ofTeam(id, ['check'])) if (t.evidence === 'report') this.set(t, { state: 'done' }, '엔진', '끝남', '총괄이 결과를 전함'); }
@@ -326,7 +420,7 @@ export class Todos {
     if (t.kind === 'self') return 'self';
     if (this.links(t.id, 'report').length) return 'report';
     if (this.links(t.id, 'pr').some((l) => l.note === 'MERGED' || this.prs().some((p) => p.url === l.ref && p.state === 'MERGED'))) return 'pr';
-    if (this.links(t.id, 'watch').some((l) => l.note === 'success')) return 'watch';
+    if (this.links(t.id, 'watch').some((l) => l.note.startsWith('success'))) return 'watch';
     return null;
   }
 

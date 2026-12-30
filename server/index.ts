@@ -247,6 +247,7 @@ setStepNames({ team: (id) => store.getTeam(id)?.name ?? null, terminal: (id) => 
 // 엔진 감시: CI·배포·터미널 명령을 총괄 대신 지켜보고 끝나면 사건으로
 const watcher = new Watcher({ store });
 po.watcher = watcher;
+watcher.onDone = (id, status) => todosOf(store).watched(id, status);
 const termRun = new TermRun({ store, host: () => terminals.termHost(), watch: (orgId, label, done) => { const w = watcher.add(orgId, { kind: 'terminal', label }); watcher.attach(w.id, done); return w.id; }, chat: (orgId, m) => void store.addChat({ org_id: orgId, role: 'event', ...m }), notify: (orgId, title, body) => leadNotify(store, notifier, orgId, { title, body, level: 'crit', url: `/?org=${orgId}#po`, tag: `termrun-${orgId}` }) });
 po.termRun = termRun;
 po.terminals = terminals; // 총괄이 터미널을 보고 점검할 수 있게(읽기·읽기 전용 점검·입력만)

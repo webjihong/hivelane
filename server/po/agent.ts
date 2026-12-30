@@ -72,7 +72,7 @@ function progLine(store: Store, t: TeamRow): string {
 const HUMAN_ONLY_NOTE = '(이건 사용자가 이미 알림 받았다. 다시 전하지 말고 "-" 로 답한다. 다른 팀과 겹치는 등 위험이 있을 때만 한두 문장.)';
 
 const EVENT_LABEL: Record<string, string> = {
-  team_reply: '팀 답변(총괄이 맡긴 일)', watch: '감시 끝', browser_done: '브라우저 일 끝남', context_big: '맥락 큼(새 세션으로 줄임)', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애', forward: '다른 조직에서 전달', xorg_reply: '다른 조직 회신', permit_request: '권한 요청', expand_request: '팀 확장 요청', dep_failed: '선행 조건 막힘', hours_start: '운영 시간 시작', hours_soon: '운영 시간 곧 끝', hours_end: '운영 시간 끝',
+  team_reply: '팀 답변(총괄이 맡긴 일)', watch: '감시 끝', browser_done: '브라우저 일 끝남', context_big: '맥락 큼(새 세션으로 줄임)', report: '팀 보고', ask_human: '사람 확인 필요', stall: '정체', paused: '일시정지', overlap: '파일 겹침', budget: '예산 상한', error: '팀 오류', standing_down: '직속 팀 장애', forward: '다른 조직에서 전달', xorg_reply: '다른 조직 회신', permit_request: '권한 요청', expand_request: '팀 확장 요청', dep_failed: '선행 조건 막힘', todo_missed: '할 일이 팀 계획에 없음', hours_start: '운영 시간 시작', hours_soon: '운영 시간 곧 끝', hours_end: '운영 시간 끝',
 };
 
 export interface PoTools {
@@ -445,6 +445,7 @@ export class PoAgent {
           const ms = (p.members as { role: string; count?: number }[] | undefined) ?? [];
           return `[사건] 팀 확장 요청(팀이 일이 커졌다고 판단) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})\n이유: ${String(p.reason ?? '')}\n제안 구성: ${ms.length ? ms.map((m) => `${m.role}${m.count && m.count > 1 ? `×${m.count}` : ''}`).join(', ') : '(없음 → PM+개발+QA)'}\n→ 이유가 맞으면(새 기능 규모·여러 영역·설계 결정·검증이 따로 필요) expand_team(근거 필수). 조직이 「총괄이 권한 요청 판단」을 켰으면 바로 넓혀지고, 아니면 사용자에게 확장 카드가 간다. 지금 구성으로 충분하면 send_to_team(as: instruction)으로 이유와 함께 「지금 구성으로 계속」을 전한다.`;
         }
+        if (e.type === 'todo_missed') return `[사건] 할 일이 팀 계획에 없음 · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})\n${((p.todos as string[] | undefined) ?? []).join(' · ')}\n${p.reason ? `팀이 적은 이유: ${String(p.reason)}\n→ 이미 끝난 일이면 확인 뒤 todo_update 로 정리하고, 아니면 다른 팀에 맡기거나 「보낼 것」에 둔다(자동으로는 안 보내게 해 두었다).` : '→ 팀이 이 할 일을 하는지 확인할 수 없다. 팀 답에 이미 들어 있으면 todo_update(state: "done" 또는 "check")로, 아니면 send_to_team(todo.ids)으로 다시 전한다.'}\n(사용자에게는 정할 것이 있을 때만 말한다)`;
         if (e.type === 'dep_failed') return `[사건] 선행 조건 막힘 · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) 가 기다리던 「${String(p.what ?? '')}」 이(가) 풀릴 수 없게 됐다\n이유: ${String(p.why ?? '')}${p.on ? `\n선행 팀: ${String(p.on_name ?? '')} (${String(p.on)})` : ''}${p.note ? `\n기다린 이유: ${String(p.note)}` : ''}\n기다림 id: ${String(p.wait_id ?? '')}\n→ 팀은 계속 기다린다. 하나를 고른다: 선행 팀을 다시 살리기(reopen_team · 다시 완료되면 저절로 풀림) / 다른 팀·PR 을 기다리게 바꾸기(cancel_wait 뒤 wait_for_team) / 기다리지 않고 진행(cancel_wait) / 기다리던 팀도 정리. 네 판단으로 정할 수 없으면 사용자에게 짧게 묻는다.`;
         if (e.type === 'hours_start') {
           const xs = (v: unknown) => ((v as string[] | undefined) ?? []);
@@ -873,7 +874,7 @@ ${chat}
       },
       watch: (spec) => {
         if (!this.watcher) return '감시 기능이 없습니다.';
-        try { const w = this.watcher.add(this.orgId, spec); return `감시를 등록했다(${w.id} · ${w.label}). 끝나면 「감시 끝」 사건으로 결과 요약이 온다. 직접 기다리거나 폴링하지 말고 지금 턴을 끝내라.`; }
+        try { const w = this.watcher.add(this.orgId, spec); for (const i of spec.todo_ids ?? []) if (this.todos.get(this.orgId, i)) this.todos.link(i, 'watch', w.id, `running|${spec.env ?? ''}`); return `감시를 등록했다(${w.id} · ${w.label}). 끝나면 「감시 끝」 사건으로 결과 요약이 온다. 직접 기다리거나 폴링하지 말고 지금 턴을 끝내라.`; }
         catch (e) { return `등록하지 못했다: ${e instanceof Error ? e.message : String(e)}`; }
       },
       setFinishCondition: (teamId, condition, quote) => {
@@ -1138,7 +1139,7 @@ ${chat}
         }
         for (const m of p.messages ?? []) if (store.db.prepare("SELECT 1 FROM po_chat WHERE id = ? AND org_id = ? AND role = 'user'").get(m, org)) this.todos.link(id, 'chat', m);
         if (p.pr) this.todos.link(id, 'pr', p.pr.trim(), this.todos.prs().find((x) => x.url === p.pr!.trim())?.state ?? '');
-        if (p.watch) { const w = this.watcher?.list(org).find((x) => x.id === p.watch); if (!w) return `감시 ${p.watch} 이(가) 없다.`; this.todos.link(id, 'watch', w.id, w.status); }
+        if (p.watch) { const w = this.watcher?.list(org).find((x) => x.id === p.watch); if (!w) return `감시 ${p.watch} 이(가) 없다.`; this.todos.link(id, 'watch', w.id, `${w.status}|`); }
         const said = !!p.quote?.trim() && this.currentTexts().some((x) => x.includes(p.quote!.trim().slice(0, 40)));
         let ev = t.evidence;
         if (p.state === 'done') {
@@ -1369,6 +1370,7 @@ function poMcpServer(impl: PoTools, opts: { split?: boolean } = {}) {
     T('watch', 'CI·배포를 엔진이 대신 지켜보게 등록한다. 끝나면 「감시 끝」 사건으로 결과 요약(성공·실패·실패 잡/단계·로그 끝부분)이 온다. 등록 뒤 직접 기다리거나 폴링하지 말고 턴을 끝낸다 → 그동안 사용자 지시를 바로 받는다. kind: gh_run(repo·run_id) · gh_pr(repo·pr 검사) · ecs(cluster·service·region·profile 서비스 안정)', {
       kind: z.enum(['gh_run', 'gh_pr', 'ecs']), label: z.string().max(120), repo: z.string().optional(), run_id: z.string().optional(), pr: z.string().optional(),
       cluster: z.string().optional(), service: z.string().optional(), region: z.string().optional(), profile: z.string().optional(), timeout_min: z.number().int().min(1).max(720).optional(),
+      todo_ids: z.array(z.number().int()).max(20).optional().describe('이 배포에 들어간 할 일 번호'), env: z.enum(['dev', 'prod']).optional().describe('배포 감시면 어디에 반영되나 — 성공하면 그 할 일에 개발·운영 표시가 붙는다(검사만 하는 CI 면 비움)'),
     }, async (a) => text(impl.watch(a))),
     T('watch_cancel', '등록한 감시를 취소한다', { id: z.string() }, async (a) => text(impl.watchCancel(a.id))),
   ];

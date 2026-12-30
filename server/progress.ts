@@ -47,15 +47,18 @@ export function planEstimates(items: string[], est?: (number | null)[]): { ests:
   return { ests, missing: ests.flatMap((e, i) => (e == null || !(e > 0) ? [i] : [])) };
 }
 
+/** 이번 일에서 아직 계획을 세우지 않았나 */
+export const firstPlan = (store: Store, teamId: string): boolean => { const r = row(store, teamId); return !r || !!r.done_at || !r.planned_at; };
+
 /** set_plan: 단계와 단계별 AI 예상 분. 다시 계획해도 표시 값은 줄지 않는다 */
-export function planJob(store: Store, team: TeamRow, items: string[], est?: (number | null)[], now = Date.now()): void {
+export function planJob(store: Store, team: TeamRow, items: string[], est?: (number | null)[], now = Date.now(), todos?: number[][]): void {
   const fresh = !row(store, team.id) || !!row(store, team.id)!.done_at;
   // 같은 일 안에서 다시 계획하면(예상 채우기·단계 추가) 이미 끝낸 같은 할 일은 끝낸 채로 둔다
   const key = (t: string) => t.replace(/\(?\s*(?:AI\s*)?[~약≈]?\s*\d+(?:\.\d+)?\s*(?:분|min)\s*\)?/gi, '').replace(/\s+/g, ' ').trim();
   const doneBefore = fresh ? new Set<string>() : new Set(store.checklist(team.id).filter((s) => s.done).map((s) => key(s.text)));
   if (fresh) beginJob(store, team, items[0] ?? team.name, now);
   const { ests } = planEstimates(items, est);
-  store.setChecklist(team.id, items, ests);
+  store.setChecklist(team.id, items, ests, todos);
   items.forEach((t, i) => { if (doneBefore.has(key(t))) store.checkItem(team.id, i, true); });
   store.db.prepare('UPDATE team_progress SET planned_at = ?, updated_at = ? WHERE team_id = ?').run(nowIso(), nowIso(), team.id);
   markCurrent(store, team.id, now);

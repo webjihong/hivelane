@@ -16,7 +16,7 @@ import { newId, nowIso, truncate } from './util.ts';
 import { redactSecrets } from '../shared/stepTitle.ts';
 
 export type WatchKind = WatchView['kind'];
-export interface WatchSpec { kind: WatchKind; label: string; repo?: string; run_id?: string; pr?: string; cluster?: string; service?: string; region?: string; profile?: string; timeout_min?: number }
+export interface WatchSpec { kind: WatchKind; label: string; repo?: string; run_id?: string; pr?: string; cluster?: string; service?: string; region?: string; profile?: string; timeout_min?: number; /** 이 감시에 걸린 할 일 */ todo_ids?: number[]; env?: 'dev' | 'prod' }
 type Exec = (cmd: string, args: string[]) => Promise<{ code: number; out: string; err: string }>;
 interface Rec extends WatchView { spec: WatchSpec }
 
@@ -24,6 +24,8 @@ const KEY = 'watches';
 const defaultExec: Exec = (cmd, args) => new Promise((r) => execFile(cmd, args, { timeout: 60_000, maxBuffer: 8 * 1024 * 1024 }, (e, out, err) => r({ code: e ? ((e as { code?: number }).code ?? 1) : 0, out: String(out), err: String(err) })));
 
 export class Watcher {
+  /** 끝났을 때(할 일의 개발·운영 표시) */
+  onDone: ((id: string, status: string) => void) | null = null;
   private timers = new Map<string, NodeJS.Timeout>();
   constructor(private d: { store: Store; exec?: Exec; intervalMs?: number; now?: () => number }) {
     // 재시작: gh·ecs 는 이어서 지켜보고, 터미널 감시는 결과를 알 수 없으니 끝냄
@@ -93,6 +95,7 @@ export class Watcher {
     clearTimeout(this.timers.get(id)); this.timers.delete(id);
     const w = this.patch(id, { status, finished_at: nowIso(), summary: truncate(redactSecrets(summary), 4000) });
     if (!w) return;
+    try { this.onDone?.(id, status); } catch { /* 표시는 덤 */ }
     this.d.store.addPoEvent('watch', null, { id: w.id, kind: w.kind, label: w.label, status, summary: w.summary }, w.org_id);
   }
 }

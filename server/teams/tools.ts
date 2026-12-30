@@ -1,6 +1,7 @@
 import { VERSION } from '../version.ts';
 import { createSdkMcpServer, tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
+import type { TodoBasis } from '../../shared/types.ts';
 import { IMAGE_SIZES, type ImageRequest } from '../imagegen.ts';
 
 /** 모델이 ToolSearch 없이 바로 쓰도록 항상 로드 */
@@ -8,7 +9,9 @@ const T: typeof tool = (n, d, s, h, x) => tool(n, d, s, h, { ...x, alwaysLoad: t
 
 
 export interface TeamTools {
-  setPlan(items: string[], estMin?: (number | null)[]): string;
+  setPlan(items: string[], estMin?: (number | null)[], todos?: number[][], skip?: { id: number; reason: string }[]): string;
+  /** 팀이 스스로 정한 것·찾은 결함을 「할 일」 화면에 올린다 */
+  recordDecision?(p: { title: string; kind: 'self' | 'defect'; basis?: TodoBasis; why: string }): string;
   reportProgress?(percent: number, doing: string): string;
   checkItem(index: number, done: boolean): string;
   setStage(stage: number): string;
@@ -73,7 +76,12 @@ export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: stri
     T('set_plan', '할 일 목록(완료 기준 포함)과 단계별 AI 예상 분을 정한다. 기존 목록을 바꾼다. 모든 단계에 AI 예상 분이 있어야 한다(est_min 또는 할 일 글의 「~N분」, 없으면 거절). 예상은 사람 작업일이 아니라 AI 가 실제로 일하는 분이다.', {
       items: z.array(z.string()).min(1).describe('할 일. 완료 기준이 보이게 쓴다'),
       est_min: z.array(z.number().min(0).max(1440)).optional().describe('items 와 같은 순서의 단계별 AI 예상 분(예: [3, 12, 5])'),
-    }, async (a) => text(impl.setPlan(a.items, a.est_min))),
+      todos: z.array(z.array(z.number().int())).optional().describe('items 와 같은 순서로, 그 단계가 처리하는 할 일 번호(지시 끝의 「[할 일] #12 …」). 예: [[12], [12, 15], []]'),
+      todo_skip: z.array(z.object({ id: z.number().int(), reason: z.string().min(3).max(300) })).max(20).optional().describe('받은 할 일 가운데 이 계획에 넣지 않는 것과 이유(이미 끝냄·범위 밖 등)'),
+    }, async (a) => text(impl.setPlan(a.items, a.est_min, a.todos, a.todo_skip))),
+    ...(impl.recordDecision ? [T('record_decision', '지시에 없던 것을 스스로 정했거나 범위 밖 결함을 찾았을 때 사용자 「할 일」 화면에 올린다. kind self 는 넷 중 하나일 때만: visible 사용자 눈에 보이는 동작·문구·제한값이 달라짐 · differs 지시·시안과 다르게 했거나 범위를 줄이거나 미룸 · risk 돈·데이터·외부 서비스에 닿거나 되돌리기 어려움 · rule 앞으로 계속 쓸 규칙. 변수 이름·구현·시험 방법은 올리지 않는다. 답을 기다리지 않고 계속 일한다(답이 있어야 하면 ask_human)', {
+      title: z.string().min(4).max(200).describe('무엇을 정했는지 사용자가 알아볼 한 줄'), kind: z.enum(['self', 'defect']).default('self'), basis: z.enum(['visible', 'differs', 'risk', 'rule']).optional(), why: z.string().min(3).max(500).describe('그렇게 정한 이유(결함이면 어떤 문제인지)'),
+    }, async (a) => text(impl.recordDecision!(a)))] : []),
     ...(impl.reportProgress ? [T('report_progress', '긴 단계 중간·단계 경계에서 진행률을 보정한다(화면의 진행 바). 줄어들지 않고, 끝나기 전엔 99% 까지만 반영된다.', {
       percent: z.number().min(0).max(100).describe('전체 진행률 0~100'), doing: z.string().min(2).max(200).describe('지금 하는 일 한 줄'),
     }, async (a) => text(impl.reportProgress!(a.percent, a.doing)))] : []),
@@ -131,7 +139,7 @@ export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: stri
 export const IMAGE_TOOL_NAME = 'mcp__hivelane__image_generate';
 
 export function teamToolNames(sessionRoles: boolean, readable: boolean, approval = false, image = false, split = false): string[] {
-  const n = ['set_plan', 'report_progress', 'check_item', 'set_stage', 'ask_human', 'request_tools', 'report', 'wait_for_team', 'request_expand'];
+  const n = ['set_plan', 'record_decision', 'report_progress', 'check_item', 'set_stage', 'ask_human', 'request_tools', 'report', 'wait_for_team', 'request_expand'];
   if (sessionRoles) n.push('delegate');
   if (readable) n.push('read_team_records');
   if (approval) n.push('request_approval');

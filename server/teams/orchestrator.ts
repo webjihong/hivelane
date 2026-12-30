@@ -16,7 +16,7 @@ import { hardReasonAsync, logPermit, PERMIT_WINDOW_MS, type VisibilityFn } from 
 import { asksLogin, atDone } from '../mcp/browser.ts';
 import type { WinInfo } from '../mcp/chromeHide.ts';
 import { CHOICE_LABEL, choicesFor, choiceText, SITE_WARN, roleAccess, type ApprovalChoice, type GateResult, type McpApprovals, type McpRegistry, type SessionMcp, type Who } from '../mcp/index.ts';
-import { beginJob, endJob, estimateNudge, markCurrent, planEstimates, planJob, reportProgress } from '../progress.ts';
+import { beginJob, endJob, estimateNudge, firstPlan, markCurrent, planEstimates, planJob, reportProgress } from '../progress.ts';
 import { addWorktree, collectChanges, wipCount, isGoneWorktreeError, prepareDeps, pruneWorktrees, removeWorktree, slug, unmergedPaths } from '../projects/git.ts';
 import { saveWorktreePatch } from '../projects/archive.ts';
 import { ASKER_SQL, effectiveBlocked, GH_RELEASE_APPROVAL, splitApproval, type AgentRow, type Store, type TeamRow } from '../store.ts';
@@ -693,7 +693,20 @@ export class Orchestrator {
         const msg = e instanceof Error ? e.message : String(e);
         this.deps.store.updateTeam(teamId, { state: t.lifetime === 'standing' ? 'down' : 'waiting_human', error: msg, question: JSON.stringify({ text: st('내부 오류로 멈췄습니다: {msg}', { msg: truncate(msg, 300) }), options: [st('다시 시도'), st('여기서 마무리')], asked_at: nowIso() }) });
       }
-    }).finally(() => { l.loop = null; l.handle = null; this.applyReserved(teamId); bus.changed('team'); });
+    }).finally(() => { l.loop = null; l.handle = null; this.applyReserved(teamId); this.redeliver(teamId); bus.changed('team'); });
+  }
+
+  /** 보고를 마치는 순간 온 지시가 묻히지 않게: 턴이 끝났는데 못 전한 지시가 남아 있으면 이어서 전한다 */
+  private redeliver(teamId: string): void {
+    const l = this.L(teamId);
+    const t = this.deps.store.getTeam(teamId);
+    const kind = parseJson<{ kind?: string } | null>(t?.question, null)?.kind;
+    if (!t || l.loop || restartGate.hold || !((t.state === 'idle' && !t.question) || (t.state === 'waiting_human' && kind === 'close'))) return;
+    const own = (x: string) => /^(사용자|총괄) 직접 지시: /.test(x);
+    const msgs = l.pending.filter(own);
+    if (!msgs.length) return;
+    l.pending = l.pending.filter((x) => !own(x));
+    this.message(teamId, msgs.map((x) => x.replace(/^\S+ 직접 지시: /, '')).join('\n\n'), msgs.some((x) => x.startsWith('사용자')) ? 'user' : 'po', 'instruction', { silent: true });
   }
 
   private async loop(teamId: string, firstPrompt: string): Promise<void> {
@@ -711,6 +724,7 @@ export class Orchestrator {
       if (bound?.reset) { pm = store.agentByRole(teamId, 'pm')!; store.addDecision(teamId, 'engine', 'account', st('PM 계정 → {name} · 대화 기록을 찾지 못해 요약으로 새 세션', { name: bound.account.name })); }
       else if (bound?.changed) store.addDecision(teamId, 'engine', 'account', st('PM 계정 → {name} · 같은 대화로 이어감', { name: bound.account.name }));
       if (this.coolRotate(teamId, pm, 'PM')) pm = store.agentByRole(teamId, 'pm')!;
+      const turnAt = nowIso();
       const handle = new TurnHandle();
       l.handle = handle;
       const resume = pm.session_id;
@@ -755,6 +769,8 @@ export class Orchestrator {
         this.finish(teamId, l.reported);
         return;
       }
+      // 받은 할 일이 이 턴이 끝나도록 계획에 없으면 총괄에게(질문을 올렸거나 오류로 끊긴 턴은 세지 않음)
+      if (!l.asked && res.ok) try { todosOf(store).turnEnded(teamId, turnAt); } catch (e) { log.warn('할 일 확인 실패', e); }
       if (l.asked) {
         // 「총괄이 권한 요청 판단」을 켠 조직: 명령 승인·임시 권한은 먼저 총괄에게(위험 명령은 늘 사람 · 5분 안에 못 하면 사람)
         const a = l.asked;
@@ -840,6 +856,7 @@ export class Orchestrator {
           const asker = this.askerOf(teamId);
           store.addMessage({ team_id: teamId, from_label: 'PM', to_label: asker.from === 'PO' ? 'PO' : '사용자', kind: 'report', body: res.text.trim() });
           if (asker.from === 'PO') store.addPoEvent('team_reply', teamId, { status: 'done', asked: truncate(asker.body, 300), answer: truncate(res.text.trim(), 2500) });
+          try { todosOf(store).reported(teamId, 'done', res.text, asker.from !== 'PO'); } catch (e) { log.warn('할 일 상태 바꾸기 실패', e); }
           this.teamDone(after, asker.from, false, { title: st('{name} 답변', { name: after.name }), body: truncate(res.text.trim(), 300), level: 'good', url: `/#team-${teamId}`, tag: `ans-${teamId}`, scope: `team:${teamId}` });
         }
         store.addSummary({ team_id: teamId, agent_id: pm.id, stage: '보고', body: truncate(res.text.trim() || st('(내용 없음)'), 4000) });
@@ -871,10 +888,11 @@ export class Orchestrator {
     const { store } = this.deps;
     const sums = store.summaries(team.id, 8).reverse();
     const items = store.checklist(team.id);
+    const got = todosOf(store).ofTeam(team.id, ['sent', 'doing']);
     const msgs = (store.teamDetail(team.id)?.messages ?? []).slice(-12);
     if (!sums.length && !items.length && msgs.length <= 1) return '';
     return `## 이전 진행 (새 세션으로 이어받음)
-${team.lifetime === 'standing' ? `상시 지시서: ${team.standing_brief}\n` : ''}할 일:
+${team.lifetime === 'standing' ? `상시 지시서: ${team.standing_brief}\n` : ''}${got.length ? `받은 할 일(set_plan 의 todos 에 쓰는 번호): ${got.map((t) => `#${t.id} ${t.title}`).join(' · ')}\n` : ''}할 일:
 ${items.map((i) => `- [${i.done ? 'x' : ' '}] ${i.idx}. ${i.text}`).join('\n') || '- (없음)'}
 요약:
 ${sums.map((s) => `- [${s.stage}] ${truncate(s.body, 600)}`).join('\n') || '- (없음)'}
@@ -946,11 +964,16 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const { store } = this.deps;
     const l = this.L(teamId);
     return {
-      setPlan: (items, est) => {
+      recordDecision: (p) => todosOf(store).fromTeam(teamId, p),
+      setPlan: (items, est, todos, skip) => {
         const { missing } = planEstimates(items, est);
         // 계획에는 항상 단계별 AI 예상 분(플랫폼 강제) — 빠지면 거절하고 되돌려 보낸다
         if (missing.length) return `거절: ${missing.map((i) => `${i}번`).join(', ')} 단계에 AI 예상 분이 없다. 단계마다 AI 예상 분을 넣어 다시 set_plan 해라(est_min 배열 또는 할 일 글에 「~N분」). 사람 작업일이 아니라 AI 가 실제로 일하는 분이다. 과거 실측 근거가 있으면 참고한다.`;
-        planJob(store, store.getTeam(teamId)!, items, est); store.addSummary({ team_id: teamId, stage: '기획', body: items.map((x, i) => `${i}. ${x}`).join('\n') }); return `할 일 ${items.length}개를 정했다.`; },
+        const td = todosOf(store).planned(teamId, items, todos, skip ?? [], firstPlan(store, teamId));
+        if ('error' in td) return td.error;
+        planJob(store, store.getTeam(teamId)!, items, est, undefined, td.links);
+        const more = td.commit();
+        store.addSummary({ team_id: teamId, stage: '기획', body: items.map((x, i) => `${i}. ${x}`).join('\n') }); return `할 일 ${items.length}개를 정했다.${more}`; },
       reportProgress: (pct, doing) => reportProgress(store, teamId, pct, doing),
       checkItem: (index, done) => (store.checkItem(teamId, index, done) && (markCurrent(store, teamId), true) ? `${index}번을 ${done ? '완료' : '미완료'}로 표시했다.` : `${index}번 할 일이 없다.`),
       setStage: (stage) => { store.updateTeam(teamId, { stage }); return `단계를 ${['기획', '구현', '검사', '보고'][stage]}(으)로 바꿨다.`; },
@@ -1131,7 +1154,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     try { xorg = replyToRequester(store, store.getTeam(teamId)!, r, this.deps.selfRepo); } catch (e) { log.warn('조직 간 회신 실패', e); }
     // 다른 조직 요청의 결과는 요청 원 조직 총괄만 알린다(이 조직 총괄·팀 알림 없음)
     const xo = xorg ? { xorg: true } : {};
-    try { todosOf(store).reported(teamId, r.status, r.summary, asker.from === '사용자'); } catch (e) { log.warn('할 일 상태 바꾸기 실패', e); }
+    try { todosOf(store).reported(teamId, r.status, r.summary, asker.from === '사용자', this.L(teamId).pending.join('\n')); } catch (e) { log.warn('할 일 상태 바꾸기 실패', e); }
     if (team.lifetime === 'standing') {
       store.updateTeam(teamId, { state: 'idle' });
       // 총괄이 맡긴 일의 답은 총괄에게 사건으로 넘겨 사용자에게 전하게 한다

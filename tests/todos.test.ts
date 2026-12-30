@@ -249,3 +249,86 @@ describe('할 일: DB 이전', () => {
     expect(db.prepare('SELECT count(*) n FROM todos').get()).toEqual({ n: 0 });
   });
 });
+
+describe('할 일 ↔ 팀 계획·PR·배포', () => {
+  const add = (w: ReturnType<typeof world>, title: string) => { const t = w.td.add(DEFAULT_ORG, { title }, '총괄'); w.td.sent(DEFAULT_ORG, [t.id], w.tm.id, '총괄'); return t.id; };
+  const st = (w: ReturnType<typeof world>, id: number) => w.td.get(DEFAULT_ORG, id)!;
+  const events = (w: ReturnType<typeof world>) => (w.store.db.prepare("SELECT payload FROM po_events WHERE type = 'todo_missed'").all() as { payload: string }[]).map((e) => e.payload);
+
+  it('받은 할 일이 하나인 첫 계획은 저절로 이어져 「하는 중」이 된다', async () => {
+    const w = world(); const a = add(w, '정렬 바꾸기'); let out = '';
+    w.setTeam((t) => { out = t.setPlan(['고치기', '시험'], [3, 2]); });
+    w.orch.message(w.tm.id, `정렬을 바꿔라${w.td.tag(DEFAULT_ORG, [a])}`, 'po'); await w.idle();
+    expect(out).toContain('2개를 정했다');
+    expect(st(w, a).state).toBe('doing');
+    expect(w.td.stepsOf(st(w, a)).map((s) => s.text)).toEqual(['고치기', '시험']);
+  });
+
+  it('빠진 할 일이 있으면 한 번만 거절하고, 그래도 없으면 총괄에게 한 번 알린다', async () => {
+    const w = world(); const a = add(w, '가 하기'), b = add(w, '나 하기'); const out: string[] = [];
+    w.setTeam((t) => { out.push(t.setPlan(['가 만들기'], [3], [[a]]), t.setPlan(['가 만들기'], [3], [[a]])); });
+    w.orch.message(w.tm.id, '둘 다 해라', 'po'); await w.idle();
+    expect(out[0]).toContain(`거절: 받은 할 일 #${b}`); expect(out[1]).toContain('총괄에게 알린다');
+    expect([st(w, a).state, st(w, b).state]).toEqual(['doing', 'sent']);
+    expect(events(w)).toHaveLength(1); expect(events(w)[0]).toContain('나 하기');
+    w.setTeam((t) => { t.report('done', '가를 끝냈다'); });
+    w.orch.message(w.tm.id, '이어서 해라', 'po'); await w.idle();
+    expect([st(w, a).state, st(w, b).state]).toEqual(['check', 'sent']); // 안 받은 것을 끝났다고 하지 않는다
+    expect(events(w)).toHaveLength(1);
+  });
+
+  it('안 할 이유를 적으면 「보낼 것」으로 돌아가고, 다시 짠 계획은 같은 단계의 번호를 이어받는다', () => {
+    const w = world(); const a = add(w, '가 하기'), b = add(w, '나 하기');
+    const plan = (items: string[], todos?: number[][], skip: { id: number; reason: string }[] = []) => { const r = w.td.planned(w.tm.id, items, todos, skip, false); if ('error' in r) return r.error; w.store.setChecklist(w.tm.id, items, undefined, r.links); return r.commit(); };
+    plan(['가 만들기', '시험'], [[a], []], [{ id: b, reason: '이미 되어 있음' }]);
+    expect(st(w, b)).toMatchObject({ state: 'ready', hold: 1, why: '이미 되어 있음' });
+    expect(events(w)).toHaveLength(1);
+    expect(plan(['가 만들기', '시험', '보고'])).toBe('');
+    expect(w.td.stepsOf(st(w, a))).toHaveLength(1);
+    w.store.checkItem(w.tm.id, 0, true); // 다 끝낸 할 일은 새 계획에 없어도 거절하지 않는다
+    expect(plan(['보고'])).toBe('');
+  });
+
+  it('지난 일의 계획이 남아 있어도 짧은 답으로 끝난 새 일은 확인 중이 된다 · 글로만 답해도 이어진다', async () => {
+    const w = world(); const a = add(w, '첫 일');
+    w.store.setChecklist(w.tm.id, ['첫 일 하기'], [1], [[a]]); w.td.set(st(w, a), { state: 'done' }, '엔진');
+    const b = add(w, '둘째 일');
+    w.setTeam((t) => { t.report('done', '끝냈다. https://github.com/acme/shop/pull/7'); });
+    w.orch.message(w.tm.id, '둘째 일 해라', 'po'); await w.idle();
+    expect(st(w, b)).toMatchObject({ state: 'check', result: '끝냈다. https://github.com/acme/shop/pull/7' });
+    expect(w.td.links(b, 'pr').map((l) => l.ref)).toEqual(['https://github.com/acme/shop/pull/7']);
+    expect(events(w)).toEqual([]);
+  });
+
+  it('보고를 마치는 순간 온 지시는 묻히지 않고 이어서 전하며, 그 할 일은 끝난 것으로 치지 않는다', async () => {
+    const w = world(); let n = 0; let late = 0;
+    w.setTeam((t) => { if (n++) return t.report('done', '둘째도 끝'); t.report('done', '첫째 끝'); late = add(w, '늦게 온 일'); w.orch.message(w.tm.id, `이것도 해라${w.td.tag(DEFAULT_ORG, [late])}`, 'po'); return ''; });
+    const a = add(w, '첫 일'); w.orch.message(w.tm.id, `첫 일 해라${w.td.tag(DEFAULT_ORG, [a])}`, 'po');
+    await w.until(() => n === 2 && !w.orch.isRunning(w.tm.id));
+    expect(w.prompts.team.at(-1)).toContain('이것도 해라');
+    expect([st(w, a).result, st(w, late).result]).toEqual(['첫째 끝', '둘째도 끝']);
+  });
+
+  it('팀이 스스로 정한 것은 기준이 있을 때만, 같은 것은 한 번만 올라온다', () => {
+    const w = world();
+    expect(w.td.fromTeam(w.tm.id, { title: '변수 이름을 바꿈', kind: 'self', why: '보기 좋게' })).toContain('basis');
+    w.td.fromTeam(w.tm.id, { title: '최대 10장까지만', kind: 'self', basis: 'visible', why: '느려져서' });
+    expect(w.td.fromTeam(w.tm.id, { title: '최대 10장까지만', kind: 'self', basis: 'visible', why: '느려져서' })).toContain('이미');
+    w.td.fromTeam(w.tm.id, { title: '로그인이 가끔 풀림', kind: 'defect', why: '쿠키 문제' });
+    expect(all(w).map((t) => [t.kind, t.state, t.hold, t.by]).sort()).toEqual([['defect', 'ready', true, '팀'], ['self', 'done', false, '팀']]);
+    expect(w.td.counts(DEFAULT_ORG).self).toBe(1);
+  });
+
+  it('PR 병합 → 개발 표시, 배포 감시 성공 → 운영 표시와 끝남, 실패면 그대로', () => {
+    const w = world(); const a = add(w, '가 하기');
+    const pr = { url: 'https://github.com/acme/shop/pull/9', team_id: w.tm.id, state: 'OPEN', created_at: new Date(Date.now() + 1000).toISOString() };
+    w.td.prs = () => [pr] as never;
+    w.td.set(st(w, a), { state: 'check' }, '팀'); w.td.marks();
+    expect(w.td.links(a, 'pr')).toHaveLength(1); expect(st(w, a).dev_at).toBeNull();
+    pr.state = 'MERGED'; w.td.marks(); expect(st(w, a).dev_at).toBeTruthy();
+    w.td.link(a, 'watch', 'w-1', 'running|prod'); w.td.watched('w-1', 'failure'); expect(st(w, a)).toMatchObject({ state: 'check', prod_at: null });
+    w.td.link(a, 'watch', 'w-2', 'running|prod'); w.td.watched('w-2', 'success'); expect(st(w, a).state).toBe('done'); expect(st(w, a).prod_at).toBeTruthy();
+    // 할 일이 둘이면 어느 것의 PR 인지 몰라 저절로 잇지 않는다
+    const b = add(w, '나'), c = add(w, '다'); w.td.marks(); expect(w.td.links(b, 'pr').length + w.td.links(c, 'pr').length).toBe(0);
+  });
+});
