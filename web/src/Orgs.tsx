@@ -171,6 +171,8 @@ function OrgEditor({ o, ro, snap }: { o: OrgView; ro: boolean; snap: StateSnapsh
         </span></div>
       <SuperCard o={o} s={snap.superByOrg?.[o.id]} ro={ro} />
       <PermitLog orgId={o.id} />
+      {snap.todosByOrg?.[o.id] && <div className="set-row"><label htmlFor={`ta-${o.id}`}>{t('다음 할 일 자동으로 보내기')}<small>{t('팀이 완료를 보고하거나 쉬면 「보낼 것」을 정한 순서대로 보냅니다(같은 영역끼리 최대 3개) · 끄면 직접 누르거나 총괄이 보낼 때만')}</small></label>
+        <span className="set-v"><input id={`ta-${o.id}`} className="switch" type="checkbox" disabled={ro} checked={snap.todosByOrg[o.id]!.auto} onChange={(e) => { const on = e.target.checked; void act(async () => { await api(`/api/todos/auto?org=${o.id}`, 'PUT', { on }); await refreshState(); }, t('저장했습니다')); }} /></span></div>}
       <SplitCard o={o} v={snap.splitByOrg?.[o.id]} ro={ro} />
       <HoursCard o={o} v={snap.hoursByOrg?.[o.id]} teams={snap.teams.filter((tm) => (tm.org_id ?? 'o-default') === o.id)} ro={ro} />
       <label className="org-brief">{t('총괄 지시서(이 조직)')}<small className="muted">{t('이 조직 총괄이 늘 지킬 것 · 기획 문서 경로 등')}</small>

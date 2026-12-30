@@ -9,6 +9,7 @@ import { NullNotifier } from '../server/notify/index.ts';
 import type { PoTools } from '../server/po/agent.ts';
 import { PoHub } from '../server/po/hub.ts';
 import { HeavySlots } from '../server/po/slots.ts';
+import { restartGate } from '../server/restart/gate.ts';
 import { purgeMessages } from '../server/purge.ts';
 import { Search } from '../server/search/index.ts';
 import { DEFAULT_ORG } from '../server/store.ts';
@@ -330,5 +331,103 @@ describe('할 일 ↔ 팀 계획·PR·배포', () => {
     w.td.link(a, 'watch', 'w-2', 'running|prod'); w.td.watched('w-2', 'success'); expect(st(w, a).state).toBe('done'); expect(st(w, a).prod_at).toBeTruthy();
     // 할 일이 둘이면 어느 것의 PR 인지 몰라 저절로 잇지 않는다
     const b = add(w, '나'), c = add(w, '다'); w.td.marks(); expect(w.td.links(b, 'pr').length + w.td.links(c, 'pr').length).toBe(0);
+  });
+});
+
+describe('할 일: 자동으로 보내기', () => {
+  const T0 = () => Date.now() + 10 * 60_000; // 방금 끝난 팀을 쉬게 두는 1분이 지난 때
+  const ready = (w: ReturnType<typeof world>, title: string, o: object = {}) => w.td.add(DEFAULT_ORG, { title, team_id: w.tm.id, ...o }, '총괄').id;
+  const st = (w: ReturnType<typeof world>, id: number) => w.td.get(DEFAULT_ORG, id)!.state;
+  const block = (w: ReturnType<typeof world>, urgent = false) => w.hub.get(DEFAULT_ORG).autoBlock(w.tm.id, urgent, T0());
+
+  it('쉬는 팀에 사용자가 정한 순서대로, 같은 영역만 최대 3개를 한 번에 보낸다', async () => {
+    const w = world();
+    const x = ready(w, '다른 영역', { area: '목록' }), a = [1, 2, 3, 4].map((n) => ready(w, `편집 ${n}`, { area: '편집' }));
+    w.td.order(DEFAULT_ORG, [a[1]!, a[0]!], '사용자');
+    expect(w.hub.autoSend('green', T0())).toBe(3);
+    expect(w.prompts.team).toEqual([]); // 턴은 이어서 시작된다
+    await w.idle();
+    const sent = w.prompts.team[0]!;
+    expect(sent).toContain('1. 편집 2'); expect(sent).toContain('2. 편집 1'); expect(sent).toContain('3. 편집 3'); expect(sent).not.toContain('편집 4');
+    expect([st(w, x), st(w, a[3]!)]).toEqual(['ready', 'ready']);
+    expect(w.td.detail(DEFAULT_ORG, a[0]!)!.log.at(-1)).toMatchObject({ by: '엔진', what: '팀에 보냄' });
+    // 받은 것이 끝났다는 보고가 없으면 다음 것을 보내지 않는다
+    expect(block(w)).toBe('unsure'); expect(w.hub.autoSend('green', T0())).toBe(0);
+  });
+
+  it('팀이 끝났다고 보고하고 총괄이 전한 뒤에야 다음 것이 간다', async () => {
+    const w = world(); const a = ready(w, '첫 일'), b = ready(w, '다음 일');
+    w.setTeam((t) => t.report('done', '했습니다')); w.setLead(() => {}, '전합니다');
+    w.hub.autoSend('green', T0());
+    await w.until(() => st(w, a) === 'done' && !w.hub.busy);
+    expect(w.hub.get(DEFAULT_ORG).autoBlock(w.tm.id, false)).toBe('settle'); // 끝난 지 1분은 총괄이 이어 시킬 틈
+    expect(w.hub.autoSend('green', T0())).toBe(1); await w.idle();
+    expect(st(w, b)).not.toBe('ready');
+  });
+
+  it('보내지 않는 때: 끔 · 재시작 예약 · 빨강 구간 · 보류 · 제안 · 팀 없음 · 질문 · 실패 · 멈춤 · 다른 팀 기다림 · 운영 시간', () => {
+    const w = world(); ready(w, '일'); const org = { ...w.store.getTeam(w.tm.id)! };
+    const none = () => expect(w.hub.autoSend('green', T0())).toBe(0);
+    w.td.setAuto(DEFAULT_ORG, false); none(); w.td.setAuto(DEFAULT_ORG, true);
+    const keep = restartGate.planned; restartGate.planned = () => true; none(); restartGate.planned = keep;
+    expect(w.hub.autoSend('red', T0())).toBe(0);
+    w.store.updateTeam(w.tm.id, { question: JSON.stringify({ text: '?', options: [] }) }); expect(block(w)).toBe('ask'); expect(block(w, true)).toBe('ask'); none();
+    w.store.updateTeam(w.tm.id, { question: null, state: 'paused', pause_kind: 'login' }); expect(block(w, true)).toBe('paused'); none();
+    w.store.updateTeam(w.tm.id, { state: org.state, pause_kind: null });
+    w.store.setKv(`todos:failed:${w.tm.id}`, true); expect(block(w)).toBe('failed'); none(); w.store.setKv(`todos:failed:${w.tm.id}`, false);
+    const waits = w.orch.waits; w.orch.waits = { open: () => true } as never; expect(block(w)).toBe('wait'); none(); w.orch.waits = waits;
+    const hours = w.orch.hours; w.orch.hours = { closed: () => true, view: () => ({ phase: 'closed' }) } as never; expect(block(w, true)).toBe('hours'); none();
+    w.orch.hours = { closed: () => false, view: () => ({ phase: 'warn' }) } as never; expect(block(w)).toBe('hours'); expect(block(w, true)).toBeNull(); w.orch.hours = hours;
+    w.store.addPoEvent('team_reply', w.tm.id, { answer: 'x' }); expect(block(w)).toBe('lead');
+    const w2 = world(); ready(w2, '보류', { hold: true }); w2.td.add(DEFAULT_ORG, { title: '팀 없음' }, '총괄'); expect(w2.hub.autoSend('green', T0())).toBe(0);
+  });
+
+  it('업무 팀은 완료를 보고한 뒤에만, 미리 정한 종료 조건이 있으면 보내지 않는다', () => {
+    const w = world(); const p = w.store.insertProposal({ project_id: null, title: '업무', instruction: 'x', brief: 'x', template_id: 'tpl-dev', roles: w.store.getTemplate('tpl-dev')!.roles, priority: 'normal', budget_usd: 5, note: '' } as never);
+    const t = w.orch.createFromProposal(p.id); const lead = w.hub.get(DEFAULT_ORG);
+    expect(lead.autoBlock(t.id, false, T0())).toBe('paused'); // 아직 시작 전
+    w.store.updateTeam(t.id, { state: 'waiting_human', question: JSON.stringify({ text: '끝', options: [], kind: 'close' }) });
+    expect(lead.autoBlock(t.id, false, T0())).toBeNull();
+    w.store.setKv(`finishcond:${t.id}`, { text: 'x', quote: 'x' }); expect(lead.autoBlock(t.id, false, T0())).toBe('finish');
+  });
+
+  it('일하는 중에는 급한 것만 끼어들고, 30분 안에 또 끼어들려면 이유가 있어야 한다 · 사용자 「지금 보내기」는 제한 없음', async () => {
+    const w = world(); let go = () => {}; const gate = new Promise<void>((r) => { go = r; });
+    w.setTeam(() => gate);
+    w.orch.message(w.tm.id, '큰 일 해라', 'po'); await w.until(() => w.prompts.team.length === 1);
+    const n = ready(w, '보통'), u = ready(w, '급한 것', { urgent: true });
+    expect(block(w)).toBe('busy');
+    expect(w.hub.autoSend('green', Date.now())).toBe(1); expect([st(w, n), st(w, u)]).toEqual(['ready', 'sent']);
+    const u2 = ready(w, '또 급한 것', { urgent: true });
+    expect(w.hub.autoSend('green', Date.now())).toBe(0);
+    expect(await w.tools().sendToTeam(w.tm.id, '이것도 해라')).toContain('interrupt_reason');
+    expect(await w.tools().sendToTeam(w.tm.id, '방향이 틀렸다', undefined, { none: '방향 고침' }, '하던 일이 틀리게 됨')).toContain('전달했다');
+    w.td.set(w.td.get(DEFAULT_ORG, u2)!, { why: '주문이 안 됨' }, '총괄'); expect(w.hub.autoSend('green', Date.now())).toBe(1);
+    expect((await w.req('POST', `/api/todos/${n}/send`)).j.to).toBe('team');
+    go(); await w.idle();
+  });
+
+  it('할 일 하나를 끝냈고 커밋 안 한 변경이 없을 때만 일하는 중에 다음 것이 간다(하는 중 최대 3개)', async () => {
+    const w = world(); let go = () => {}; const gate = new Promise<void>((r) => { go = r; });
+    w.setTeam(() => gate); w.orch.message(w.tm.id, '일 해라', 'po'); await w.until(() => w.prompts.team.length === 1);
+    const [a, b] = ['가', '나'].map((x) => { const i = ready(w, x); w.td.sent(DEFAULT_ORG, [i], w.tm.id, '총괄'); return i; });
+    const c = ready(w, '다');
+    expect(w.td.oneDone(w.tm.id, c, 'x')).toHaveProperty('error');
+    expect(w.td.oneDone(w.tm.id, a!, '가 끝')).toEqual({ left: 1 });
+    expect(w.hub.autoSend('green')).toBe(0); // 커밋 확인 전
+    w.store.setKv(`todos:gap:${w.tm.id}`, Date.now());
+    expect(w.hub.autoSend('green')).toBe(1); expect(st(w, c)).toBe('sent'); expect(st(w, b!)).toBe('sent');
+    ready(w, '라'); expect(w.hub.autoSend('green')).toBe(0); // 신호 하나에 한 번만
+    go(); await w.idle();
+  });
+
+  it('총괄에게: 저절로 보낸 것과 팀이 안 정해진 것을 한 번씩 알린다 · 끄기는 조직마다', async () => {
+    const w = world(); ready(w, '저절로 간 일'); w.td.add(DEFAULT_ORG, { title: '갈 팀 없는 일' }, '총괄');
+    w.hub.autoSend('green', T0()); await w.idle();
+    const n = w.td.poNote(DEFAULT_ORG)!; expect(n.text).toMatch(/다시 보내지 마라.*저절로 간 일/); expect(n.text).toMatch(/팀이 안 정해져.*갈 팀 없는 일/); n.commit();
+    expect(w.td.poNote(DEFAULT_ORG)?.text ?? '').not.toMatch(/다시 보내지|안 정해져/);
+    const o = w.store.insertOrg({ name: '둘째', color: '#111' });
+    expect((await w.req('PUT', '/api/todos/auto', { on: false }, o.id)).status).toBe(200);
+    expect([w.td.autoOn(o.id), w.td.autoOn(DEFAULT_ORG)]).toEqual([false, true]);
   });
 });

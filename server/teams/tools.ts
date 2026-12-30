@@ -10,6 +10,8 @@ const T: typeof tool = (n, d, s, h, x) => tool(n, d, s, h, { ...x, alwaysLoad: t
 
 export interface TeamTools {
   setPlan(items: string[], estMin?: (number | null)[], todos?: number[][], skip?: { id: number; reason: string }[]): string;
+  /** 받은 할 일 여러 개 가운데 하나를 끝냄 */
+  todoDone?(id: number, result: string): Promise<string>;
   /** 팀이 스스로 정한 것·찾은 결함을 「할 일」 화면에 올린다 */
   recordDecision?(p: { title: string; kind: 'self' | 'defect'; basis?: TodoBasis; why: string }): string;
   reportProgress?(percent: number, doing: string): string;
@@ -79,6 +81,7 @@ export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: stri
       todos: z.array(z.array(z.number().int())).optional().describe('items 와 같은 순서로, 그 단계가 처리하는 할 일 번호(지시 끝의 「[할 일] #12 …」). 예: [[12], [12, 15], []]'),
       todo_skip: z.array(z.object({ id: z.number().int(), reason: z.string().min(3).max(300) })).max(20).optional().describe('받은 할 일 가운데 이 계획에 넣지 않는 것과 이유(이미 끝냄·범위 밖 등)'),
     }, async (a) => text(impl.setPlan(a.items, a.est_min, a.todos, a.todo_skip))),
+    ...(impl.todoDone ? [T('todo_done', '받은 할 일이 여러 개일 때 하나를 완전히 끝냈다고(시험·커밋까지) 표시한다. 화면에 바로 보이고, 커밋하지 않은 변경이 없으면 다음 할 일이 이어서 올 수 있다. 마지막 것이면 이것 말고 report 를 쓴다', { id: z.number().int().positive().describe('할 일 번호'), result: z.string().min(3).max(500).describe('결과 한 줄') }, async (a) => text(await impl.todoDone!(a.id, a.result)))] : []),
     ...(impl.recordDecision ? [T('record_decision', '지시에 없던 것을 스스로 정했거나 범위 밖 결함을 찾았을 때 사용자 「할 일」 화면에 올린다. kind self 는 넷 중 하나일 때만: visible 사용자 눈에 보이는 동작·문구·제한값이 달라짐 · differs 지시·시안과 다르게 했거나 범위를 줄이거나 미룸 · risk 돈·데이터·외부 서비스에 닿거나 되돌리기 어려움 · rule 앞으로 계속 쓸 규칙. 변수 이름·구현·시험 방법은 올리지 않는다. 답을 기다리지 않고 계속 일한다(답이 있어야 하면 ask_human)', {
       title: z.string().min(4).max(200).describe('무엇을 정했는지 사용자가 알아볼 한 줄'), kind: z.enum(['self', 'defect']).default('self'), basis: z.enum(['visible', 'differs', 'risk', 'rule']).optional(), why: z.string().min(3).max(500).describe('그렇게 정한 이유(결함이면 어떤 문제인지)'),
     }, async (a) => text(impl.recordDecision!(a)))] : []),
@@ -139,7 +142,7 @@ export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: stri
 export const IMAGE_TOOL_NAME = 'mcp__hivelane__image_generate';
 
 export function teamToolNames(sessionRoles: boolean, readable: boolean, approval = false, image = false, split = false): string[] {
-  const n = ['set_plan', 'record_decision', 'report_progress', 'check_item', 'set_stage', 'ask_human', 'request_tools', 'report', 'wait_for_team', 'request_expand'];
+  const n = ['set_plan', 'record_decision', 'todo_done', 'report_progress', 'check_item', 'set_stage', 'ask_human', 'request_tools', 'report', 'wait_for_team', 'request_expand'];
   if (sessionRoles) n.push('delegate');
   if (readable) n.push('read_team_records');
   if (approval) n.push('request_approval');

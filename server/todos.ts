@@ -239,6 +239,7 @@ export class Todos {
   /** 팀이 받았다 */
   sent(org: string, ids: number[], teamId: string, by: string, note = ''): void {
     const m = (this.db.prepare("SELECT max(id) m FROM messages WHERE team_id = ? AND kind = 'instruction'").get(teamId) as { m: number | null }).m;
+    if (by !== '엔진' && ids.length) this.store.setKv(`todos:failed:${teamId}`, false);
     for (const id of ids) {
       const t = this.get(org, id);
       if (!t) continue;
@@ -307,6 +308,19 @@ export class Todos {
     const t = this.add(org, p.kind === 'self' ? { ...p, title, team_id: teamId, state: 'done', evidence: 'self' } : { title, kind: 'defect', why: p.why, team_id: teamId, hold: true }, '팀');
     return p.kind === 'self' ? `적었다(#${t.id}). 사용자의 확인을 기다리지 말고 계속해라. 바꾸라고 하면 지시로 온다.` : `결함으로 적었다(#${t.id}). 총괄이 언제 고칠지 정한다. 지금 일의 범위 밖이면 고치지 마라.`;
   }
+  /** 팀이 할 일 하나를 끝냄(다른 할 일이 더 남아 있을 때) */
+  oneDone(teamId: string, id: number, result: string): { error: string } | { left: number } {
+    const t = this.ofTeam(teamId, ['sent', 'doing']).find((x) => x.id === id);
+    if (!t) return { error: `#${id} 은(는) 이 팀이 하는 중인 할 일이 아니다.` };
+    this.link(id, 'report', `${teamId}:${nowIso()}`);
+    this.set(t, { state: 'check', result: resultOf(result), evidence: 'report' }, '팀', '팀 완료 보고', resultOf(result));
+    return { left: this.ofTeam(teamId, ['sent', 'doing']).length };
+  }
+  /** 승인을 기다리는 팀 제안에 걸려 있나 */
+  proposed(t: TodoRow): boolean { return this.links(t.id, 'proposal').some((l) => this.store.getProposal(l.ref)?.status === 'pending'); }
+  /** 마지막 일을 실패로 보고한 팀 — 사람이나 총괄이 다시 지시할 때까지 저절로 보내지 않는다 */
+  failed(teamId: string): boolean { return this.store.getKv<boolean>(`todos:failed:${teamId}`, false); }
+
   /** PR·감시 결과를 할 일에 잇고 개발·운영 표시를 붙인다(엔진 주기) */
   marks(): void {
     const prs = this.prs();
@@ -362,6 +376,9 @@ export class Todos {
       // 사용자가 팀에 직접 시킨 일은 사용자가 보고를 바로 받았다
       this.set(t, { state: direct ? 'done' : 'check', result: line, evidence: 'report' }, '팀', direct ? '끝남' : '팀 완료 보고', line);
     }
+    this.store.setKv(`todos:failed:${teamId}`, status === 'failed');
+    // 하나씩 끝냈다고 한 것도 사용자가 이 보고로 받았다
+    if (direct && status === 'done') for (const t of this.ofTeam(teamId, ['check'])) if (t.evidence === 'report') this.set(t, { state: 'done' }, '엔진', '끝남');
     const tell = left.filter((t) => t.asked < 2);
     for (const t of tell) this.set(t, { asked: 2 }, '엔진');
     if (tell.length) this.miss(teamId, tell, null);
@@ -427,7 +444,7 @@ export class Todos {
   /* ---------- 총괄에게 알리는 줄(턴을 새로 만들지 않고 다음 턴에 붙는다) ---------- */
   poNote(org: string): { text: string; commit: () => void } | null {
     const key = `todos:told:${org}`;
-    const told = this.store.getKv<{ msg: number; log: number; hello?: boolean }>(key, { msg: 0, log: 0 });
+    const told = this.store.getKv<{ msg: number; log: number; hello?: boolean; free?: number }>(key, { msg: 0, log: 0 });
     const out: string[] = [];
     const fresh = this.unmade(org, 200).items.filter((m) => m.id > told.msg).reverse();
     if (fresh.length) out.push(`할 일로 안 만든 사용자 메시지 ${fresh.length}개: ${fresh.slice(-8).map((m) => `메시지 ${m.id} 「${truncate(titleOf(m.body), 50)}」`).join(' · ')} → 지시였으면 todo_add(messages 에 번호)로 만든다. 질문·잡담이면 그대로 둔다.`);
@@ -435,11 +452,15 @@ export class Todos {
     if (autos.length) out.push(`자동 기록된 할 일: ${autos.map((t) => `#${t.id} 「${truncate(t.title, 40)}」`).join(' · ')} → 제목이 맞는지 보고 todo_update 로 정리한다.`);
     const acts = this.db.prepare("SELECT l.id, l.todo_id, l.what, l.note, t.title FROM todo_log l JOIN todos t ON t.id = l.todo_id WHERE t.org_id = ? AND l.by = '사용자' AND l.id > ? AND l.what IN ('취소', '내용 고침', '순서 바꿈', '만듦', '끝남', '보낼 것', '자동으로 보내지 않음', '자동으로 보냄') ORDER BY l.id").all(org, told.log) as { id: number; todo_id: number; what: string; note: string; title: string }[];
     if (acts.length) out.push(`사용자가 할 일 화면에서 바꾼 것: ${acts.slice(-10).map((a) => `#${a.todo_id} 「${truncate(a.title, 40)}」 ${a.what}${a.note ? `(${truncate(a.note, 60)})` : ''}`).join(' · ')}`);
+    const autoSent = this.db.prepare("SELECT l.id, l.todo_id, l.note, t.title FROM todo_log l JOIN todos t ON t.id = l.todo_id WHERE t.org_id = ? AND l.by = '엔진' AND l.what = '팀에 보냄' AND l.id > ? ORDER BY l.id").all(org, told.log) as { id: number; todo_id: number; note: string; title: string }[];
+    if (autoSent.length) out.push(`서버가 하던 일을 끝낸 팀에 보낸 것(다시 보내지 마라): ${autoSent.slice(-10).map((a) => `#${a.todo_id} 「${truncate(a.title, 40)}」 → ${a.note}`).join(' · ')}`);
+    const free = this.ready(org).filter((t) => !t.team_id && !t.hold && t.id > (told.free ?? 0) && !this.proposed(t));
+    if (free.length) out.push(`보낼 팀이 안 정해져 저절로 안 가는 할 일: ${free.slice(0, 10).map((t) => `#${t.id} 「${truncate(t.title, 40)}」`).join(' · ')} → todo_update(team_id)로 정하거나 새 팀을 제안한다. 미루려면 hold: true.`);
     if (!told.hello) out.push('새 기능 「할 일」이 켜졌다(지시서의 「할 일」 절). 이 조직에서 사용자 지시를 따로 적어 온 장부 파일이 있고 사용자가 옮기기로 했으면, 그 파일을 읽어 지시와 스스로 정한 것만 todo_import 로 옮긴다(먼저 dry_run: true). 장부 파일은 지우지 않는다. 장부가 없으면 할 일은 없다.');
     if (!out.length) return null;
     return {
       text: `[할 일]\n${out.map((x) => `- ${x}`).join('\n')}`,
-      commit: () => this.store.setKv(key, { msg: Math.max(told.msg, ...fresh.map((m) => m.id)), log: Math.max(told.log, ...acts.map((a) => a.id)), hello: true }),
+      commit: () => this.store.setKv(key, { msg: Math.max(told.msg, ...fresh.map((m) => m.id)), log: Math.max(told.log, ...acts.map((a) => a.id), ...autoSent.map((a) => a.id)), free: Math.max(told.free ?? 0, ...free.map((t) => t.id)), hello: true }),
     };
   }
   /** 총괄 도구 todo_list 글 */

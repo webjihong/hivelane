@@ -964,6 +964,14 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const { store } = this.deps;
     const l = this.L(teamId);
     return {
+      todoDone: async (id, result) => {
+        const r = todosOf(store).oneDone(teamId, id, result);
+        if ('error' in r) return `표시하지 않았다: ${r.error}`;
+        if (!r.left) return `#${id} 을(를) 끝냈다고 표시했다. 남은 할 일이 없으면 report 를 호출해라.`;
+        const wip = await wipCount(store.getTeam(teamId)?.worktree_path ?? '');
+        if (wip === 0) { store.setKv(`todos:gap:${teamId}`, Date.now()); return `#${id} 을(를) 끝냈다고 표시했다. 남은 할 일 ${r.left}개를 이어서 해라.`; }
+        return `#${id} 을(를) 끝냈다고 표시했다. 남은 할 일 ${r.left}개를 이어서 해라.${wip ? ` (커밋하지 않은 변경 ${wip}개가 있어 새 할 일은 이어서 보내지 않는다)` : ''}`;
+      },
       recordDecision: (p) => todosOf(store).fromTeam(teamId, p),
       setPlan: (items, est, todos, skip) => {
         const { missing } = planEstimates(items, est);

@@ -38,6 +38,8 @@ export class PoHub {
   }
 
   say(text: string, orgId?: string | null, mode?: 'queue' | 'inject' | 'first'): void { this.get(orgId).say(text, mode); }
+  /** 하던 일을 끝낸 팀에 다음 할 일을 보낸다(조직마다) */
+  autoSend(zone: string, now = Date.now()): number { let n = 0; for (const o of this.deps.store.listOrgs()) n += this.get(o.id).autoSend(zone, now); return n; }
   queueOf(orgId: string): PoQueueView | undefined { return this.agents.get(orgId)?.queue.view(); }
   cancel(orgId?: string | null): Promise<boolean> { return this.get(orgId).cancel(); }
 

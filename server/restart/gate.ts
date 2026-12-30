@@ -7,4 +7,6 @@ export const restartGate = {
   hold: false,
   /** 방금 다시 떠서 정상 확인을 기다리는 중 — 변경 요청도 받지 않는다(되돌리면 사라지므로) */
   booting: false,
+  /** 쉬는 틈을 기다리는 재시작 예약이 있나 — 있으면 할 일을 저절로 보내 틈을 없애지 않는다 */
+  planned: (): boolean => false,
 };

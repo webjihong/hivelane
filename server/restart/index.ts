@@ -85,6 +85,7 @@ export class RestartManager {
   private timers: NodeJS.Timeout[] = [];
 
   constructor(private readonly d: RestartDeps) {
+    restartGate.planned = () => !!this.plan;
     this.origin = originOf(d.cfg.home);
     this.root = this.origin?.root ?? runtimeRoot();
     this.running = { version: VERSION, sha: this.origin ? this.origin.sha : this.kind === 'source' && this.root ? headOf(this.root) : null };

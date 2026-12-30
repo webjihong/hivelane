@@ -46,6 +46,9 @@ export class Engine {
     deps.slots.onChange = () => { const s = deps.slots.stats; this.last = { ...this.last, heavyRunning: s.running, heavyWaiting: s.waiting }; bus.emitEvent({ type: 'resource', sample: this.last }); };
   }
 
+  /** 틱이 끝날 때마다(할 일 자동 보내기) */
+  afterTick: ((zone: string, now: number) => void) | null = null;
+
   start(): void {
     if (this.timer) return;
     const every = this.deps.intervalMs ?? 5000;
@@ -57,7 +60,7 @@ export class Engine {
   async tick(now = Date.now()): Promise<void> {
     if (this.ticking) return;
     this.ticking = true;
-    try { await this.tickInner(now); } catch (e) { log.error('엔진 틱 실패', e); } finally { this.ticking = false; }
+    try { await this.tickInner(now); this.afterTick?.(this.last.zone, now); } catch (e) { log.error('엔진 틱 실패', e); } finally { this.ticking = false; }
   }
 
   private async tickInner(now: number): Promise<void> {

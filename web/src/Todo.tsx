@@ -19,7 +19,7 @@ const WHO: Record<string, string> = { 사용자: t('나'), 총괄: t('총괄'), 
 const WHAT: Record<string, string> = {
   만듦: t('만듦@할 일'), '자동 기록': t('자동 기록'), '팀에 보냄': t('팀에 보냄'), '추가 지시': t('추가 지시'), 고침: t('고침@할 일'), '내용 고침': t('내용 고침'), '순서 바꿈': t('순서 바꿈'), '지금 보내라고 함': t('지금 보내라고 함'), '바꾸라고 함': t('바꾸라고 함'), 답함: t('답함'),
   확인함: t('확인함'), 합침: t('합침'), '팀 제안 거절': t('팀 제안 거절'), '실패 보고': t('실패 보고'), '팀 완료 보고': t('팀 완료 보고'), '보낼 것으로 되돌림': t('보낼 것으로 되돌림'), '장부에서 옮김': t('장부에서 옮김'), '다른 조직에 전달': t('다른 조직에 전달'), '회신 받음': t('회신 받음'), '실패 회신': t('실패 회신'),
-  '자동으로 보내지 않음': t('자동으로 보내지 않음'), '자동으로 보냄': t('자동으로 보냄'), '팀이 받음': t('팀이 받음'), '계획에 안 넣음': t('팀이 계획에 안 넣음'), '개발 반영': t('개발 반영'), '운영 반영': t('운영 반영'), '자동으로 팀에 보냄': t('자동으로 팀에 보냄'),
+  '자동으로 보내지 않음': t('자동으로 보내지 않음'), '자동으로 보냄': t('자동으로 보냄'), '팀이 받음': t('팀이 받음'), '계획에 안 넣음': t('팀이 계획에 안 넣음'), '개발 반영': t('개발 반영'), '운영 반영': t('운영 반영'),
   '보낼 것': STATE_LABEL.ready, 보냄: STATE_LABEL.sent, '하는 중': STATE_LABEL.doing, '확인 중': STATE_LABEL.check, '답 필요': STATE_LABEL.ask, 끝남: STATE_LABEL.done, 취소: STATE_LABEL.cancelled,
 };
 
@@ -133,7 +133,9 @@ export function Todo({ snap, focus }: { snap: StateSnapshot; focus: number[] }) 
   const [far, setFar] = useState<TodoView[]>([]);
   const went = useRef('');
   const fkey = focus.join(',');
-  const rev = Object.values(snap.todosByOrg ?? {})[0]?.rev;
+  const counts = Object.values(snap.todosByOrg ?? {})[0];
+  const rev = counts?.rev;
+  const auto = counts?.auto;
 
   // 링크로 들어온 항목: 펼치고 그 자리로. 오래전에 끝나 목록에 없으면 따로 받아 맨 위에
   useEffect(() => {
@@ -195,7 +197,7 @@ export function Todo({ snap, focus }: { snap: StateSnapshot; focus: number[] }) 
   const askRow = (x: TodoView) => line(x, { wrap: true, meta: <><span className="tq-tag ask">{t('답 필요')}</span> {[x.team_name, x.why, ago(x.updated_at, now)].filter(Boolean).join(' · ')}</>, right: <span className="tq-acts">{x.options.map((o, i) => <button key={o} type="button" className={`btn${i === 0 ? ' primary' : ''}`} onClick={() => void post(x.id, 'answer', { text: o }, t('답을 보냈습니다'))}>{o}</button>)}<button type="button" className="btn" onClick={() => setWrite(x.id)}>{t('직접 답하기')}</button></span> });
   const selfRow = (x: TodoView) => line(x, { wrap: true, meta: <><span className="tq-tag self">{x.by === '총괄' ? t('총괄이 정함') : t('팀이 정함')}</span> {[x.why, x.team_name].filter(Boolean).join(' · ')}</>, right: <span className="tq-acts"><button type="button" className="btn primary" onClick={() => void act(async () => { await api('/api/todos/ack', 'POST', { ids: [x.id] }); await refreshState(); })}>{t('확인')}</button><button type="button" className="btn" onClick={() => setWrite(x.id)}>{t('바꾸기')}</button></span> });
   const runRow = (x: TodoView) => { const tm = teamOf(x); const left = x.state === 'doing' ? tm?.progress?.remaining_min : null; return line(x, { lead: <Check x={x} pct={x.steps ? Math.round((x.steps.done / x.steps.total) * 100) : tm?.progress?.pct ?? 30} />, meta: `${[x.team_name, teamNote(x, tm)].filter(Boolean).join(' · ')}${src(x)}`, right: left != null ? <span className="tq-when">{t('약 {n}분 남음', { n: left })}</span> : null }); };
-  const readyRow = (x: TodoView, i: number) => line(x, { ready: true, lead: <><span className="tq-grip" title={t('끌어서 순서 바꾸기')} aria-hidden="true">⋮⋮</span><span className="tq-num">{i + 1}</span></>, meta: `${[x.team_name, x.proposal ? t('팀 제안 승인 기다림') : x.why, x.hold ? t('자동으로 안 보냄') : ''].filter(Boolean).join(' · ') || t('총괄이 팀을 정함')}${src(x)}`, right: x.proposal ? <a className="btn" href="#po">{t('승인하러 가기')}</a> : <button type="button" className="btn tq-send" onClick={() => void post(x.id, 'send').then((r) => { if (r) toast(r.to === 'team' ? t('팀에 보냈습니다') : t('총괄에게 보냈습니다'), 'good'); })}><span className="full">{t('지금 보내기')}</span><span className="brief">{t('보내기')}</span></button> });
+  const readyRow = (x: TodoView, i: number) => line(x, { ready: true, lead: <><span className="tq-grip" title={t('끌어서 순서 바꾸기')} aria-hidden="true">⋮⋮</span><span className="tq-num">{i + 1}</span></>, meta: `${[x.team_name, x.proposal ? t('팀 제안 승인 기다림') : x.why, x.hold ? t('자동으로 안 보냄') : auto && x.team_id && !x.why ? t('하던 일이 끝나면 보냄') : ''].filter(Boolean).join(' · ') || t('총괄이 팀을 정함')}${src(x)}`, right: x.proposal ? <a className="btn" href="#po">{t('승인하러 가기')}</a> : <button type="button" className="btn tq-send" onClick={() => void post(x.id, 'send').then((r) => { if (r) toast(r.to === 'team' ? t('팀에 보냈습니다') : t('총괄에게 보냈습니다'), 'good'); })}><span className="full">{t('지금 보내기')}</span><span className="brief">{t('보내기')}</span></button> });
   const doneRow = (x: TodoView) => line(x, { lead: <Check x={x} pct={100} />, meta: `${[x.team_name, x.state === 'cancelled' ? x.why : x.result].filter(Boolean).join(' · ')}${src(x)}`, right: <span className="tq-when">{ago(x.done_at, now)}</span> });
 
   // 끝남: 오늘·어제·지난 7일·그전
@@ -242,7 +244,7 @@ export function Todo({ snap, focus }: { snap: StateSnapshot; focus: number[] }) 
       )}
       {ready.length > 0 && (
         <section id="tq-ready" className="tq-sec">
-          <h2>{t('보낼 것')} <span className="n">{ready.length}</span></h2>
+          <h2>{t('보낼 것')} <span className="n">{ready.length}</span>{auto !== undefined && <button type="button" className="tq-link r" aria-pressed={auto} title={t('팀이 하던 일을 끝내면 다음 할 일을 순서대로 보냅니다')} onClick={() => void act(async () => { await api('/api/todos/auto', 'PUT', { on: !auto }); await refreshState(); }, auto ? t('이제 저절로 보내지 않습니다') : t('하던 일이 끝나면 저절로 보냅니다'))}>{auto ? t('자동 보내기 켬') : t('자동 보내기 끔')}</button>}</h2>
           <div className="tq-list"><Short xs={ready} n={big && !filtered && !has(ready) ? 5 : 200} row={readyRow} /></div>
         </section>
       )}

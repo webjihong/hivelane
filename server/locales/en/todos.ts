@@ -3,6 +3,8 @@ export default {
   '없거나 이미 처리된 할 일입니다': 'This to-do is gone or already handled',
   '없는 할 일입니다': 'No such to-do',
   '이미 할 일로 만들었거나 없는 메시지입니다': 'This message is gone or already a to-do',
+  '다음 할 일을 「{name}」 팀에 자동으로 보냄 · {what}': 'Next to-do sent automatically to "{name}" · {what}',
+  '일하는 중에 끼어든 이유: {reason}': 'Interrupted while working because: {reason}',
   '할 일을 「{name}」 팀에 보냄 · {what}': 'To-do sent to "{name}" · {what}',
   '할 일 보기': 'View to-do',
   '할 일 #{id} 「{title}」 지금 시작해줘': 'Start to-do #{id} "{title}" now',

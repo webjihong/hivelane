@@ -464,6 +464,8 @@ export function createApp(d: AppDeps): Hono<Env> {
     return c.json({ id: td.add(orgOf(c), { title: titleOf(m.body), messages: [m.id], hold: true }, '사용자').id });
   });
   app.put('/api/todos/order', async (c) => { const b = await body(c, z.object({ ids: z.array(z.number().int()).min(1).max(1000) })); return c.json({ ok: td.order(orgOf(c), b.ids, '사용자') > 0 }); });
+  // 이 조직의 자동 보내기 켬·끔(휴대폰에서도)
+  app.put('/api/todos/auto', async (c) => { const b = await body(c, z.object({ on: z.boolean() })); td.setAuto(orgOf(c), b.on); return c.json({ ok: true }); });
   app.post('/api/todos/ack', async (c) => {
     const b = await body(c, z.object({ ids: z.array(z.number().int()).min(1).max(1000) }));
     let n = 0;
