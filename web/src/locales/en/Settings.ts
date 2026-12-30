@@ -87,7 +87,7 @@ export default {
   '목록과 총괄 대화에서 부를 이름': "Name used in lists and Lead chat",
   '팀이 일을 시작할 때 출발점이 되는 브랜치 · 보통 main, 원격이 있으면 origin/main·origin/dev': "Branch teams start from · usually main, or origin/main · origin/dev with a remote",
   '팀은 원래 폴더가 아니라 따로 복사한 폴더에서 일합니다. 그 복사본에 설치된 패키지(node_modules)를 어떻게 마련할지 고릅니다': "Teams work in a separate worktree, not the original folder. Choose how its packages (node_modules) are provided",
-  '총괄이 이 저장소에 팀을 꾸릴 때 먼저 고르는 팀 구성 · 팀마다 바꿀 수 있음': "Team template the Lead picks first for this repository · can be changed per team",
+  '총괄은 작업 종류로 구성을 정합니다(기본 1인). 종류가 없을 때만 직접 만든 추천 구성을 여기서 골라 씁니다': "The Lead picks the team by kind of work (one person by default). A template you made is used from here only when no kind is given",
   '이 폴더에서 Claude Code 를 써 왔다면 그 메모리(MEMORY.md)를 팀이 먼저 읽습니다': "If you've used Claude Code in this folder, teams read its memory (MEMORY.md) first",
   'git 을 시작했습니다(첫 커밋 완료)': "Initialized git (first commit done)",
   'Hivelane 에 등록할 git 저장소 폴더를 고르세요': "Choose a git repository folder to register in Hivelane",

@@ -358,7 +358,7 @@ export interface ProposalView {
   after?: ProposalWait[] | null;
   /** 나눔 판단(조직 나누기 정책을 켰을 때만) */
   split?: SplitView | null;
-  /** 작업 종류(ui·simple·modify → 1인 / major·new → 다인) */
+  /** 작업 종류(모두 1인으로 시작 · major·new 는 끝에 독립 검토 1회) */
   work_type?: import('./roles.ts').WorkType | null;
   /** 도중 확장 카드: 이 팀에 역할을 더한다(새 팀을 만들지 않음) */
   expand_team_id?: string | null;

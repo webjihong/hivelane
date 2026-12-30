@@ -48,9 +48,33 @@ export function isReadOnlyLocal(cmd: string): boolean {
   if (!c || c.length > 4000) return false;
   if (/`|\$\(|<<|\btee\b|\bxargs\b|\bsudo\b/.test(c)) return false;
   // > 는 2>&1 · >/dev/null 만
-  const noSafe = c.replace(/\d?>&\d/g, '').replace(/\d?>\s*\/dev\/null/g, '');
+  const noSafe = c.replace(/\d?>&\d(?=$|[\s;&|])/g, '').replace(/\d?>\s*\/dev\/null(?=$|[\s;&|])/g, '');
   if (/>/.test(noSafe)) return false;
   return c.split(/&&|\|\||;|\||\n/).every(segmentOk);
+}
+
+/**
+ * 독립 검토 담당이 쓸 수 있는 명령인가 — 읽기 판정보다 더 좁다.
+ * 훅의 읽기 판정은 이미 가드를 통과한 명령을 빨리 허용하는 데 쓰여 `sort -o`·`git branch -D`·`git diff --output` 까지 걸러 내지는 않는다.
+ */
+const REVIEW_CMD: Record<string, RegExp> = {
+  // git 은 긴 옵션을 줄여 써도 알아듣는다(--outp=x) → 앞글자로 막는다
+  git: /^(status|log|diff|show|rev-parse)\b(?!.*\s--(ou|ext|textc))/,
+  sed: /^-n\s+\d+(,\d+)?p(\s+[^\s-]\S*)*$/,
+  sort: /^(?!.*(^|\s)(-[^\s-]*o|--o|--c))/,
+};
+const REVIEW_PLAIN = new Set(['ls', 'pwd', 'cat', 'head', 'tail', 'grep', 'egrep', 'wc', 'cut', 'tr', 'stat', 'diff', 'cmp', 'nl', 'jq', 'cd', 'echo', 'basename', 'dirname', 'true']);
+export function isReviewCommand(cmd: string): boolean {
+  if (!isReadOnlyLocal(cmd)) return false;
+  const c = cmd.trim().replace(/\d?>&\d(?=$|[\s;&|])/g, '').replace(/\d?>\s*\/dev\/null(?=$|[\s;&|])/g, '');
+  // 여러 줄·주석(#)은 따옴표 짝을 속일 수 있어 받지 않는다
+  if (/[\n\r#]/.test(c)) return false;
+  // 따옴표 밖의 괄호(<( ) · =( ) · zsh 의 *(e:…:))는 다른 명령을 돌릴 수 있고, \ · $ · {a,b} 는 옵션을 가려 쓸 수 있다
+  if (/[()]/.test(c.replace(/'[^']*'|"[^"]*"/g, '')) || /[\\$]|\{[^}]*(,|\.\.)/.test(c)) return false;
+  return c.split(/&&|\|\||[;&|\n]/).every((seg) => {
+    const [name = '', ...rest] = seg.replace(/['"]/g, '').trim().split(/\s+/); // 옵션에 붙인 따옴표를 풀고 본다
+    return !name || REVIEW_PLAIN.has(name) || !!REVIEW_CMD[name]?.test(rest.join(' '));
+  });
 }
 
 /** 이 도구 호출이 읽기만 하는가(훅이 명시적으로 허용할 대상) */

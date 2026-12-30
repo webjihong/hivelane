@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>A control room on your Mac: run several AI dev teams and hand them work through a messenger</b><br />
-  Tell the Lead AI what you need. It puts together a team (PM, developer, QA), the teams work in parallel, and you only step in when a decision is needed.
+  Tell the Lead AI what you need. It sets up a team for each job, the teams work in parallel, and you only step in when a decision is needed.
 </p>
 
 <p align="center">
@@ -36,7 +36,7 @@ Hivelane turns this into something that works **like a company**.
 | At a company | In Hivelane |
 |---|---|
 | You tell your manager "please take care of this" | You tell the **Lead** (an AI) in a chat |
-| The manager puts together the right team | The Lead **proposes a team** (PM, developer, QA, …), and the team is created when you approve |
+| The manager puts together the right team | The Lead **proposes a team** (one developer by default, more roles when the job needs them), and the team is created when you approve |
 | Teams work at their own desks at the same time | Each team works at the same time in its **own separate working folder** (git worktree) |
 | When a decision is needed, they ask you | When a team gets stuck it posts a **question**, and you answer with one click |
 | When the office gets crowded, schedules are adjusted | The **Lead engine** watches your Mac's CPU and memory and pauses and resumes teams |
@@ -57,7 +57,7 @@ Everything runs **on your Mac**. Your code and records never go to another serve
 
 ### 1. Say what you need, and the Lead builds a team
 
-Say something like "Payment went through, but the order still shows as awaiting payment. Please fix it," and the Lead sizes up the job and proposes a team put together from roles: one developer for a small change, PM + developer + QA for a new feature, and always a verifying role for risky work. Approve it and the team is created and starts right away. Ask "Give me a rundown of where the teams are" and you get a table (screenshot above).
+Say something like "Payment went through, but the order still shows as awaiting payment. Please fix it," and the Lead sizes up the job and proposes a team put together from roles: one developer from start to finish, plus one independent read-only review for a large change or new feature, and always a verifying role for risky work. Approve it and the team is created and starts right away. Ask "Give me a rundown of where the teams are" and you get a table (screenshot above).
 
 **Keep talking while the Lead works.** Messages you send while the Lead is thinking line up in a visible **queue** above the input. You can let one wait its turn, **add it to the current work** (⌘Enter) or **handle it first** (⇧⌘Enter; the interrupted work resumes by itself afterwards), and edit, cancel or reorder them. Long waits such as CI runs, PR checks, ECS deploys or long terminal commands go to **watches**: the Lead ends its turn and is told when they finish. If the Lead leaves a server or a test running, you still get the answer at once: *Answered · N background tasks running* lists each task with a button to stop it.
 
@@ -219,7 +219,7 @@ There are already several tools for running multiple AI coding agents at once. M
 | | Plain Claude Code | Parallel-session tools<br/>(e.g. [Conductor](https://www.conductor.build), [Claude Squad](https://github.com/smtg-ai/claude-squad), Crystal, Vibe Kanban) | Cloud agents<br/>(e.g. Codex cloud, Devin) | **Hivelane** |
 |---|---|---|---|---|
 | Who divides up the work | You | You (instructing each session yourself) | You (per task) | **The Lead AI proposes the team**, you approve |
-| Roles within one task | One agent (+ subagents) | One agent per session | One agent | **A PM delegates to developer, QA and reviewer** |
+| Roles within one task | One agent (+ subagents) | One agent per session | One agent | **One developer plus an independent review, or a PM with developers, QA and reviewers** |
 | Task isolation | Same folder | git worktree | Cloud container | git worktree |
 | Mac load management | None | Mostly none | N/A (cloud) | **Pauses and resumes teams based on CPU and memory, heavy command queue** |
 | Human check-ins | Answer in the terminal | Per session in the app | On the web | **Questions gathered at the top of To-dos, answered with buttons** · approval required for production commands |

@@ -21,7 +21,7 @@ import { apiAtLeast, knowledgeOf, normActivity } from './compat.ts';
 import { queueBadge } from './QueueBar.tsx';
 import { TodoMark, useTodos } from './todos.tsx';
 import { dockStyle, PoDock } from './Dock.tsx';
-import { assembleFrom, checkRoles, compositionLabel, defaultPicks, picksOf, WORK_TYPE_LABEL, WORK_TYPES, type WorkType } from '../../shared/roles.ts';
+import { assembleFrom, checkRoles, compositionLabel, defaultPicks, picksOf, wantsReview, WORK_TYPE_LABEL, WORK_TYPES, type WorkType } from '../../shared/roles.ts';
 
 const HINTS = [t('팀들 지금 어디까지 했어?'), t('어제 바뀐 파일 알려줘')];
 
@@ -54,6 +54,8 @@ function ProposalCard({ p, snap }: { p: ProposalView; snap: StateSnapshot }) {
   const [workType, setWorkType] = useState<WorkType | ''>(p.work_type ?? '');
   const changeType = (w: WorkType) => { setWorkType(w); if (catalog.length) rebuild(defaultPicks(w, { risk: p.risk ?? [] })); };
   const solo = compositionLabel(roles).startsWith('1인');
+  // 서버가 검토를 챙기는 판(27)부터만 적는다
+  const review = apiAtLeast(snap, 27) && !p.expand_team_id && catalog.length > 0 && wantsReview(catalog, workType || null, roles);
   const safety = catalog.length ? checkRoles(catalog, roles, { risk: p.risk ?? [], max: snap.settings.maxTeamMembers ?? 5 }) : null;
   const assembled = catalog.length > 0 && roles.some((r) => r.role);
   const approve = async (confirm: boolean) => {
@@ -85,7 +87,7 @@ function ProposalCard({ p, snap }: { p: ProposalView; snap: StateSnapshot }) {
                 {WORK_TYPES.map((w) => <option key={w} value={w}>{t(WORK_TYPE_LABEL[w])}</option>)}
               </select>
             ) : <b>{workType ? t(WORK_TYPE_LABEL[workType]) : ''}</b>}
-            <span className="muted"> → {solo ? t('1인') : t('다인')}</span>
+            <span className="muted"> → {solo ? t('1인') : t('다인')}{review ? ` · ${t('끝에 독립 검토 1회')}` : ''}</span>
           </div>
         )}
         {!!p.after?.length && <div className="small"><span className="muted">{t('선행 조건')}:</span> <b>{p.after.map(waitOne).join(', ')}</b> <span className="muted">{t('이 풀린 뒤 시작')}</span></div>}

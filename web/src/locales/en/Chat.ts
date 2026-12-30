@@ -83,6 +83,7 @@ export default {
   '(정하지 않음)': '(not set)',
   '1인': 'solo',
   '다인': 'multi-person',
+  '끝에 독립 검토 1회': 'one independent review at the end',
   'UI 수정': 'UI change',
   '단순 기능 수정': 'Simple fix',
   '기존 기능 수정': 'Change to an existing feature',

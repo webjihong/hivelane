@@ -24,7 +24,7 @@ import { matchesAny } from '../util.ts';
 import { judgeBash } from '../agents/guard.ts';
 import { nowIso, parseJson, truncate } from '../util.ts';
 import { descendants, listProcs, signalTree } from '../po/resources.ts';
-import { pmPrompt, rolePrompt } from '../agents/prompts.ts';
+import { pmPrompt, REVIEW_KEY, reviewerPrompt, rolePrompt } from '../agents/prompts.ts';
 import { presetTools, TurnHandle, type TurnResult, type TurnSpec } from '../agents/runner.ts';
 import type { HeavySlots } from '../po/slots.ts';
 import { expandGrant, IMAGE_TOOL_NAME, imageMcpServer, teamMcpServer, teamToolNames, type TeamTools } from './tools.ts';
@@ -33,8 +33,8 @@ import { todosOf } from '../todos.ts';
 import { moveProposalLink, replyToRequester, type SelfRepo } from '../xorg.ts';
 import type { AccountManager } from '../accounts.ts';
 import { isSolo, type MemberPick, type Priority, type Project, type TemplateRole, type ToolPreset, type Zone } from '../../shared/types.ts';
-import { compositionLabel, picksExact, planChanges, planMembers, roleOf, type MemberPlan } from '../../shared/roles.ts';
-import { assemble, checkTeam, listRoles } from './roles.ts';
+import { bigWork, compositionLabel, picksExact, wantsReview, planChanges, planMembers, roleOf, type MemberPlan } from '../../shared/roles.ts';
+import { assemble, BUILTIN_ROLES, checkTeam, getRole, listRoles } from './roles.ts';
 import { laneGuard, setLanes, settleSplit, splitCfg, splitPmNote, splitWork, type Room } from '../split.ts';
 import type { SplitView } from '../../shared/split.ts';
 import { bgPid, bgTasks, stopBgTask } from '../agents/background.ts';
@@ -197,7 +197,7 @@ export class Orchestrator {
     todosOf(store).approved(proposalId, team.id); // 이 제안에 걸린 할 일은 그 팀에 보낸 것이 된다
     moveProposalLink(store, proposalId, team.id); // 다른 조직 요청으로 만든 제안이면 그 팀에 「요청 원 조직」을 잇는다
     const split = settleSplit(store, p.split, roles);
-    if (p.reason || p.size || p.work_type || split) store.setKv(`compose:${team.id}`, { reason: p.reason ?? null, size: p.size ?? null, work_type: p.work_type ?? null, ...(split ? { split } : {}) });
+    if (p.reason || p.size || p.work_type || split) store.setKv(`compose:${team.id}`, { reason: p.reason ?? null, size: p.size ?? null, work_type: p.work_type ?? null, ...(split ? { split } : {}), ...(bigWork(p.work_type) ? { review: true } : {}) });
     store.addMessage({ team_id: team.id, from_label: 'PO', to_label: 'PM', kind: 'instruction', body: p.brief });
     store.addDecision(team.id, 'user', 'approve', st('팀 구성 승인 · {roles}', { roles: roles.map((r) => `${r.name}(${r.model}${r.mode === 'session' && r.key !== 'pm' ? st('·독립') : ''})`).join(', ') }));
     // 제안에 적힌 선행 조건: 그것이 풀릴 때까지 시작하지 않는다
@@ -474,6 +474,25 @@ export class Orchestrator {
     store.setKv(`roles:${team.id}`, roles);
   }
 
+  /** 끝에 독립 검토를 한 번 받는 팀인가 — 큰 일로 만든 팀만(표시가 없는 예전 팀은 그대로) · 검증 역할이 있는 동안은 그 역할이 대신하고, 빠지면 다시 필요하다 */
+  private reviews(teamId: string): boolean {
+    const c = this.deps.store.getKv<{ review?: boolean; work_type?: import('../../shared/roles.ts').WorkType | null } | null>(`compose:${teamId}`, null);
+    return !!c?.review && wantsReview(listRoles(this.deps.store), c.work_type, this.rolesOf(teamId));
+  }
+  /** 끝난 독립 검토 수(since 뒤 · 없으면 이 팀 전체) */
+  private reviewCount(teamId: string, since = ''): number {
+    return (this.deps.store.db.prepare("SELECT count(*) n FROM runs WHERE team_id = ? AND tool IN ('Agent', 'Task') AND command = ? AND status = 'ok' AND started_at >= ?").get(teamId, REVIEW_KEY, since) as { n: number }).n;
+  }
+  private jobStart(teamId: string): string {
+    return (this.deps.store.db.prepare('SELECT started_at FROM team_progress WHERE team_id = ?').get(teamId) as { started_at: string } | undefined)?.started_at ?? '';
+  }
+  /** 만든 맥락과 분리된 읽기 전용 검토 담당(팀원으로 세지 않는다 · 기록은 담당 세션에 붙는다) */
+  private reviewer(team: TeamRow, project: Project | null, lead: AgentRow): NonNullable<TurnSpec['subagents']>[string] {
+    const def = getRole(this.deps.store, 'review') ?? BUILTIN_ROLES.find((r) => r.key === 'review')!;
+    const role: TemplateRole = { key: REVIEW_KEY, name: '독립 검토', model: def.model, mode: 'subagent', tools: 'read', prompt: def.prompt };
+    return { description: '독립 검토(읽기 전용) · 구현과 검사를 마친 뒤 한 번만', prompt: reviewerPrompt(role, project), model: def.model, tools: [...presetTools('read'), 'Bash'], roleAgentId: lead.id, roleName: role.name, readOnly: true };
+  }
+
   /** 지시문은 만들 때 고정하지 않고 턴마다 현재 코드 기준으로 다시 만든다(오래 사는 직속 팀도 규칙 변경을 받는다). */
   private refreshPrompts(team: TeamRow): void {
     const { store } = this.deps;
@@ -482,7 +501,7 @@ export class Orchestrator {
     const project = store.getProject(team.project_id);
     for (const a of store.teamAgents(team.id)) {
       const want = a.role_key === 'pm'
-        ? pmPrompt({ roles, project, standing: team.lifetime === 'standing', standingBrief: team.standing_brief ?? '' })
+        ? pmPrompt({ roles, project, standing: team.lifetime === 'standing', standingBrief: team.standing_brief ?? '', review: this.reviews(team.id) })
         : (() => { const r = roles.find((x) => x.key === a.role_key); return r ? rolePrompt(r, project) : a.system_prompt; })();
       if (want !== a.system_prompt) store.updateAgent(a.id, { system_prompt: want });
     }
@@ -923,6 +942,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       const a = store.agentByRole(team.id, r.key)!;
       subagents[r.key] = { description: `${r.name} 담당`, prompt: a.system_prompt, model: r.model, tools: [...new Set([...presetTools(r.tools), ...granted, ...(image ? [IMAGE_TOOL_NAME] : [])])], roleAgentId: a.id, roleName: r.name } as AgentDefinition & { roleAgentId: string; roleName: string };
     }
+    if (this.reviews(team.id) || (isSolo(roles) && (roles[0]?.cap ?? 'write') === 'write')) subagents[REVIEW_KEY] = this.reviewer(team, project, pm);
     const wt = team.worktree_path ?? cfg.home;
     const l = this.L(team.id);
     // 프로젝트 없는 직속 팀은 등록된 프로젝트를 모두 읽을 수 있다(쓰기는 자기 폴더만)
@@ -945,6 +965,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
       mcpServers: { hivelane: teamMcpServer(impl, { sessionRoles: sessionRoles.map((r) => ({ key: r.key, name: r.name })), readableTeams: readable, approval: !!env.approval, image, split: split && !isSolo(roles) }) },
       toolsImpl: impl,
       subagents,
+      agentGate: (type) => (type === REVIEW_KEY && subagents[REVIEW_KEY]?.readOnly && this.reviewCount(team.id, this.jobStart(team.id)) >= 2 ? '독립 검토는 이번 일에서 이미 받았다(심각한 결함을 고친 뒤의 확인까지 두 번). 더 되풀이하지 말고, 남은 것은 직접 확인해 보고에 적어라.' : null),
       resume,
       maxBudgetUsd: team.budget_usd ? Math.max(0.5, team.budget_usd - team.cost_usd) + store.sessionCostOf(pm.id, resume ?? null) : null,
       priority: team.priority,
@@ -1025,7 +1046,22 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
         };
         return '임시 권한을 요청했다. 지금 턴을 끝내라. 승인되면 다음 메시지부터 그 도구를 쓸 수 있다.';
       },
-      report: (status, summary) => { l.reported = { status, summary }; return '보고를 받았다. 턴을 끝내라.'; },
+      report: (status, summary) => {
+        if (status === 'done' && this.reviews(teamId) && !this.reviewCount(teamId)) {
+          // 팀마다 한 번만 되돌린다(그 뒤의 추가 질문·작은 지시까지 매번 막지 않게)
+          if (!store.getKv<boolean>(`review_ask:${teamId}`, false)) {
+            store.setKv(`review_ask:${teamId}`, true);
+            return `아직 보고를 받지 않았다: 이 일은 끝에 독립 검토를 한 번 받는다. Agent 도구를 subagent_type="${REVIEW_KEY}" 로 한 번 부르고, 지적을 확인해 고친 뒤 다시 report 를 호출해라. 바꾼 코드가 없어 검토할 것이 없으면 그 이유를 summary 에 적어 다시 report 를 호출해라(이번에는 받는다).`;
+          }
+          if (!store.getKv<boolean>(`review_skip:${teamId}`, false)) {
+            store.setKv(`review_skip:${teamId}`, true);
+            store.addDecision(teamId, 'agent', 'review', st('독립 검토를 받지 않고 끝냄'));
+            summary = `${summary}\n\n(${st('독립 검토를 받지 않고 끝냄')})`;
+          }
+        }
+        l.reported = { status, summary };
+        return '보고를 받았다. 턴을 끝내라.';
+      },
       delegate: (roleKey, instruction) => this.delegate(teamId, roleKey, instruction),
       readTeamRecords: (otherId, q) => this.readTeamRecords(teamId, otherId, q),
       splitWork: (a) => splitWork(store, teamId, this.rolesOf(teamId), a, this.room?.()),

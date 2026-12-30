@@ -97,7 +97,7 @@ const HELP = {
   name: t('목록과 총괄 대화에서 부를 이름'),
   base: t('팀이 일을 시작할 때 출발점이 되는 브랜치 · 보통 main, 원격이 있으면 origin/main·origin/dev'),
   deps: t('팀은 원래 폴더가 아니라 따로 복사한 폴더에서 일합니다. 그 복사본에 설치된 패키지(node_modules)를 어떻게 마련할지 고릅니다'),
-  tpl: t('총괄이 이 저장소에 팀을 꾸릴 때 먼저 고르는 팀 구성 · 팀마다 바꿀 수 있음'),
+  tpl: t('총괄은 작업 종류로 구성을 정합니다(기본 1인). 종류가 없을 때만 직접 만든 추천 구성을 여기서 골라 씁니다'),
   mem: t('이 폴더에서 Claude Code 를 써 왔다면 그 메모리(MEMORY.md)를 팀이 먼저 읽습니다'),
 };
 
@@ -107,7 +107,7 @@ function ProjectNew({ snap }: { snap: StateSnapshot }) {
   const [name, setName] = useState('');
   const [baseRef, setBaseRef] = useState('');
   const [deps, setDeps] = useState<Project['deps_strategy']>('symlink');
-  const [tpl, setTpl] = useState('tpl-dev');
+  const [tpl, setTpl] = useState(() => (snap.templates.some((x) => x.id === 'tpl-solo') ? 'tpl-solo' : 'tpl-dev'));
   const [busy, setBusy] = useState(false);
   const [notGit, setNotGit] = useState<string | null>(null);
   const [linkNow, setLinkNow] = useState(false);

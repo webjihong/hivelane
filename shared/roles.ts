@@ -203,26 +203,38 @@ export function compositionLabel(roles: TemplateRole[]): string {
 }
 
 /* ---------- 작업 종류(사용자 기준) ---------- */
-/** ui = UI 수정 · simple = 단순 기능 수정 · modify = 이미 만든 기능 수정 → 1인 / major = 만든 기능의 대폭 수정 · new = 새 기능 → PM+개발+QA */
+/**
+ * ui = UI 수정 · simple = 단순 기능 수정 · modify = 이미 만든 기능 수정 · major = 만든 기능의 대폭 수정 · new = 새 기능.
+ * 모두 1인으로 시작한다. major·new 는 구현을 마친 뒤 독립 검토를 한 번 받는다. 위험 영역만 처음부터 여러 명(검증 역할 필수).
+ */
 export type WorkType = 'ui' | 'simple' | 'modify' | 'major' | 'new';
 export const WORK_TYPES: WorkType[] = ['ui', 'simple', 'modify', 'major', 'new'];
 export const WORK_TYPE_LABEL: Record<WorkType, string> = { ui: 'UI 수정', simple: '단순 기능 수정', modify: '기존 기능 수정', major: '기존 기능 대폭 수정', new: '새 기능' };
-/** 이 종류의 기본은 1인인가 */
-export const soloWork = (w: WorkType) => w === 'ui' || w === 'simple' || w === 'modify';
+/** 큰 일(대폭 수정·새 기능) — 독립 검토를 한 번 받고, 겹치지 않는 갈래가 있으면 한 팀 안에서 나눌 수 있다 */
+export const bigWork = (w: WorkType | null | undefined) => w === 'major' || w === 'new';
 
 /**
- * 작업 종류의 기본 구성. 위험 영역이면 종류와 무관하게 PM+개발+QA(검증 역할 필수 · 1인 금지).
+ * 작업 종류의 기본 구성: 1인. 위험 영역이면 종류와 무관하게 PM+개발+QA(검증 역할 필수 · 1인 금지).
  * ui 는 화면 손질이 크면(레이아웃·스타일 전반·새 화면 구성) 디자인 1명, 아니면 개발 1명.
  */
-export function defaultPicks(w: WorkType, o: { risk?: string[]; uiHeavy?: boolean } = {}): MemberPick[] {
-  if (o.risk?.length || !soloWork(w)) return [{ role: 'pm' }, { role: 'dev' }, { role: 'qa' }];
+export function defaultPicks(w: WorkType | null | undefined, o: { risk?: string[]; uiHeavy?: boolean } = {}): MemberPick[] {
+  if (o.risk?.length) return [{ role: 'pm' }, { role: 'dev' }, { role: 'qa' }];
   return [{ role: w === 'ui' && o.uiHeavy ? 'design' : 'dev' }];
 }
 
-/** 직접 고른 구성이 종류의 기본과 크게 어긋나나(1인 종류인데 여러 명 · 다인 종류인데 1명). 위험 영역으로 다인이 된 것은 어긋남 아님 */
-export function typeMismatch(w: WorkType, roles: TemplateRole[], risk: string[] = []): string | null {
+/** 구성 이유로 볼 수 있는 가장 짧은 길이(「필요함」 같은 말은 이유가 아니다) */
+export const REASON_MIN = 10;
+/** 기본보다 큰 구성인가 — 크면 무엇이 다른지와 기본 구성(이유가 있어야 한다), 아니면 null */
+export function overDefault(w: WorkType | null | undefined, roles: TemplateRole[], risk: string[] = []): string | null {
+  const base = defaultPicks(w, { risk });
+  if (roles.length <= base.length) return null;
+  const what = risk.length ? `위험 영역(${risk.join('·')}) 일` : w ? `「${WORK_TYPE_LABEL[w]}」` : '이 일';
+  return `${what}의 기본 구성은 ${risk.length ? 'PM+개발+QA' : `1인(개발)${bigWork(w) ? ' + 끝에 독립 검토 1회' : ''}`} 인데 ${roles.length}명(${compositionLabel(roles)})으로 냈다`;
+}
+
+/** 이 팀이 끝에 독립 검토를 한 번 받아야 하나: 큰 일이고, 고치는 팀이고, 검증 역할이 따로 없을 때 */
+export function wantsReview(catalog: RoleDef[], w: WorkType | null | undefined, roles: TemplateRole[]): boolean {
+  if (!bigWork(w) || roles.some((r) => isVerify(catalog, r))) return false;
   const solo = !roles.some((r) => r.key !== 'pm');
-  if (soloWork(w) && !solo && !risk.length) return `「${WORK_TYPE_LABEL[w]}」은 기본이 1인인데 ${roles.length}명으로 구성했다`;
-  if (!soloWork(w) && solo) return `「${WORK_TYPE_LABEL[w]}」은 기본이 PM+개발+QA 인데 1명으로 구성했다`;
-  return null;
+  return solo ? (roles[0]?.cap ?? 'write') === 'write' : roles.some((r) => r.key !== 'pm' && r.tools === 'write');
 }

@@ -854,11 +854,13 @@ function toChatView(r: ChatRow): ChatView {
 }
 
 export const BUILTIN_TEMPLATES: TeamTemplate[] = [
-  { id: 'tpl-dev', name: '기본 개발팀', description: '기능 개발·버그 수정', builtin: true, roles: [
+  { id: 'tpl-solo', name: '1인 개발(기본)', description: '모든 작업의 기본 · 큰 수정·새 기능은 끝에 독립 검토 1회', builtin: true, roles: [
+    { key: 'pm', name: '개발', model: 'opus', mode: 'session', tools: 'pm', role: 'dev', cap: 'write' }] },
+  { id: 'tpl-dev', name: '기본 개발팀', description: '위험 영역(운영·결제·DB 등)처럼 검증 역할이 따로 필요한 일', builtin: true, roles: [
     { key: 'pm', name: 'PM', model: 'opus', mode: 'session', tools: 'pm' },
     { key: 'dev', name: '개발', model: 'sonnet', mode: 'subagent', tools: 'write' },
     { key: 'qa', name: 'QA', model: 'sonnet', mode: 'subagent', tools: 'verify' }] },
-  { id: 'tpl-big', name: '큰 기능 팀', description: '되돌림이 잦은 큰 작업 · 개발 기억 유지', builtin: true, roles: [
+  { id: 'tpl-big', name: '큰 기능 팀', description: '되돌림이 잦고 검증·리뷰가 따로 필요한 큰 작업 · 1인으로 안 되는 이유가 있을 때만', builtin: true, roles: [
     { key: 'pm', name: 'PM', model: 'opus', mode: 'session', tools: 'pm' },
     { key: 'dev', name: '개발', model: 'sonnet', mode: 'session', tools: 'write' },
     { key: 'qa', name: 'QA', model: 'sonnet', mode: 'subagent', tools: 'verify' },
@@ -874,6 +876,8 @@ export const BUILTIN_TEMPLATES: TeamTemplate[] = [
 export function seedTemplates(store: Store): void {
   const have = new Set(store.listTemplates().map((t) => t.id));
   for (const t of BUILTIN_TEMPLATES) if (!have.has(t.id)) store.upsertTemplate(t);
+  // 기본 제공 구성의 예전 설명만 새 기준으로(사용자가 고친 것·만든 것과 역할은 그대로)
+  for (const [id, old] of [['tpl-dev', '기능 개발·버그 수정'], ['tpl-big', '되돌림이 잦은 큰 작업 · 개발 기억 유지']] as const) store.db.prepare('UPDATE team_templates SET description = ? WHERE id = ? AND builtin = 1 AND description = ?').run(BUILTIN_TEMPLATES.find((t) => t.id === id)!.description, id, old);
   seedRoles(store);
 }
 
@@ -881,7 +885,7 @@ export type TeamSize = 'small' | 'normal' | 'large';
 /** 크기(긴급은 「작음」)만 줬을 때의 기본 구성: 작음 = 개발 1명(PM 없이 바로) */
 export const sizeOf = (p: { size?: TeamSize | null; priority?: string | null }): TeamSize => p.size ?? (p.priority === 'urgent' ? 'small' : 'normal');
 /**
- * 제안의 템플릿(호환): 총괄이 고른 것이 있으면 그것. 없으면 큼 = 큰 기능 팀 · 보통 = 프로젝트 기본 → 기본 개발팀.
+ * 제안의 템플릿(호환): 총괄이 고른 것이 있으면 그것. 없으면 크기와 상관없이 프로젝트 기본 → 1인 개발(기본).
  * (작음은 템플릿이 아니라 역할 조립 「개발 1명」 — po/agent.ts)
  */
 export function pickTemplate(store: Store, p: { template_id?: string | null; size?: TeamSize | null; priority?: string | null; projectDefault?: string | null }): TeamTemplate {
@@ -889,6 +893,5 @@ export function pickTemplate(store: Store, p: { template_id?: string | null; siz
   if (chosen) return chosen;
   const all = store.listTemplates();
   const byId = (id: string | null | undefined) => (id ? all.find((t) => t.id === id) ?? null : null);
-  if (sizeOf(p) === 'large') { const b = byId('tpl-big'); if (b) return b; }
-  return byId(p.projectDefault) ?? byId('tpl-dev') ?? all[0]!;
+  return byId(p.projectDefault) ?? byId('tpl-solo') ?? all[0]!;
 }

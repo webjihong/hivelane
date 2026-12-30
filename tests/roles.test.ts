@@ -139,9 +139,9 @@ describe('총괄 propose_team · list_roles · 직속 팀', () => {
     const bad = b.proposeTeam({ project: pid, title: '결제 테이블 변경', instruction: 'payments 테이블에 환불 컬럼', brief: 'ALTER TABLE', members: [{ role: 'pm' }, { role: 'dev' }], priority: 'normal' });
     expect(bad).toContain('안전 규칙');
     expect(store.listProposals().some((x) => x.title === '결제 테이블 변경')).toBe(false);
-    expect(b.proposeTeam({ project: pid, title: '결제 테이블 변경', instruction: 'payments 테이블에 환불 컬럼', brief: 'ALTER TABLE', members: [{ role: 'pm' }, { role: 'dev' }, { role: 'db' }, { role: 'qa' }], priority: 'normal' })).toContain('구성 PM+개발+DB 검토+QA');
+    expect(b.proposeTeam({ project: pid, title: '결제 테이블 변경', instruction: 'payments 테이블에 환불 컬럼', brief: 'ALTER TABLE', members: [{ role: 'pm' }, { role: 'dev' }, { role: 'db' }, { role: 'qa' }], reason: '환불 컬럼 마이그레이션을 따로 검토', priority: 'normal' })).toContain('구성 PM+개발+DB 검토+QA');
     // 호환: 템플릿(역할로 펼쳐 저장)
-    expect(b.proposeTeam({ project: pid, title: '예전', instruction: 'x', brief: 'y', template_id: 'tpl-dev', priority: 'normal' })).toContain('템플릿 기본 개발팀');
+    expect(b.proposeTeam({ project: pid, title: '예전', instruction: 'x', brief: 'y', template_id: 'tpl-dev', reason: '여러 영역을 나눠 맡아야 함', priority: 'normal' })).toContain('템플릿 기본 개발팀');
     expect(store.listProposals().find((x) => x.title === '예전')!.roles.map((r) => r.key)).toEqual(['pm', 'dev', 'qa']);
     // 긴급 + 아무것도 안 고르면 개발 1명
     b.proposeTeam({ project: pid, title: '긴급', instruction: 'x', brief: 'y', priority: 'urgent' });

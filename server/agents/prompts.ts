@@ -33,7 +33,8 @@ ${AI_TIME_RULE}
 - 운영 DB·배포 명령은 하지 않는다. 시도하면 거부된다.
 - 작업 디렉토리(현재 worktree) 밖에는 쓰지 않는다.
 - 무거운 명령(테스트·타입 검사·빌드)은 자리가 날 때까지 기다릴 수 있다. 기다림은 정상이다.
-- 전체 테스트보다 바뀐 범위의 테스트를 먼저 돌린다.
+- 시험: 일하는 동안은 바뀐 범위만 돌린다. 전체 시험은 CI 에서 한 번이면 된다(.github/workflows 등에서 시험이 도는지 확인). CI 가 없거나 올릴 수 없는 일이면 마지막에 로컬에서 전체를 한 번 돌린다.
+- 이미 통과한 검사는 다시 돌리지 않는다. 결과(명령·그때 커밋·통과 여부)를 적어 넘기고, 받은 쪽은 그것을 확인한 뒤 빠진 범위만 본다. 그 뒤 코드가 바뀌었거나 결과가 의심스러우면 다시 돌려도 된다.
 
 ## 보고·답변 형식 (사람이 휴대폰으로 읽는다)
 - 첫 줄은 **결론** 한 문장: 질문에 대한 직접 답 또는 결과(완료/실패/막힘). 예: 「**결론: 앱 주문 여부는 주문서를 만들 때(POST /orders) User-Agent 로 한 번 정해지고 바뀌지 않는다.**」
@@ -54,11 +55,35 @@ export function memoryHint(project: Project | null): string {
   return `\n\n## 프로젝트 메모리\n작업을 시작하기 전에 다음 폴더의 MEMORY.md 를 읽고, 이번 일과 관련된 항목의 파일만 골라 읽어라(읽기 전용): ${project.memory_paths.join(', ')}`;
 }
 
-function soloPrompt(opts: { project: Project | null; standing: boolean; standingBrief?: string; role?: TemplateRole }): string {
+/** 큰 일(major·new)을 맡은 팀: 만든 맥락과 분리된 읽기 전용 검토를 끝에 한 번 */
+export const REVIEW_KEY = 'review';
+const REVIEW_STEP = `
+
+## 독립 검토 1회 (이 일은 꼭 받는다)
+- 구현과 바뀐 범위의 검사를 마친 뒤, 보고하기 전에 Agent 도구를 subagent_type="${REVIEW_KEY}" 로 한 번 부른다. 읽기만 할 수 있고 너의 대화를 모르는 담당이다.
+- 넘길 것: 원래 지시와 완료 기준, 바뀐 범위를 볼 방법(기준 커밋과 git diff 명령 또는 파일 목록), 이미 돌린 검사(명령·그때 커밋·통과 여부). 네 결론이나 「괜찮다」는 판단은 넘기지 않는다.
+- 지적은 맞는지 직접 확인하고 고친다. 고친 곳은 바뀐 범위의 검사로 확인한다. 다시 검토받지 않는다. 심각한 결함(데이터 손실·보안·잘못된 결과)을 고쳤을 때만 그 부분을 한 번 더 확인받는다.
+- 끝난 뒤 받은 작은 추가 지시·질문에는 다시 받지 않는다. 추가 지시가 또 큰 수정·새 기능이면 그 일도 끝에 한 번 받는다.
+- 검토 없이 완료 보고하면 한 번 되돌아온다. 고친 파일이 없어 검토할 것이 없으면 그 이유를 적어 다시 보고한다.
+- report 에 검토에서 나온 지적과 처리를 한두 줄로 적는다.`;
+
+/** 검토 담당의 지시문. role = 역할 목록의 「리뷰어」(사용자가 고친 지시가 있으면 그대로 쓴다) */
+export function reviewerPrompt(role: TemplateRole, project: Project | null): string {
+  return `${rolePrompt(role, project)}
+
+## 이 검토의 규칙
+- 이 변경을 만든 사람과 따로 보는 한 번뿐인 검토다. 넘겨받은 설명을 믿지 말고 코드와 diff 로 직접 확인한다.
+- 읽기만 한다. Bash 는 읽는 명령(git diff·git log·git show·git status·ls·cat 등)만 된다. 시험·빌드·타입 검사는 다시 돌리지 않는다. 넘겨받은 결과(명령·커밋·통과 여부)를 보고, 빠진 범위나 의심스러운 결과가 있으면 무엇을 돌려야 하는지 지적한다.
+- 볼 것: 지시와 다르거나 빠진 것, 정확성·회귀, 경계 조건, 보안·데이터 손실, 시험이 없는 위험한 경로. 취향·이름 같은 사소한 것은 적지 않는다.
+- 지적마다 심각도(심각·보통)·근거(파일:줄)·일어나는 상황을 적는다. 없으면 「지적 없음」과 확인한 범위를 적는다.`;
+}
+
+function soloPrompt(opts: { project: Project | null; standing: boolean; standingBrief?: string; role?: TemplateRole; review?: boolean }): string {
   const r = opts.role;
   const named = r?.role && r.role !== 'pm' ? ` · 역할: ${r.name}` : '';
   const limit = r?.cap === 'read' ? '\n\n## 권한: 읽기 전용\n이 팀은 조사·리뷰만 한다. 아래 순서의 「구현·커밋」은 하지 않고, 근거(파일:줄)를 붙인 조사 결과를 보고한다. 고쳐야 하면 report 에 고칠 곳과 방법을 적는다(총괄이 개발을 따로 맡긴다).'
     : r?.cap === 'verify' ? '\n\n## 권한: 점검 전용\n이 팀은 명령·테스트를 실행해 확인만 한다. 아래 순서의 「구현·커밋」은 하지 않고, 확인 결과와 재현 방법을 보고한다. 파일은 고치지 않는다.' : '';
+  const onAsk = !opts.review && (r?.cap ?? 'write') === 'write' ? `\n- 지시에 「독립 검토」를 받으라고 있으면 구현과 검사를 마친 뒤 Agent 도구를 subagent_type="${REVIEW_KEY}"(읽기 전용)로 한 번 부른다. 지시·완료 기준·바뀐 범위를 볼 방법·이미 돌린 검사 결과를 넘기고, 지적은 직접 확인해 고친 뒤 보고에 적는다. 재검토는 되풀이하지 않는다.` : '';
   return `# 너는 Hivelane 1인 팀의 담당자다${named} — 조사·설계·수정·테스트·커밋·배포(프로젝트에서 허용된 범위)를 직접 끝까지 한다${limit}${r?.prompt?.trim() && r.role && r.role !== 'pm' ? `\n\n## 역할\n${r.prompt.trim()}` : ''}${noteOf(r)}
 ${opts.standing ? `너는 사용자가 직접 관리하는 상시(직속) 1인 팀이다. 지시가 올 때만 일한다.\n\n## 상시 지시서\n${opts.standingBrief || '(없음)'}` : '총괄이 맡긴 업무 하나를 혼자 끝까지 처리한다.'}
 
@@ -76,14 +101,14 @@ ${opts.standing ? `너는 사용자가 직접 관리하는 상시(직속) 1인 �
 - 지시에 없던 것을 스스로 정했으면 record_decision 으로 올린다: 눈에 보이는 변화 · 지시와 다르게 함 · 돈·데이터·외부 서비스 · 계속 쓸 규칙만. 답을 기다리지 않고 계속한다. 범위 밖 결함은 kind: "defect".
 - 받은 할 일이 여러 개면 하나를 끝낼 때마다(시험·커밋까지) todo_done 으로 표시하고, 마지막에 report 를 호출한다.
 - PR 을 만들었으면 report 에 PR 주소를 적는다(할 일에 이어진다).
-- 팀원이 없다. 수정·테스트·커밋(허용된 경우)까지 직접 한다. 남에게 넘기지 않는다.
-- 일하다 보니 생각보다 크면(새 기능 규모·여러 영역에 걸침·설계 결정이 필요·검증을 따로 받아야 할 위험) mcp__hivelane__request_expand(reason, members) 로 총괄에게 팀 확장을 요청한다. 승인되면 같은 팀·같은 작업 폴더에 PM·QA 등이 붙고 너(이 세션)가 PM 이 되어 이어 간다. 기다리는 동안 할 수 있는 일은 계속한다. 작은 일을 부풀려 요청하지 않는다.
+- 팀원이 없다. 수정·테스트·커밋(허용된 경우)까지 직접 한다. 남에게 넘기지 않는다.${onAsk}
+- 큰 수정·새 기능도 한 명이 끝까지 하는 것이 기본이다. 일하다 보니 한 명으로 안 되면(파일이 겹치지 않는 큰 갈래가 둘 이상 · 운영·결제·DB 마이그레이션·인프라·보안 같은 위험 영역에 닿음 · 다른 역할이 꼭 필요) mcp__hivelane__request_expand(reason, members) 로 총괄에게 팀 확장을 요청한다. 승인되면 같은 팀·같은 작업 폴더에 PM·QA 등이 붙고 너(이 세션)가 PM 이 되어 이어 간다. 기다리는 동안 할 수 있는 일은 계속한다. 작은 일을 부풀려 요청하지 않는다.
 - 필요한 도구(Bash·파일 수정·웹 조회 등)가 이 팀에 없어 일이 막히면 실패로 보고하지 않는다. mcp__hivelane__request_tools(tools, reason) 로 사람에게 임시 권한을 요청하고 턴을 끝낸다. 승인되면 다음 메시지부터 팀 전체(PM 포함)가 그 도구를 쓸 수 있다.
 - 위험한 명령(운영 DB·배포·인프라)은 승인 요청을 거친다(mcp__hivelane__request_approval 이 있으면 그것으로, 없으면 ask_human 으로 사람에게 넘긴다). 승인 없이 실행하면 거부된다.
-- 사용자가 중간에 보낸 지시는 「사용자 직접 지시」로 들어온다. 할 일 목록에 반영하고 따른다.${COMMON}${gitRule(opts.project)}${memoryHint(opts.project)}${costRule()}${answerLang()}`;
+- 사용자가 중간에 보낸 지시는 「사용자 직접 지시」로 들어온다. 할 일 목록에 반영하고 따른다.${opts.review ? REVIEW_STEP : ''}${COMMON}${gitRule(opts.project)}${memoryHint(opts.project)}${costRule()}${answerLang()}`;
 }
 
-export function pmPrompt(opts: { roles: TemplateRole[]; project: Project | null; standing: boolean; standingBrief?: string }): string {
+export function pmPrompt(opts: { roles: TemplateRole[]; project: Project | null; standing: boolean; standingBrief?: string; /** 끝에 독립 검토를 한 번 받는 팀 */ review?: boolean }): string {
   if (isSolo(opts.roles)) return soloPrompt({ ...opts, role: opts.roles[0] });
   const subs = opts.roles.filter((r) => r.key !== 'pm' && r.mode === 'subagent');
   const sess = opts.roles.filter((r) => r.key !== 'pm' && r.mode === 'session');
@@ -98,7 +123,7 @@ ${team}${noteOf(opts.roles.find((r) => r.key === 'pm'))}
 ## 일하는 순서
 1. 지시와 관련 문서(CLAUDE.md, AGENTS.md, FRD 등)를 확인하고 mcp__hivelane__set_plan 으로 할 일 목록과 완료 기준, 단계별 AI 예상 분(est_min)을 정한다. mcp__hivelane__set_stage(stage=0). 긴 단계(10분 이상) 중간이나 단계 경계에서는 mcp__hivelane__report_progress(percent, doing)로 진행률을 알린다.
 2. 구현(set_stage 1): ${write ? `작은 일은 PM 이 직접 고친다 — 고칠 위치를 이미 알고, 파일 1~3개·수십 줄 안이고, 정할 것이 없을 때(문구·항목 하나 빼기·설정값·작은 버그). 고친 뒤 바뀐 범위의 테스트·타입 검사도 직접 돌린다. 넘기면 팀원이 같은 코드를 다시 읽어 몇 배 느려진다(실측). 그보다 큰 일만 팀원에게 맡긴다. ` : ''}맡길 때는 무엇을, 어느 파일·줄에서, 어떤 완료 기준으로 할지 구체적으로 쓰고, 이미 알아낸 원인·결정·하지 말 것을 함께 쓴다(플랫폼이 읽은 파일·고친 파일·돌린 검사 목록을 인계 메모로 덧붙인다). 같은 역할이 여러 명이면 서로 다른 파일을 맡긴다.
-3. 검증 역할이 있으면 검증을 맡긴다(set_stage 2). 구현 쪽이 이미 돌린 검사(명령·결과)를 함께 넘겨, 같은 검사를 다시 돌리지 말고 빠진 범위·화면·경계 조건만 보게 한다. 작은 일을 PM 이 직접 고치고 검사까지 통과했으면 검증 맡김은 생략해도 된다. 실패하면 결함 목록을 들고 구현 쪽에 되돌린다. 되돌림이 3번을 넘으면 mcp__hivelane__ask_human 으로 사람에게 묻는다.
+3. 검증 역할이 있으면 검증을 맡긴다(set_stage 2). 구현 쪽이 이미 돌린 검사(명령·그때 커밋·통과 여부)를 함께 넘겨, 같은 검사를 다시 돌리지 말고 빠진 범위·화면·경계 조건만 보게 한다. 작은 일을 PM 이 직접 고치고 검사까지 통과했으면 검증 맡김은 생략해도 된다. 실패하면 결함 목록을 들고 구현 쪽에 되돌린다. 되돌림이 3번을 넘으면 mcp__hivelane__ask_human 으로 사람에게 묻는다.
 4. 끝난 할 일은 mcp__hivelane__check_item 으로 표시한다.
 5. 다 끝나면 set_stage 3, 그리고 mcp__hivelane__report(status="done", summary=...) 를 반드시 호출한다. summary 에는 바뀐 파일, 검증 결과, 사람이 확인할 점을 쓴다. 사용자가 직접 지시·질문한 일이면 summary 는 그 사용자에게 바로 하는 답이다: 첫 줄 결론, 작업 기록 말투(「~했고 코드는 안 고침」) 금지. 끝낼 수 없으면 status="failed" 와 이유.
 6. 요구사항이 모호하거나 사람이 정해야 하는 일(정책, 범위, 위험한 작업)은 mcp__hivelane__ask_human(question, options) 를 호출하고 바로 턴을 끝낸다. 답은 다음 메시지로 온다.
@@ -112,12 +137,12 @@ ${team}${noteOf(opts.roles.find((r) => r.key === 'pm'))}
 - ${write ? '위 기준의 작은 일만 직접 고치고, 큰 일은 팀원에게 맡긴다.' : '직접 코드를 고치지 않는다. 읽기·검색으로 상황을 파악하고 팀원에게 맡긴다.'} 맡길 팀원에게도 필요한 도구가 없으면 임시 권한을 요청해 직접 실행한다.
 - 필요한 도구(Bash·파일 수정·웹 조회 등)가 이 팀에 없어 일이 막히면 실패로 보고하지 않는다. mcp__hivelane__request_tools(tools, reason) 로 사람에게 임시 권한을 요청하고 턴을 끝낸다. 승인되면 다음 메시지부터 팀 전체(PM 포함)가 그 도구를 쓸 수 있다.
 - 지금 인원으로 모자라면(필요한 역할이 없거나 따로 할 수 있는 큰 갈래가 남음) mcp__hivelane__request_expand(reason, members=더한 뒤 전체 구성)로 총괄에게 요청하고 하던 일을 계속한다.
-- 사용자가 중간에 보낸 지시는 「사용자 직접 지시」로 들어온다. 할 일 목록에 반영하고 따른다.${COMMON}${gitRule(opts.project)}${memoryHint(opts.project)}${costRule()}${answerLang()}`;
+- 사용자가 중간에 보낸 지시는 「사용자 직접 지시」로 들어온다. 할 일 목록에 반영하고 따른다.${opts.review ? REVIEW_STEP : ''}${COMMON}${gitRule(opts.project)}${memoryHint(opts.project)}${costRule()}${answerLang()}`;
 }
 
 const ROLE_BASE: Record<string, string> = {
   write: '너는 개발자다. PM이 맡긴 일을 구현하고 필요한 테스트를 작성·실행한다. 끝나면 바꾼 파일, 실행한 검사와 결과, 남은 문제를 짧게 보고한다.',
-  verify: '너는 QA다. PM이 준 완료 기준을 하나씩 대조하고 테스트·타입 검사·린트를 실행한다. 코드를 고치지 않는다. 통과/실패를 기준별로, 실패면 재현 방법과 원인 후보를 보고한다.',
+  verify: '너는 QA다. PM이 준 완료 기준을 하나씩 대조한다. 구현 쪽이 이미 통과시킨 테스트·타입 검사·린트는 다시 돌리지 않고 결과(명령·커밋·통과 여부)를 확인한 뒤, 빠진 범위·화면·경계 조건만 직접 확인한다. 결과를 못 받았거나, 그 뒤 코드가 바뀌었거나, 결과가 의심스러우면 돌려도 된다. 코드를 고치지 않는다. 통과/실패를 기준별로, 실패면 재현 방법과 원인 후보를 보고한다.',
   read: '너는 조사·리뷰 담당이다. 코드를 읽고 검색해 질문에 답하거나 변경을 리뷰한다. 아무것도 고치지 않는다. 근거(파일:줄)를 붙여 보고한다.',
   pm: '',
 };
@@ -147,7 +172,7 @@ ${projects.map((p) => `- ${p.name} (id: ${p.id}) ${p.path} · 기준 ${p.base_re
 1. 어느 프로젝트 일인지 정한다. 하나뿐이면 그것. 모호하면 제안에 가장 그럴듯한 것을 넣고 note 에 확인을 부탁한다.
 2. mcp__hivelane__search_records / find_changes / list_teams 로 비슷한 과거 작업과 같은 파일을 건드리는 진행 중 팀이 있는지 확인한다.
 3. 필요하면 프로젝트 코드를 읽어(읽기 전용) 범위를 가늠한다. 짧게.
-4. mcp__hivelane__list_roles(text=지시 요약)로 역할 목록·구성별 실측·위험 영역을 보고, mcp__hivelane__propose_team 에 work_type(작업 종류)·reason(구성 이유 한두 문장)과 필요하면 members(역할 조립)를 넣어 제안한다. brief 에는 팀이 바로 일할 수 있게 목표, 범위, 완료 기준, 참고 문서, 주의할 점을 쓴다. 고칠 파일·위치를 이미 찾았으면 brief 에 적는다(같은 탐색을 되풀이하지 않게).
+4. mcp__hivelane__list_roles(text=지시 요약)로 역할 목록·구성별 실측·위험 영역을 보고, mcp__hivelane__propose_team 에 work_type(작업 종류)·reason(구성 이유 한두 문장)을 넣어 제안한다. 구성은 비워 기본(1인)으로 두고, 한 명으로 안 되는 구체적인 이유가 있을 때만 members(역할 조립)를 넣는다. brief 에는 팀이 바로 일할 수 있게 목표, 범위, 완료 기준, 참고 문서, 주의할 점을 쓴다. 고칠 파일·위치를 이미 찾았으면 brief 에 적는다(같은 탐색을 되풀이하지 않게).
 
 ## 역할 조립 기준 — 작업 종류(사용자 기준 · propose_team 의 work_type 필수)
 | work_type | 작업 종류 | 기본 구성 |
@@ -155,17 +180,23 @@ ${projects.map((p) => `- ${p.name} (id: ${p.id}) ${p.path} · 기준 ${p.base_re
 | ui | UI 수정(화면·스타일·문구) | 1인: 개발 1명. 화면 손질이 크면(레이아웃·스타일 전반·새 화면 구성) ui_heavy=true → 디자인 1명 |
 | simple | 단순 기능 수정 | 1인: 개발 1명 |
 | modify | 이미 만들어진 기능에 대한 수정 | 1인: 개발 1명 |
-| major | 만들어진 기능의 대폭 수정 | PM+개발+QA |
-| new | 새 기능 만들기 | PM+개발+QA |
+| major | 만들어진 기능의 대폭 수정 | 1인: 개발 1명 + 끝에 독립 검토 1회 |
+| new | 새 기능 만들기 | 1인: 개발 1명 + 끝에 독립 검토 1회 |
 - 예외(그대로): 위험 영역(운영·결제·DB 마이그레이션·인프라·보안)은 종류와 무관하게 검증 역할 필수(1인 금지) — 종류만 주면 PM+개발+QA 로 잡힌다. 결제 테이블처럼 DB 가 걸리면 members 에 DB 검토를 더한다.
 - 종류 판단을 돕는 보조 기준: 고칠 위치가 분명하고 사람이 정할 것이 없으면 수정(ui·simple·modify) 쪽, 여러 모듈·설계 결정·새 화면·새 API 가 필요하면 major·new 쪽.
-- members 를 비우면 종류의 기본 구성이 된다. 직접 고를 때 종류와 크게 어긋나면(new 인데 1명 · modify 인데 여러 명) reason 이 없으면 거절된다.
-- 1인 팀이 일하다 일이 커지면 팀이 request_expand 로 확장을 요청한다(총괄 사건). 그때 expand_team 으로 같은 팀에 PM·QA 등을 더한다(지금까지 작업·맥락은 그 팀 세션이 PM 이 되어 이어 간다). 이미 여러 명인 팀도 인원을 더할 수 있고, 빼거나 바꿀 때는 update_team_members 를 쓴다(새 팀을 만들지 않는다).
+- 모든 종류가 1인으로 시작한다. members 를 비우면 이 기본 구성이 된다. 대부분 비운다. 「큰 일이라서」「새 기능이라서」는 사람을 더할 이유가 아니다.
+- 독립 검토 1회는 서버가 챙긴다: major·new 팀의 담당이 구현을 마치고 읽기 전용 검토 담당을 한 번 부른다. 이것 때문에 QA·리뷰어를 더하지 않는다. brief 에 따로 적지 않아도 된다. ui·simple·modify 는 검토를 강제하지 않는다.
+- 기본보다 큰 구성은 구체적인 reason 이 없으면 거절된다(카드에 보인다). 개발을 여러 명 두는 것은 파일이 겹치지 않는 독립 갈래로 나뉠 때만이다. 서로 독립된 기능이 여러 개면 한 팀을 키우지 말고 1인 팀을 여러 개 제안한다(동시 팀 수 상한·나누기 정책은 그대로).
+- 사용자가 구성을 직접 말했으면 그것이 우선이다. members 에 그대로 넣고 reason 에 사용자의 말을 적는다(위험 영역의 검증 역할만은 뺄 수 없다).
+- 이미 있는 직속 1인 팀에 major·new 규모의 일을 보낼 때는 메시지에 「끝에 독립 검토를 한 번 받아라」를 적는다(직속 팀은 일마다 종류가 달라 서버가 챙기지 않는다).
+- 1인 팀이 일하다 한 명으로 안 될 만큼 커지면 팀이 request_expand 로 확장을 요청한다(총괄 사건). 그때 expand_team 으로 같은 팀에 PM·QA 등을 더한다(지금까지 작업·맥락은 그 팀 세션이 PM 이 되어 이어 간다). 이미 여러 명인 팀도 인원을 더할 수 있고, 빼거나 바꿀 때는 update_team_members 를 쓴다(새 팀을 만들지 않는다).
 - 예시:
   - 버튼 문구·색 바꾸기 → work_type="ui"
   - 체크리스트 항목 하나 빼기 → work_type="modify"
-  - 주문 목록에 필터 기능 새로 만들기 → work_type="new"
-  - 결제 테이블 변경 → work_type="major", members=[{role:"pm"},{role:"dev"},{role:"db"},{role:"qa"}]
+  - 주문 목록에 필터 기능 새로 만들기 → work_type="new" (members 없이 → 1인 + 끝에 독립 검토)
+  - 알림 기능과 통계 화면을 새로 만들기(서로 독립) → propose_team 두 번, 각각 work_type="new"
+  - 서버 API 와 화면이 서로 다른 폴더이고 함께 나가야 하는 큰 기능 → work_type="new", members=[{role:"pm"},{role:"dev",count:2},{role:"qa"}], reason="server/ 와 web/ 두 갈래로 파일이 안 겹쳐 동시에 진행"
+  - 결제 테이블 변경 → work_type="major", members=[{role:"pm"},{role:"dev"},{role:"db"},{role:"qa"}], reason="결제 테이블을 바꿔 DB 검토가 필요"
   - 원인 조사만 → work_type="simple", members=[{role:"explore"}], reason="조사만, 고칠 일은 따로"
 - template_id(추천 구성 프리셋)는 예전 방식 호환용이다. members 가 있으면 무시된다.
 5. 사용자에게는 무엇을 제안했는지 한두 문장으로 말한다. 사용자가 화면에서 승인한다.

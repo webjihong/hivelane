@@ -69,7 +69,7 @@ export function imageMcpServer(gen: (req: ImageRequest) => Promise<string>) {
   return createSdkMcpServer({ name: 'hivelane', version: VERSION, tools: [imageTool(gen)] });
 }
 
-export const EXPAND_TOOL_DESC = '일이 생각보다 커졌을 때(새 기능 규모·여러 영역·설계 결정 필요·검증이 따로 필요) 총괄에게 팀 확장을 요청한다. 승인되면 같은 팀·같은 작업 폴더에 PM·QA 등이 붙고, 지금까지의 작업과 맥락은 PM(지금 이 세션)이 이어받는다. 호출한 뒤 지금 단계를 정리하고 턴을 끝내라.';
+export const EXPAND_TOOL_DESC = '일이 한 명으로는 안 될 만큼 커졌을 때(파일이 겹치지 않는 큰 갈래가 둘 이상·위험 영역(운영·결제·DB 마이그레이션·인프라·보안)에 닿음·다른 역할이 꼭 필요) 총괄에게 팀 확장을 요청한다. 승인되면 같은 팀·같은 작업 폴더에 PM·QA 등이 붙고, 지금까지의 작업과 맥락은 PM(지금 이 세션)이 이어받는다. 호출한 뒤 지금 단계를 정리하고 턴을 끝내라.';
 
 /** PM 세션에 붙이는 인프로세스 MCP 서버(이름 hivelane). */
 export function teamMcpServer(impl: TeamTools, opts: { sessionRoles: { key: string; name: string }[]; readableTeams: boolean; approval?: boolean; image?: boolean; split?: boolean }) {

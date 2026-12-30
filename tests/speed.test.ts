@@ -89,14 +89,14 @@ describe('작업 중 변경(커밋 전)', () => {
 });
 
 describe('소규모·긴급 빠른 경로(크기 → 기본 구성)', () => {
-  it('작음·긴급은 「작음」(개발 1명 — 역할 조립), 큼 → 큰 기능 팀, 보통 → 프로젝트 기본, 직접 고른 템플릿은 그대로', () => {
+  it('작음·긴급은 「작음」(개발 1명 — 역할 조립), 큼·보통 → 프로젝트 기본 → 1인 개발, 직접 고른 템플릿은 그대로', () => {
     const { store } = env();
     expect(sizeOf({ size: 'small' })).toBe('small');
     expect(sizeOf({ priority: 'urgent' })).toBe('small');
     expect(sizeOf({ priority: 'urgent', size: 'normal' })).toBe('normal');
     expect(pickTemplate(store, { priority: 'urgent', size: 'normal', projectDefault: 'tpl-research' }).id).toBe('tpl-research');
-    expect(pickTemplate(store, { size: 'large' }).id).toBe('tpl-big');
-    expect(pickTemplate(store, {}).id).toBe('tpl-dev');
+    expect(pickTemplate(store, { size: 'large' }).id).toBe('tpl-solo');
+    expect(pickTemplate(store, {}).id).toBe('tpl-solo');
     expect(pickTemplate(store, { template_id: 'tpl-dev', size: 'small' }).id).toBe('tpl-dev');
   });
 });

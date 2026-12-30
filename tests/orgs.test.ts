@@ -120,7 +120,7 @@ describe('조직 — 총괄 범위', () => {
     // 전달은 사용자 턴에서만
     expect(b.forwardToOrg('A', '전해 줘')).toContain('거절');
     // 제안 카드·총괄 대화도 그 조직으로
-    b.proposeTeam({ project: null, title: '보스 기획', instruction: 'x', brief: 'y', template_id: 'tpl-dev', priority: 'normal' });
+    b.proposeTeam({ project: null, title: '보스 기획', instruction: 'x', brief: 'y', template_id: 'tpl-dev', reason: '기획과 확인을 나눠 맡아야 함', priority: 'normal' });
     expect(store.listProposals().find((p) => p.title === '보스 기획')!.org_id).toBe(ids.B);
     expect(store.chat(50, undefined, ids.B).some((c) => c.proposal_id)).toBe(true);
     expect(store.chat(50, undefined, DEFAULT_ORG).some((c) => c.proposal_id)).toBe(false);

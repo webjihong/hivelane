@@ -8,7 +8,7 @@ import { Search } from '../server/search/index.ts';
 import { Orchestrator, type TurnRunner } from '../server/teams/orchestrator.ts';
 import { listRoles, workTypeStats } from '../server/teams/roles.ts';
 import { teamToolNames } from '../server/teams/tools.ts';
-import { assembleFrom, compositionLabel, defaultPicks, typeMismatch } from '../shared/roles.ts';
+import { assembleFrom, compositionLabel, defaultPicks, overDefault, wantsReview } from '../shared/roles.ts';
 import { beginJob, endJob } from '../server/progress.ts';
 import { pmPrompt } from '../server/agents/prompts.ts';
 import type { TeamTools } from '../server/teams/tools.ts';
@@ -38,40 +38,45 @@ function world() {
 const teamTools = (orch: Orchestrator, teamId: string) => (orch as unknown as { toolsFor(id: string): TeamTools }).toolsFor(teamId);
 
 describe('작업 종류 → 기본 구성(공용 규칙)', () => {
-  it('UI·단순·기존 수정 = 1인(개발, 화면 손질이 크면 디자인) · 대폭 수정·새 기능 = PM+개발+QA · 위험 영역은 종류와 무관하게 다인', () => {
+  it('모든 종류 = 1인(화면 손질이 크면 디자인) · 위험 영역은 종류와 무관하게 PM+개발+QA', () => {
     expect(defaultPicks('ui')).toEqual([{ role: 'dev' }]);
     expect(defaultPicks('ui', { uiHeavy: true })).toEqual([{ role: 'design' }]);
     expect(defaultPicks('simple')).toEqual([{ role: 'dev' }]);
     expect(defaultPicks('modify')).toEqual([{ role: 'dev' }]);
-    expect(defaultPicks('major').map((x) => x.role)).toEqual(['pm', 'dev', 'qa']);
-    expect(defaultPicks('new').map((x) => x.role)).toEqual(['pm', 'dev', 'qa']);
+    expect(defaultPicks('major')).toEqual([{ role: 'dev' }]);
+    expect(defaultPicks('new')).toEqual([{ role: 'dev' }]);
     expect(defaultPicks('simple', { risk: ['결제'] }).map((x) => x.role)).toEqual(['pm', 'dev', 'qa']);
   });
 
-  it('종류와 크게 어긋나는 구성이면 이유가 필요하다고 알린다(위험 영역의 다인은 어긋남 아님)', () => {
+  it('기본보다 큰 구성만 이유가 필요하다 · 독립 검토는 큰 일의 고치는 팀에 검증 역할이 없을 때만', () => {
     const { store } = testEnv();
     const cat = listRoles(store);
-    const solo = assembleFrom(cat, [{ role: 'dev' }]);
-    const multi = assembleFrom(cat, [{ role: 'pm' }, { role: 'dev' }, { role: 'qa' }]);
-    if ('error' in solo || 'error' in multi) throw new Error('조립 실패');
-    expect(typeMismatch('new', solo.roles)).toBeTruthy();
-    expect(typeMismatch('modify', multi.roles)).toBeTruthy();
-    expect(typeMismatch('modify', multi.roles, ['운영'])).toBeNull();
-    expect(typeMismatch('modify', solo.roles)).toBeNull();
-    expect(typeMismatch('new', multi.roles)).toBeNull();
+    const of = (...picks: string[]) => { const a = assembleFrom(cat, picks.map((role) => ({ role }))); if ('error' in a) throw new Error(a.error); return a.roles; };
+    for (const w of ['ui', 'simple', 'modify', 'major', 'new'] as const) {
+      expect(overDefault(w, of('dev')), w).toBeNull();
+      expect(overDefault(w, of('pm', 'dev', 'qa')), w).toContain('1인(개발)');
+      expect(overDefault(w, of('pm', 'dev', 'qa'), ['운영']), w).toBeNull();
+      expect(wantsReview(cat, w, of('dev')), w).toBe(w === 'major' || w === 'new');
+    }
+    expect(overDefault('new', of('pm', 'dev', 'db', 'qa'), ['DB 마이그레이션'])).toContain('위험 영역');
+    expect(wantsReview(cat, 'new', of('pm', 'dev', 'qa'))).toBe(false);
+    expect(wantsReview(cat, 'new', of('explore'))).toBe(false);
+    expect(wantsReview(cat, 'new', of('pm', 'dev'))).toBe(true);
   });
 });
 
 describe('총괄 propose_team · work_type', () => {
-  it('members 가 없으면 종류의 기본 구성 · 어긋나는 members 는 reason 없으면 거절', () => {
+  it('members 가 없으면 종류의 기본 구성 · 기본보다 큰 members 는 구체적인 reason 이 없으면 거절', () => {
     const { store, tools, pid } = world();
     const b = tools();
     expect(b.proposeTeam({ project: pid, title: '버튼 색', instruction: '버튼 색 바꿔', brief: 'x', work_type: 'ui', priority: 'normal' })).toContain('작업 종류 UI 수정 · 구성 1인(개발)');
     expect(b.proposeTeam({ project: pid, title: '설정 화면 전면 개편', instruction: 'x', brief: 'y', work_type: 'ui', ui_heavy: true, priority: 'normal' })).toContain('1인(디자인)');
-    expect(b.proposeTeam({ project: pid, title: '알림 기능', instruction: '새 알림 기능 만들어', brief: 'y', work_type: 'new', priority: 'normal' })).toContain('작업 종류 새 기능 · 구성 PM+개발+QA');
-    expect(b.proposeTeam({ project: pid, title: '새 기능 1인', instruction: 'x', brief: 'y', work_type: 'new', members: [{ role: 'dev' }], priority: 'normal' })).toContain('제안하지 않았다');
-    expect(b.proposeTeam({ project: pid, title: '새 기능 1인', instruction: 'x', brief: 'y', work_type: 'new', members: [{ role: 'dev' }], reason: '파일 하나짜리 작은 새 기능', priority: 'normal' })).toContain('구성 1인(개발)');
-    expect(b.proposeTeam({ project: pid, title: '문구 다인', instruction: 'x', brief: 'y', work_type: 'simple', members: [{ role: 'pm' }, { role: 'dev' }, { role: 'qa' }], priority: 'normal' })).toContain('제안하지 않았다');
+    for (const w of ['major', 'new'] as const) expect(b.proposeTeam({ project: pid, title: `알림 ${w}`, instruction: '새 알림 기능 만들어', brief: 'y', work_type: w, priority: 'normal' })).toMatch(/구성 1인\(개발\) \+ 끝에 독립 검토 1회/);
+    const multi = { project: pid, title: '다인', instruction: 'x', brief: 'y', members: [{ role: 'pm' }, { role: 'dev' }, { role: 'qa' }], priority: 'normal' as const };
+    for (const w of ['simple', 'new'] as const) for (const reason of [undefined, '', '필요함']) expect(b.proposeTeam({ ...multi, work_type: w, reason })).toMatch(/제안하지 않았다[\s\S]*1인\(개발\)/);
+    expect(store.listProposals().some((x) => x.title === '다인')).toBe(false);
+    expect(b.proposeTeam({ ...multi, work_type: 'new', reason: '서버와 화면을 다른 사람이 확인해야 함' })).toContain('구성 PM+개발+QA');
+    expect(store.listProposals().find((x) => x.title === '다인')!.reason).toBe('서버와 화면을 다른 사람이 확인해야 함');
     const p = store.listProposals().find((x) => x.title === '버튼 색')!;
     expect(p.work_type).toBe('ui');
   });
@@ -85,12 +90,12 @@ describe('총괄 propose_team · work_type', () => {
 });
 
 describe('카드 — 작업 종류 바꾸기', () => {
-  it('승인 때 종류를 바꾸고 그 기본 구성으로 승인하면 팀·지표에 새 종류가 남는다 · 위험 영역은 1인으로 승인 못 함', async () => {
+  it('승인 때 종류를 바꾸고 사람이 고른 구성으로 승인하면(이유 없이도) 팀·지표에 새 종류가 남는다 · 위험 영역은 1인으로 승인 못 함', async () => {
     const { store, req, tools, pid } = world();
     tools().proposeTeam({ project: pid, title: '목록 정렬', instruction: '목록 정렬 고쳐', brief: 'x', work_type: 'modify', priority: 'normal' });
     const p = store.listProposals().find((x) => x.title === '목록 정렬')!;
     expect(p.roles).toHaveLength(1);
-    const a = assembleFrom(listRoles(store), defaultPicks('new'));
+    const a = assembleFrom(listRoles(store), [{ role: 'pm' }, { role: 'dev' }, { role: 'qa' }]);
     if ('error' in a) throw new Error(a.error);
     const r = await req(`/api/proposals/${p.id}/approve`, { body: { roles: a.roles, work_type: 'new' } });
     expect(r.status).toBe(200);

@@ -73,8 +73,10 @@ You can also ask the Lead for things like these:
 | Kind of work | Default team |
 | --- | --- |
 | UI change, small change, edit to an existing feature | One developer |
-| Large change, new feature | PM + developer + QA |
-| Risky area: production, payments, DB migrations, infrastructure, security | Any of the above plus at least one verifying role (required) |
+| Large change, new feature | One developer, then one independent read-only review before reporting |
+| Risky area: production, payments, DB migrations, infrastructure, security | PM + developer + QA; at least one verifying role is required |
+
+A larger team needs a specific reason, shown on the card. If you name the members yourself, that wins. Several developers are used only when the work splits into parts that don't touch the same files; separate features become separate one-person teams.
 
 You can change the kind of work and the members on the card. If a one-person job turns out bigger, the team asks for more members and the same session carries on as the PM.
 

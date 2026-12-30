@@ -15,7 +15,7 @@ import { runCodexTurn } from './codex.ts';
 
 import { localClaudeBin } from '../mcp/claudeai.ts';
 import { ensureBin } from '../binaries.ts';
-import { isReadCall } from './readOnly.ts';
+import { isReadCall, isReviewCommand } from './readOnly.ts';
 import { redactSecrets, stepDetail } from '../../shared/stepTitle.ts';
 import { bgTasks, stopWithChildren, syncBg, type BgSession, type BgTask } from './background.ts';
 import { handoffNote } from '../teams/handoff.ts';
@@ -80,7 +80,9 @@ export interface TurnSpec {
   heavyPatterns?: string[];
   blockedPatterns?: string[];
   mcpServers?: Record<string, McpServerConfig>;
-  subagents?: Record<string, AgentDefinition & { roleAgentId: string; roleName: string }>;
+  subagents?: Record<string, AgentDefinition & { roleAgentId: string; roleName: string; /** 읽기만: 환경과 상관없이 tools 밖의 도구와 읽기가 아닌 셸 명령을 막는다 */ readOnly?: boolean }>;
+  /** 메인이 팀원(subagent_type)을 부르기 전 확인 — 안 되면 이유 */
+  agentGate?: (type: string) => string | null;
   settingSources?: Options['settingSources'];
   /** 내 Claude Code 와 같은 환경: 사용자 설정·플러그인·MCP 를 불러오고 역할별 도구 제한 없이 */
   envMine?: boolean;
@@ -299,6 +301,8 @@ export class AgentRunner {
       // 도구 목록·거절 규칙에서 빼면 CLI 가 claude-artifacts 연결까지 붙이지 않아(artifact_tool_denied) 여기서 막는다.
       if (tool === 'Artifact') return deny('내장 Artifact 도구는 쓰지 않는다. 아티팩트는 mcp__claude-artifacts__* 도구로 읽고 고친다(고치기·게시는 사람 승인 카드를 거친다).');
       const main = !(input as { agent_type?: string }).agent_type;
+      const ro = spec.subagents?.[(input as { agent_type?: string }).agent_type ?? ''];
+      if (ro?.readOnly && tool !== 'ToolSearch' && (!ro.tools?.includes(tool) || !(tool === 'Bash' ? isReviewCommand(String((input.tool_input as { command?: unknown })?.command ?? '')) : isReadCall(tool, input.tool_input)))) return deny(`${ro.roleName} 은(는) 읽기만 한다. ${tool === 'Bash' ? '읽는 명령(git diff·git log·git show·git status·ls·cat 등)만 쓸 수 있다. 시험·빌드는 돌리지 말고 필요하면 지적으로 적어라.' : `쓸 수 있는 도구: ${(ro.tools ?? []).join(', ')}.`}`);
       if (spec.mcpGate && tool.startsWith('mcp__') && !tool.startsWith('mcp__hivelane__')) {
         store.updateAgent(owner, { state: 'busy', current_step: describeTool(tool, input.tool_input) });
         if (main) setPhase(spec.agent.id, 'gate', describeTool(tool, input.tool_input));
@@ -314,10 +318,12 @@ export class AgentRunner {
         // 서브에이전트는 끝날 때까지 기다리게 한다(백그라운드·격리 실행 금지)
         const inp: Record<string, unknown> = { ...(input.tool_input as Record<string, unknown>), run_in_background: false };
         delete inp.isolation; delete inp.team_name; delete inp.mode;
+        const no = main ? spec.agentGate?.(String(inp.subagent_type ?? '')) : null;
+        if (no) return deny(no);
         // PM 이 넘길 때: 이번 일에서 이미 읽은 파일·고친 파일·돌린 검사를 인계 메모로 붙인다(같은 탐색·검사 반복 방지)
         if (team && typeof inp.prompt === 'string' && !(input as { agent_type?: string }).agent_type) {
           const since = (store.db.prepare('SELECT started_at FROM team_progress WHERE team_id = ? AND done_at IS NULL').get(team.id) as { started_at: string } | undefined)?.started_at ?? turnStarted;
-          const note = handoffNote(store.db, { teamId: team.id, pmId: owner, since, cwd: input.cwd || spec.cwd });
+          const note = handoffNote(store.db, { teamId: team.id, pmId: owner, since, cwd: input.cwd || spec.cwd, review: !!spec.subagents?.[String(inp.subagent_type ?? '')]?.readOnly });
           if (note) inp.prompt = `${inp.prompt}\n${note}`;
         }
         store.updateAgent(owner, { state: 'busy', current_step: describeTool(tool, inp) });
@@ -411,7 +417,7 @@ export class AgentRunner {
     const agents: Record<string, AgentDefinition> = {};
     const union = new Set(spec.allowedTools);
     for (const [k, d] of Object.entries(spec.subagents ?? {})) {
-      const { roleAgentId: _a, roleName: _b, ...def } = d;
+      const { roleAgentId: _a, roleName: _b, readOnly: _c, ...def } = d;
       agents[k] = { ...def, background: false };
       for (const t of def.tools ?? []) union.add(t);
     }
@@ -742,7 +748,7 @@ export class AgentRunner {
         } else if (b.type === 'tool_use') {
           c.toolOwner.set(b.id, owner);
           const input = b.input as Record<string, unknown>;
-          const cmd = b.name === 'Bash' ? String(input.command ?? '') : (input.file_path as string | undefined) ?? (input.pattern as string | undefined) ?? null;
+          const cmd = b.name === 'Bash' ? String(input.command ?? '') : (input.file_path as string | undefined) ?? (input.pattern as string | undefined) ?? (b.name === 'Agent' || b.name === 'Task' ? (input.subagent_type as string | undefined) : undefined) ?? null;
           store.startRun({ agent_id: owner, team_id: c.teamId, tool_use_id: b.id, tool: b.name, command: cmd ? truncate(cmd, 2000) : null });
           store.addAgentEvent({ agent_id: owner, team_id: c.teamId, kind: 'tool_use', name: b.name, body: describeTool(b.name, input) + ((d) => (d ? `\n$ ${d}` : ''))(stepDetail(b.name, input)) });
           if ((b.name === 'Agent' || b.name === 'Task') && typeof input.subagent_type === 'string') {

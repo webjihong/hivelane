@@ -9,7 +9,12 @@
 import type { DB } from '../db/index.ts';
 import type { TimeSpent } from '../../shared/types.ts';
 
-interface RunRow { agent_id: string; tool: string; command: string | null; waited_ms: number; started_at: string; ended_at: string | null }
+/** 앞 n개만 남기되, 대개 마지막인 독립 검토는 잘리지 않게 한다 */
+export function keepReview(list: TimeSpent['handoff_list'], n: number): TimeSpent['handoff_list'] {
+  const last = list.slice(n).filter((h) => h.to === 'review').pop();
+  return last ? [...list.slice(0, n - 1), last] : list.slice(0, n);
+}
+interface RunRow { agent_id: string; tool: string; command: string | null; status: string | null; waited_ms: number; started_at: string; ended_at: string | null }
 
 const HANDOFF = new Set(['Agent', 'Task', 'mcp__hivelane__delegate']);
 const EDIT = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
@@ -30,7 +35,7 @@ const min = (x: number) => Math.round((x / 60_000) * 10) / 10;
 export function timeSpent(db: DB, teamId: string, from: string, to: string | null = null, now = Date.now()): TimeSpent | null {
   const start = ms(from);
   const end = to ? ms(to) : now;
-  const runs = db.prepare('SELECT agent_id, tool, command, waited_ms, started_at, ended_at FROM runs WHERE team_id = ? AND started_at >= ? AND started_at <= ? ORDER BY id').all(teamId, from, to ?? new Date(now).toISOString()) as RunRow[];
+  const runs = db.prepare('SELECT agent_id, tool, command, status, waited_ms, started_at, ended_at FROM runs WHERE team_id = ? AND started_at >= ? AND started_at <= ? ORDER BY id').all(teamId, from, to ?? new Date(now).toISOString()) as RunRow[];
   if (!runs.length) return null;
   const parents = new Map((db.prepare('SELECT id, parent_agent_id, role_key FROM agents WHERE team_id = ?').all(teamId) as { id: string; parent_agent_id: string | null; role_key: string }[]).map((a) => [a.id, a]));
   const dur = (r: RunRow) => Math.min(MAX_TOOL_MS, Math.max(0, (r.ended_at ? ms(r.ended_at) : Math.min(end, now)) - ms(r.started_at)));
@@ -47,7 +52,7 @@ export function timeSpent(db: DB, teamId: string, from: string, to: string | nul
       const s0 = ms(r.started_at);
       // 넘김 뒤 다른 팀원이 처음 도구를 쓴 때까지 = 팀원이 맥락을 잡고 움직이기까지 걸린 시간
       const next = runs.find((x) => x.agent_id !== r.agent_id && ms(x.started_at) >= s0);
-      handoffs.push({ to: next ? (parents.get(next.agent_id)?.role_key ?? '?') : '?', min: min(dur(r)), lag_sec: next ? Math.round((ms(next.started_at) - s0) / 1000) : null });
+      handoffs.push({ to: (r.status === 'ok' || r.command !== 'review' ? r.command : null) ?? (next ? (parents.get(next.agent_id)?.role_key ?? '?') : '?'), min: min(dur(r)), lag_sec: next ? Math.round((ms(next.started_at) - s0) / 1000) : null });
     } else {
       tool += Math.max(0, dur(r) - Math.max(0, r.waited_ms));
     }
@@ -67,7 +72,7 @@ export function timeSpent(db: DB, teamId: string, from: string, to: string | nul
     handoffs: handoffs.length,
     handoff_min: min(handoffs.reduce((a, h) => a + h.min * 60_000, 0)),
     handoff_lag_min: min(handoffs.reduce((a, h) => a + (h.lag_sec ?? 0) * 1000, 0)),
-    handoff_list: handoffs.slice(0, 20),
+    handoff_list: keepReview(handoffs, 20),
     queue_min: min(queue),
     tool_min: min(tool),
     model_min: min(model),

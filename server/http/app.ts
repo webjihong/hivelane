@@ -655,7 +655,7 @@ export function createApp(d: AppDeps): Hono<Env> {
     if (store.listProjects().some((p) => p.path === info.root)) throw new HttpError(409, st('이미 등록된 경로입니다'));
     const p = store.insertProject({
       name: b.name ?? info.name, path: info.root, base_ref: b.base_ref ?? info.baseRef, deps_strategy: b.deps_strategy, heavy_patterns: b.heavy_patterns ?? DEFAULT_HEAVY,
-      blocked_patterns: b.blocked_patterns ?? DEFAULT_BLOCKED, memory_paths: b.memory_paths ?? info.memoryPaths, default_template_id: b.default_template_id ?? 'tpl-dev',
+      blocked_patterns: b.blocked_patterns ?? DEFAULT_BLOCKED, memory_paths: b.memory_paths ?? info.memoryPaths, default_template_id: b.default_template_id ?? 'tpl-solo',
       git_mode: b.git_mode ?? 'none', protected_branches: b.protected_branches ?? ['prod', 'main', 'master'], org_id: orgOf(c),
     });
     return c.json(p);

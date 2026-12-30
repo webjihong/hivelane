@@ -8,7 +8,7 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { DEFAULT_SPLIT, HOT_LABEL, hotKind, overlapOf, pathsOverlap, SPLIT_WAYS_MAX, SPLIT_WAYS_MIN, type SplitCfg, type SplitLane, type SplitView } from '../shared/split.ts';
-import { isVerify, soloWork, WORK_TYPE_LABEL, type WorkType } from '../shared/roles.ts';
+import { bigWork, isVerify, WORK_TYPE_LABEL, type WorkType } from '../shared/roles.ts';
 import type { MemberPick, ProposalWait, TemplateRole, Zone } from '../shared/types.ts';
 import { bus } from './bus.ts';
 import { unmergedPaths } from './projects/git.ts';
@@ -142,11 +142,12 @@ export async function prepareSplit(store: Store, a: PrepareArgs): Promise<{ spli
   if (block.length) return no(`진행 중인 일과 파일이 겹친다:\n${clashText(block)}\n→ after 로 그 일이 끝난 뒤(PR 로 반영하는 프로젝트면 until="pr_merged") 시작하게 순서를 두거나, 나누지 않는다.`);
   const cat = listRoles(store);
   const verifies = (picks: MemberPick[]) => picks.some((p) => cat.find((r) => r.key === p.role)?.verify && p.count !== 0);
-  const needVerify = !!a.risk?.length || (!!a.workType && !soloWork(a.workType));
+  // 팀으로 나누면 갈래마다 1인이 기본(큰 일은 팀마다 독립 검토 1회). 한 팀에 여러 명이 함께 고치면 검증 역할을 둔다
+  const needVerify = !!a.risk?.length || (s.mode === 'members' && bigWork(a.workType));
   if (needVerify && a.members?.length && !verifies(a.members)) return no('나누더라도 검증 역할(QA 등)은 줄이지 않는다. members 에 검증 역할을 넣는다.');
 
   if (s.mode === 'members') {
-    if (a.workType && soloWork(a.workType) && !a.risk?.length) return no(`「${WORK_TYPE_LABEL[a.workType]}」 은 1인이 기본이라 한 팀 안에서 쪼개지 않는다. 그 자체로 온전한 일이 둘 이상이면 mode="teams"(각각 1인 팀), 아니면 mode="none".`);
+    if (a.workType && !bigWork(a.workType) && !a.risk?.length) return no(`「${WORK_TYPE_LABEL[a.workType]}」 은 1인이 기본이라 한 팀 안에서 쪼개지 않는다. 그 자체로 온전한 일이 둘 이상이면 mode="teams"(각각 1인 팀), 아니면 mode="none".`);
     const bad = laneClash(lanes, shared);
     if (bad) return no(bad);
     const full = roomBlock(a.room);
@@ -256,7 +257,7 @@ export async function splitWork(store: Store, teamId: string, roles: TemplateRol
   const view = { ways: lanes.length, reason: a.reason.trim().slice(0, 500), files, lanes: lanes.map(({ name, files: f }) => ({ name, files: f })), ...(shared.length ? { shared } : {}) };
   save(teams ? { ...teams, lanes: view.lanes, files: [...new Set([...(teams.files ?? []), ...files])] } : { mode: 'members', ...view });
   const serial = lanes.filter((l) => roles.find((r) => r.key === l.role)?.mode === 'session');
-  return `갈래 ${lanes.length}개를 정했다. ${serial.length > 1 ? `독립 세션 팀원(${serial.map((l) => l.role).join(', ')})은 delegate 가 한 번에 하나씩 도는 점을 감안해라. ` : '한 응답에서 Agent 를 갈래 수만큼 함께 불러 동시에 맡긴다. '}각자 자기 갈래 파일만 고칠 수 있고 공용 파일과 git 은 너만 한다. 각자 바뀐 범위 시험만 돌리게 하고, 모두 끝나면 split_work(lanes 없이)로 푼 뒤 공용 파일을 고치고 전체 검사를 한 번 돌리고 검증을 맡겨라.`;
+  return `갈래 ${lanes.length}개를 정했다. ${serial.length > 1 ? `독립 세션 팀원(${serial.map((l) => l.role).join(', ')})은 delegate 가 한 번에 하나씩 도는 점을 감안해라. ` : '한 응답에서 Agent 를 갈래 수만큼 함께 불러 동시에 맡긴다. '}각자 자기 갈래 파일만 고칠 수 있고 공용 파일과 git 은 너만 한다. 각자 바뀐 범위 시험만 돌리게 하고, 모두 끝나면 split_work(lanes 없이)로 푼 뒤 공용 파일을 고치고, 전체 검사는 CI 에서 한 번(CI 가 없으면 네가 한 번) 돌리고 검증을 맡겨라.`;
 }
 const lanesDone = (store: Store, teamId: string) => !!store.getKv<{ split?: SplitView | null } | null>(`compose:${teamId}`, null)?.split?.lanes?.length;
 
@@ -267,8 +268,8 @@ export function splitPoNote(cfg: SplitCfg): string {
   return `\n\n## 나누기 정책(이 조직: 켬 · 최대 ${cfg.maxWays}갈래)
 나눌 수 있는 일은 나눠서 동시에 진행한다. 팀을 제안할 때마다 먼저 독립된 갈래가 둘 이상인지 판단하고 propose_team 의 split 에 적는다(카드에 「나눔: N갈래 · 이유」 또는 「나누지 않음 · 이유」로 보인다).
 - 독립된 갈래 = 서로의 결과를 기다리지 않고, 고치는 파일이 겹치지 않고, 따로 검사할 수 있다. 하나라도 아니면 나누지 않거나 after 로 순서를 둔다.
-- 작업 종류 기준이 먼저다: 작은 일·ui·simple·modify 는 1인 그대로이고 한 팀 안에서 쪼개지 않는다. 지시 하나에 온전한 일이 둘 이상 들어 있을 때만 각각 1인 팀(mode="teams")으로 나눈다.
-- mode="members": 한 기능 안의 갈래(major·new). 한 팀에 개발을 갈래 수만큼 두고 같은 작업 폴더에서 함께 일한다(lanes 에 갈래마다 파일·폴더). mode="teams": 따로 반영해도 되는 일. 갈래마다 propose_team 을 부르고 첫 결과로 받은 group 을 다음 갈래에 넣는다.
+- 작업 종류 기준이 먼저다: 모든 종류의 기본은 1인이다. 지시 하나에 서로 독립된 기능·온전한 일이 둘 이상이면 한 팀을 키우지 말고 각각 1인 팀(mode="teams")으로 나눈다. ui·simple·modify 는 한 팀 안에서 쪼개지 않는다.
+- mode="members": 따로 반영할 수 없는 한 기능(major·new) 안에서 파일이 겹치지 않는 독립 갈래가 둘 이상일 때만. 한 팀에 개발을 갈래 수만큼 두고 같은 작업 폴더에서 함께 일한다(lanes 에 갈래마다 파일·폴더). mode="teams": 따로 반영해도 되는 일. 갈래마다 propose_team 을 부르고 첫 결과로 받은 group 을 다음 갈래에 넣는다.
 - 먼저 check_overlap 으로 고칠 파일이 진행 중인 팀(커밋 안 한 변경·브랜치 포함)·승인 전 제안과 겹치는지 본다. 공용 타입·DB 마이그레이션·번역·패키지 파일은 자주 겹친다: 한 갈래에 몰거나, 한 팀 안에서는 shared 로 빼 PM 만 고치게 하거나, 공용 부분을 먼저 하는 팀을 두고 나머지는 after 로 기다리게 한다. 마이그레이션은 파일이 달라도 동시에 만들지 않는다.
 - 진행 중인 팀에 일을 더할 때(send_to_team)도 같다: 그 팀 일과 독립이면 새 팀으로, 같은 파일이면 그 팀에. 그 팀 안에서 나눌 수 있으면 expand_team 으로 개발을 더한다.
 - 자원 여유가 없다고 거절되면 늘리지 않고 mode="none" 에 그 이유를 적는다. 검증 역할(QA·리뷰)·위험 영역 규칙·승인 절차는 그대로다.`;
@@ -285,6 +286,6 @@ export function splitPmNote(cfg: SplitCfg, roles: TemplateRole[], split: SplitVi
 - 계획을 세운 뒤 구현을 맡기기 전에 mcp__hivelane__split_work 를 꼭 부른다. 서로 기다리지 않고 파일이 겹치지 않는 갈래가 둘 이상이면 lanes(팀원마다 갈래 하나와 파일·폴더), 아니면 lanes 없이 이유만 적는다. 억지로 쪼개지 않는다.
 - 모두 같은 작업 폴더를 쓴다. 그래서 갈래를 정하면 남의 갈래 파일 쓰기와 팀원의 git 명령을 플랫폼이 막는다. Bash 로 파일을 고치는 것(sed -i·코드 생성·전체 포맷)까지는 막지 못하니 맡길 때 자기 파일에만 쓰라고 적는다.
 - 공용 타입·DB 마이그레이션·번역·패키지 파일은 shared 로 빼 네가 고친다. 갈래들이 먼저 필요로 하는 것(타입·인터페이스)은 맡기기 전에, 나머지(번역 등)는 모두 끝난 뒤에 고친다.
-- 한 응답에서 Agent 를 갈래 수만큼 함께 부르면 동시에 돈다. 팀원은 바뀐 범위의 시험만 돌리고, 전체 검사는 합친 뒤 네가 한 번 돌린다. 그다음 검증은 평소대로 맡긴다(줄이지 않는다).
+- 한 응답에서 Agent 를 갈래 수만큼 함께 부르면 동시에 돈다. 팀원은 바뀐 범위의 시험만 돌리고, 전체 검사는 합친 뒤 CI 에서 한 번(CI 가 없으면 네가 한 번) 돌린다. 검증은 평소대로 맡기되 이미 통과한 검사의 결과를 넘겨 다시 돌리지 않게 한다.
 - 갈래가 끝나면 split_work 를 lanes 없이 불러 푼다(결함을 고칠 때 파일 제한이 걸리지 않게).${plan}`;
 }

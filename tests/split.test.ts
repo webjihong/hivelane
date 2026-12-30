@@ -62,7 +62,7 @@ function world(on = true) {
     return t.id;
   };
   const pmTools = (id: string) => (orch as unknown as { toolsFor(id: string): TeamTools }).toolsFor(id);
-  const team = (title: string, picks: MemberPick[]) => { tools().proposeTeam({ project: pid, title, instruction: title, brief: title, work_type: 'new', members: picks, reason: '시험', priority: 'normal' }); return orch.createFromProposal(card(title).id).id; };
+  const team = (title: string, picks: MemberPick[]) => { tools().proposeTeam({ project: pid, title, instruction: title, brief: title, work_type: 'new', members: picks, reason: '파일이 겹치지 않는 두 갈래', priority: 'normal' }); return orch.createFromProposal(card(title).id).id; };
   return { store, orch, po, tools, propose, card, live, pmTools, team, req, pid, org, specs, repo, setRoom: (r: Room) => { room = r; } };
 }
 const LANES = [{ name: '서버', files: ['server/'] }, { name: '화면', files: ['web/src/'] }];
@@ -92,7 +92,8 @@ describe('끔(기본)이면 그대로', () => {
     const plain = (x: string) => x.replace(/pr-\w+/, '').replace(/ \(todo 를 안 넣어.*$/, '');
     expect(plain(a)).toBe(plain(b));
     expect(e.card('알림 기능')).toMatchObject({ split: null });
-    expect(e.card('알림 기능').roles.map((r) => r.key)).toEqual(['pm', 'dev', 'qa']);
+    expect(e.card('알림 기능').roles.map((r) => r.key)).toEqual(['pm']); // 꺼진 정책의 이유가 구성 이유로 새지 않는다
+    expect(e.card('알림 기능').reason ?? null).toBeNull();
     expect([splitPoNote(splitCfg(e.store, e.org)), splitPmNote(splitCfg(e.store, e.org), e.card('알림 기능').roles, null)]).toEqual(['', '']);
     const id = e.orch.createFromProposal(e.card('알림 기능').id).id;
     await e.orch.start(id); await e.orch.idle();
@@ -109,14 +110,14 @@ describe('총괄 제안', () => {
     expect(await e.propose('A', undefined)).toContain('split 을 넣는다');
     expect(await e.propose('A', { mode: 'none', reason: '화면이 서버 결과를 기다림' })).toContain('사용자가 화면에서 승인하면');
     expect(e.card('A').split).toMatchObject({ mode: 'none', ways: 1, reason: '화면이 서버 결과를 기다림' });
-    expect(await e.propose('B', { mode: 'members', reason: '서버와 화면이 독립', lanes: LANES, shared: ['shared/types.ts'] })).toContain('PM+개발×2+QA');
+    expect(await e.propose('B', { mode: 'members', reason: '서버와 화면이 독립이라 나눔', lanes: LANES, shared: ['shared/types.ts'] })).toContain('PM+개발×2+QA');
     const p = e.card('B');
     expect(p).toMatchObject({ status: 'pending', split: { mode: 'members', ways: 2, shared: ['shared/types.ts'] } });
     expect(e.store.listTeams()).toHaveLength(0);
     const t = e.orch.createFromProposal(p.id);
     expect(e.store.teamView(t).split).toMatchObject({ mode: 'members', ways: 2 });
     // 승인할 때 개발을 1명으로 줄이면 나눔이 아니다
-    await e.propose('C', { mode: 'members', reason: 'r', lanes: [{ name: 'a', files: ['x/'] }, { name: 'b', files: ['y/'] }] });
+    await e.propose('C', { mode: 'members', reason: '서버와 화면 파일이 겹치지 않음', lanes: [{ name: 'a', files: ['x/'] }, { name: 'b', files: ['y/'] }] });
     const c = e.card('C');
     expect(e.store.teamView(e.orch.createFromProposal(c.id, { roles: c.roles.filter((r) => r.key !== 'dev2') })).split).toMatchObject({ mode: 'none', ways: 1 });
     (globalThis as Record<string, unknown>).localStorage ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
@@ -124,13 +125,13 @@ describe('총괄 제안', () => {
     g.window ??= { addEventListener: () => {}, removeEventListener: () => {}, matchMedia: () => ({ matches: false, addEventListener: () => {} }) };
     g.location ??= { hash: '', search: '', pathname: '/', href: 'http://localhost/' };
     const { SplitLine } = await import('../web/src/Split.tsx');
-    expect(renderToString(createElement(SplitLine, { s: p.split }))).toContain('서버와 화면이 독립');
+    expect(renderToString(createElement(SplitLine, { s: p.split }))).toContain('서버와 화면이 독립이라 나눔');
     for (const v of [null, undefined, {}, 'x', { mode: 'members', lanes: 'x' }]) expect(() => renderToString(createElement(SplitLine, { s: v as never }))).not.toThrow();
   });
 
   it('작은 일·1인 종류는 쪼개지 않고, 갈래가 겹치거나 상한을 넘으면 거절 · 검증 역할은 못 뺀다', async () => {
     const e = world();
-    const two: SplitInput = { mode: 'members', reason: 'r', lanes: LANES };
+    const two: SplitInput = { mode: 'members', reason: '서버와 화면 파일이 겹치지 않음', lanes: LANES };
     expect(await e.propose('a', two, { work_type: 'modify' })).toContain('1인이 기본');
     expect(await e.propose('a', two, { size: 'small' })).toContain('작은 일은 쪼개지 않는다');
     expect(await e.propose('a', { ...two, lanes: [LANES[0]!] })).toContain('둘 이상일 때만');
@@ -148,7 +149,7 @@ describe('총괄 제안', () => {
     const e = world();
     const A = e.live('A팀', { committed: ['server/a.ts'] });
     const B = e.live('B팀', { dirty: ['web/src/b.tsx'] });
-    const s: SplitInput = { mode: 'members', reason: 'r', lanes: LANES };
+    const s: SplitInput = { mode: 'members', reason: '서버와 화면 파일이 겹치지 않음', lanes: LANES };
     const r = await e.propose('n', s);
     expect(r).toContain(`A팀(${A})`); expect(r).toContain('server/a.ts'); expect(r).toContain('web/src/b.tsx');
     expect(await e.propose('n', s, { after: [{ team_id: A }] })).toContain(`B팀(${B})`);
@@ -182,7 +183,7 @@ describe('총괄 제안', () => {
   it('자원이 모자라면 늘리지 않고 이유를 알린다(구간·팀 자리) · 확장도 같다 · 사용자가 시킨 확장은 그대로', async () => {
     const e = world();
     e.setRoom({ zone: 'yellow', cpu: 82, mem: 60 });
-    expect(await e.propose('a', { mode: 'members', reason: 'r', lanes: LANES })).toMatch(/노랑 구간 · CPU 82%[\s\S]*mode="none"/);
+    expect(await e.propose('a', { mode: 'members', reason: '서버와 화면 파일이 겹치지 않음', lanes: LANES })).toMatch(/노랑 구간 · CPU 82%[\s\S]*mode="none"/);
     expect(await e.propose('a', { mode: 'teams', reason: 'r', ways: 2, files: ['a/'] })).toContain('노랑');
     const id = e.team('b', [{ role: 'pm' }, { role: 'dev' }, { role: 'qa' }]);
     expect(e.tools().expandTeam(id, DEV2, '갈래 둘')).toContain('노랑');

@@ -22,6 +22,10 @@ The Mac app (DMG) for each version is published on [Releases](https://github.com
 - On phones the Lead's *Thinking* card could hardly be folded: only a small line of text away from the card worked. Now the whole top row folds and unfolds it, the choice is remembered separately from the Mac, the open card takes at most a third of the screen, and it shrinks to one row while the keyboard is up. The background task card in team channels works the same way.
 - An instruction sent at the moment a team finished its report was not delivered.
 
+### Changed
+- **One person by default, plus one independent review.** Every kind of work now starts as a one-person team. Large changes and new features get one read-only review from a separate context before the final report. Risky areas still require a verifying role. The Lead must give a specific reason for a larger team. Existing teams and templates you made are unchanged.
+- The Lead can compare time from instruction to report, merge and production by team make-up, before and after this change.
+
 ## 1.9.0 — 2026-12-23
 
 ### Upgrade notes

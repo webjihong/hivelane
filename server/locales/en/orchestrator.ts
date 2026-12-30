@@ -1,5 +1,6 @@
 /** server/teams/orchestrator.ts — 팀 진행·질문·알림·결정 기록 */
 export default {
+  '독립 검토를 받지 않고 끝냄': 'Finished without an independent review',
   ' · 변경 {n}개 파일 패치 보관': ' · {n} changed files saved as a patch',
   '(내용 없음)': '(empty)',
   '(사용자 지시) {text}': '(Your instruction) {text}',

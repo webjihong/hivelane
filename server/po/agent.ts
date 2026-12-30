@@ -30,8 +30,8 @@ import { st } from '../i18n.ts';
 import { archiveForCleanup } from '../projects/cleanwatch.ts';
 import { readPatch } from '../projects/archive.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG, pickTemplate, sizeOf } from '../store.ts';
-import { assemble, checkTeam, compositionStats, listRoles, maxMembers, riskAreas, splitStats, workTypeStats } from '../teams/roles.ts';
-import { compositionLabel, defaultPicks, isVerify, picksExact, typeMismatch, WORK_TYPE_LABEL, type WorkType } from '../../shared/roles.ts';
+import { assemble, checkTeam, compositionStats, leadTimes, listRoles, maxMembers, policyAt, riskAreas, splitStats, workTypeStats } from '../teams/roles.ts';
+import { compositionLabel, defaultPicks, isVerify, overDefault, picksExact, REASON_MIN, wantsReview, WORK_TYPE_LABEL, type WorkType } from '../../shared/roles.ts';
 import { clashes, clashText, freeTeams, prepareSplit, roomBlock, splitCfg, splitPoNote, workItems, type SplitInput } from '../split.ts';
 import type { SplitView } from '../../shared/split.ts';
 import { poPermitsOn } from '../teams/superPerm.ts';
@@ -505,7 +505,7 @@ export class PoAgent {
         if (e.type === 'super_expired') return `[사건] 슈퍼 권한이 기한(${String(p.until ?? '').slice(0, 16)} UTC)이 지나 꺼졌다. ${p.permits ? '「총괄이 권한 요청 판단」은 조직 설정으로 켜져 있어 팀 권한 요청은 계속 너에게 온다(돈·위험은 사람).' : '슈퍼 권한으로 함께 켜져 있던 「총괄이 권한 요청 판단」도 꺼졌다 → 이제 팀 권한 요청은 사람에게 간다.'}\n→ 사용자에게 한 줄로 알리고, 일하는 팀이 권한 때문에 멈출 수 있으면 「설정 › 조직에서 슈퍼 권한을 다시 켤지」 묻는다(네가 켜지 않는다).`;
         if (e.type === 'expand_request') {
           const ms = (p.members as { role: string; count?: number }[] | undefined) ?? [];
-          return `[사건] 팀 확장 요청(팀이 일이 커졌다고 판단) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})\n이유: ${String(p.reason ?? '')}\n제안 구성: ${ms.length ? ms.map((m) => `${m.role}${m.count && m.count > 1 ? `×${m.count}` : ''}`).join(', ') : '(없음 → PM+개발+QA)'}\n→ 이유가 맞으면(새 기능 규모·여러 영역·설계 결정·검증이 따로 필요) expand_team(근거 필수). 조직이 「총괄이 권한 요청 판단」을 켰으면 바로 넓혀지고, 아니면 사용자에게 확장 카드가 간다. 지금 구성으로 충분하면 send_to_team(as: instruction)으로 이유와 함께 「지금 구성으로 계속」을 전한다.`;
+          return `[사건] 팀 확장 요청(팀이 일이 커졌다고 판단) · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})\n이유: ${String(p.reason ?? '')}\n제안 구성: ${ms.length ? ms.map((m) => `${m.role}${m.count && m.count > 1 ? `×${m.count}` : ''}`).join(', ') : '(없음 → PM+개발+QA)'}\n→ 한 명으로 안 되는 이유가 맞으면(겹치지 않는 갈래가 둘 이상 · 위험 영역에 닿음 · 다른 역할이 꼭 필요) expand_team(근거 필수). 조직이 「총괄이 권한 요청 판단」을 켰으면 바로 넓혀지고, 아니면 사용자에게 확장 카드가 간다. 지금 구성으로 충분하면 send_to_team(as: instruction)으로 이유와 함께 「지금 구성으로 계속」을 전한다.`;
         }
         if (e.type === 'todo_missed') return `[사건] 할 일이 팀 계획에 없음 · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'})\n${((p.todos as string[] | undefined) ?? []).join(' · ')}\n${p.reason ? `팀이 적은 이유: ${String(p.reason)}\n→ 이미 끝난 일이면 확인 뒤 todo_update 로 정리하고, 아니면 다른 팀에 맡기거나 「보낼 것」에 둔다(자동으로는 안 보내게 해 두었다).` : '→ 팀이 이 할 일을 하는지 확인할 수 없다. 팀 답에 이미 들어 있으면 todo_update(state: "done" 또는 "check")로, 아니면 send_to_team(todo.ids)으로 다시 전한다.'}\n(사용자에게는 정할 것이 있을 때만 말한다)`;
         if (e.type === 'dep_failed') return `[사건] 선행 조건 막힘 · 팀 ${t?.name ?? '-'} (${e.team_id ?? '-'}) 가 기다리던 「${String(p.what ?? '')}」 이(가) 풀릴 수 없게 됐다\n이유: ${String(p.why ?? '')}${p.on ? `\n선행 팀: ${String(p.on_name ?? '')} (${String(p.on)})` : ''}${p.note ? `\n기다린 이유: ${String(p.note)}` : ''}\n기다림 id: ${String(p.wait_id ?? '')}\n→ 팀은 계속 기다린다. 하나를 고른다: 선행 팀을 다시 살리기(reopen_team · 다시 완료되면 저절로 풀림) / 다른 팀·PR 을 기다리게 바꾸기(cancel_wait 뒤 wait_for_team) / 기다리지 않고 진행(cancel_wait) / 기다리던 팀도 정리. 네 판단으로 정할 수 없으면 사용자에게 짧게 묻는다.`;
@@ -779,9 +779,15 @@ ${chat}
         const MODE = { none: '안 나눔', members: '한 팀 안에서 나눔', teams: '팀으로 나눔' } as const;
         const split = splitStats(store, org).map((x) => `- ${x.work_type ? WORK_TYPE_LABEL[x.work_type as WorkType] ?? x.work_type : '종류 없음'} · ${MODE[x.mode] ?? x.mode}${x.mode === 'none' ? '' : `(${x.ways}갈래)`}: 중앙값 ${x.median_min}분(${x.n}건)${x.tool_pct == null ? '' : ` · 시험·빌드 등 도구 실행 ${x.tool_pct}%, 줄 대기 ${x.queue_pct}%`}`);
         const similar = q ? estimateBasis(store, org, q) : null;
+        const tri = (name: string, v: [number, number, number] | null) => (v ? ` · ${name} ${v[0]}/${v[1]}분(${v[2]}건)` : '');
+        const lead = leadTimes(store, org);
+        const leadOf = (after: boolean) => lead.filter((x) => x.after === after).slice(0, 8).map((x) => `- ${x.roles}(${x.n}건)${tri('AI', x.ai)}${tri('지시→보고', x.report)}${tri('지시→병합', x.merge)}${tri('지시→운영', x.prod)}${tri('카드→끝', x.card)}`);
+        const [now, old] = [leadOf(true), leadOf(false)];
         return [`## 역할 목록(팀원 상한 ${maxMembers(store)}명, PM 포함)`, ...roles,
-          '', '## 구성별 실측(이 조직 최근 일 · AI 분)', ...(stats.length ? stats : ['- (아직 기록 없음)']),
+          '', `## 기본 구성\n- 모든 작업 종류(ui·simple·modify·major·new) → 1인. major·new 는 끝에 독립 검토 1회(서버가 챙김)\n- 위험 영역(운영·결제·DB 마이그레이션·인프라·보안) → PM+개발+QA, 검증 역할 필수\n- 이보다 큰 구성은 구체적인 reason 이 있어야 한다. 독립된 기능이 여러 개면 1인 팀 여러 개`,
+          '', '## 구성별 실측(이 조직 최근 일 · AI 분 · 일의 크기가 달라 단순 비교는 안 된다)', ...(stats.length ? stats : ['- (아직 기록 없음)']),
           '', '## 작업 종류별 실측(1인/다인 · 기준 점검용)', ...(byType.length ? byType : ['- (아직 기록 없음)']),
+          '', `## 지시부터 끝까지(중앙값/p80 · 최근 60일 · 사람 기다림 포함 · 값이 없으면 잰 기록이 없음)`, `### 새 기준(1인 + 독립 검토) 뒤 — ${policyAt(store) ?? '-'} 부터`, ...(now.length ? now : ['- (아직 기록 없음)']), '### 그 전', ...(old.length ? old : ['- (기록 없음)']),
           ...(split.length ? ['', '## 나누기 효과 실측(도구 실행·줄 대기는 나눠도 줄지 않는다)', ...split] : []),
           ...(similar ? ['', similar] : []),
           ...(q ? ['', `## 이 지시에서 찾은 위험 영역: ${riskAreas(q).join('·') || '없음'}${riskAreas(q).length ? ' → 검증 역할 필수' : ''}`] : [])].join('\n');
@@ -840,7 +846,7 @@ ${chat}
         const mine = store.listProjects(org);
         const r = await prepareSplit(store, { org, projectId: projectId(p.project) ?? (mine.length === 1 ? mine[0]!.id : null), workType: p.work_type, size: p.size, members: p.members, after: (p.after ?? []).map((w) => ({ team_id: w.team_id, proposal_id: w.proposal_id, cond: w.until ?? 'done', name: '' })), split, room: orch.room?.(), risk: riskAreas(`${p.title}\n${p.instruction}\n${p.brief}`) });
         if ('error' in r) return `제안하지 않았다(나누기 정책): ${r.error}`;
-        const out = this.tools().proposeTeam({ ...rest, ...(r.members ? { members: r.members } : {}), reason: p.reason?.trim() || r.split.reason, split: r.split });
+        const out = this.tools().proposeTeam({ ...rest, ...(r.members ? { members: r.members } : {}), reason: p.reason?.trim() || (r.split.mode === 'members' ? r.split.reason : undefined), split: r.split });
         if (out.startsWith('제안하지 않았다')) return out;
         const g = r.split.mode === 'teams' ? store.db.prepare('SELECT count(*) n FROM proposals WHERE split LIKE ? AND status != \'rejected\'').get(`%"group":"${r.split.group}"%`) as { n: number } : null;
         return `${out}${g && g.n < r.split.ways ? ` 나눔 묶음 ${r.split.group} · ${g.n}/${r.split.ways}갈래 — 남은 갈래를 split.group="${r.split.group}" 로 이어서 제안한다.` : ''}${r.split.warn ? ` 참고(병합 안 된 변경과 겹침): ${r.split.warn}` : ''}`;
@@ -857,24 +863,27 @@ ${chat}
         const size = sizeOf(p);
         const risk = riskAreas(`${p.title}\n${p.instruction}\n${p.brief}`);
         const auto = !p.members?.length && !p.template_id && !p.roles?.length;
-        if (p.members?.length || (auto && (p.work_type || size === 'small'))) {
-          // 직접 고른 구성 → 그대로 · 아니면 작업 종류의 기본 구성(위험 영역이면 PM+개발+QA) · 종류도 없으면 크기 small = 개발 1명
-          const picks = p.members?.length ? p.members : p.work_type ? defaultPicks(p.work_type, { risk, uiHeavy: p.ui_heavy }) : [{ role: 'dev' }];
+        // 종류를 안 준 호출만: 사용자가 만든 추천 구성을 프로젝트 기본으로 골라 두었으면 그것(기본 제공 구성은 새 기준을 따른다)
+        const own = auto && !p.work_type && size !== 'small' && pid ? store.getTemplate(store.getProject(pid)?.default_template_id) : null;
+        const preset = own && !own.builtin ? own : null;
+        if (p.members?.length || (auto && !preset)) {
+          // 직접 고른 구성 → 그대로 · 아니면 작업 종류의 기본 구성(1인 · 위험 영역이면 PM+개발+QA)
+          const picks = p.members?.length ? p.members : defaultPicks(p.work_type, { risk, uiHeavy: p.ui_heavy });
           const a = assemble(store, picks);
           if ('error' in a) return `제안하지 않았다: ${a.error}`;
           roles = a.roles;
-          if (p.members?.length && p.work_type) {
-            const mm = typeMismatch(p.work_type, roles, risk);
-            if (mm && !p.reason?.trim()) return `제안하지 않았다: ${mm}. 작업 종류의 기본 구성과 다르게 하려면 reason 에 이유를 쓴다(또는 members 를 빼면 종류의 기본 구성).`;
-          }
           via = `${p.work_type ? `작업 종류 ${WORK_TYPE_LABEL[p.work_type]} · ` : ''}구성 ${compositionLabel(roles)}`;
         } else {
+          if (p.template_id && !store.getTemplate(p.template_id)) return `제안하지 않았다: 추천 구성 ${p.template_id} 이(가) 없다. template_id 를 빼면 기본 구성이 된다.`;
           const tpl = pickTemplate(store, { template_id: p.template_id, size: p.size, priority: p.priority, projectDefault: pid ? store.getProject(pid)?.default_template_id : null });
           roles = p.roles?.length ? p.roles : tpl.roles;
           if (!roles.some((r) => r.key === 'pm') && roles.length > 1) roles = [{ key: 'pm', name: 'PM', model: 'opus', mode: 'session', tools: 'pm' }, ...roles];
           tplId = tpl.id;
           via = `템플릿 ${tpl.name}(${tpl.id}) · 구성 ${compositionLabel(roles)}`;
         }
+        // 기본보다 큰 구성은 구체적인 이유가 있어야 한다(카드에 보인다)
+        const over = preset ? null : overDefault(p.work_type, roles, risk);
+        if (over && (p.reason?.trim().length ?? 0) < REASON_MIN) return `제안하지 않았다: ${over}. 사람을 더 두려면 reason 에 구체적인 이유를 쓴다(겹치지 않는 갈래와 파일, 꼭 필요한 역할 등 · 사용자가 구성을 직접 말했으면 그 말). 이유가 없으면 members·template_id 없이 다시 내면 기본 구성이 된다. 서로 독립된 기능이 여러 개면 1인 팀을 여러 개 제안한다.`;
         const bad = checkTeam(store, roles, `${p.title}\n${p.instruction}\n${p.brief}`);
         if (bad) return `제안하지 않았다(안전 규칙): ${bad}`;
         // 선행 조건: 카드에 보이고, 승인되면 그것이 풀린 뒤 시작한다
@@ -906,7 +915,7 @@ ${chat}
           this.chat({ role: 'event', body: st('자동 승인 · 「{title}」 팀 생성', { title: p.title }), team_id: team.id, tone: 'good' });
           return `제안 ${prop.id} 를 만들었고 자동 승인 설정이라 팀 ${team.id} 가 생성됐다.${td.note}`;
         }
-        return `제안 ${prop.id} 를 만들었다(${via}). 사용자가 화면에서 승인하면 팀이 생긴다.${after.length ? ` 승인돼도 선행 조건(${after.map((w) => w.name).join(', ')})이 풀린 뒤 시작한다.` : ''}${td.note}`;
+        return `제안 ${prop.id} 를 만들었다(${via}${wantsReview(listRoles(store), p.work_type, roles) ? ' + 끝에 독립 검토 1회' : ''}). 사용자가 화면에서 승인하면 팀이 생긴다.${after.length ? ` 승인돼도 선행 조건(${after.map((w) => w.name).join(', ')})이 풀린 뒤 시작한다.` : ''}${td.note}`;
       },
       terminalList: () => this.terminals?.describeForAi() ?? '터미널 기능이 없습니다.',
       terminalRead: (id, lines) => { if (!this.terminals) return '터미널 기능이 없습니다.'; try { return this.terminals.readText(id, lines ?? 200) || '(출력 없음)'; } catch (e) { return e instanceof Error ? e.message : String(e); } },
@@ -984,7 +993,7 @@ ${chat}
         const pid = projectId(p.project);
         if (p.project && !pid) return `거절: 프로젝트 「${p.project}」 없음. list_projects 로 확인해라.`;
         let roles = p.roles;
-        const sPicks = p.members?.length ? p.members : !p.template_id && !p.roles?.length && p.work_type ? defaultPicks(p.work_type) : null;
+        const sPicks = p.members?.length ? p.members : !p.template_id && !p.roles?.length && p.work_type ? defaultPicks(p.work_type, { risk: riskAreas(`${p.name}\n${p.brief}`) }) : null;
         if (sPicks) {
           const a = assemble(store, sPicks);
           if ('error' in a) return `거절: ${a.error}`;
@@ -1327,13 +1336,13 @@ function poMcpServer(impl: PoTools, opts: { split?: boolean } = {}) {
     T('forward_to_org', '다른 조직의 총괄에게 말을 전한다. 사용자가 이번 대화에서 그 조직(총괄)에게 전하라고 명시했을 때만. 원문만 넘어가고 기록·첨부는 넘기지 않는다', { org: z.string().describe('조직 이름 또는 id'), message: z.string().min(1).max(4000), todo: todoArg }, async (a) => text(impl.forwardToOrg(a.org, a.message, a.todo))),
     T('propose_team', '팀 구성을 제안한다(사용자가 승인해야 생성)', {
       todo: todoArg, project: z.string().nullable().describe('프로젝트 id 또는 이름'), title: z.string(), instruction: z.string().describe('사용자 원문'), brief: z.string().describe('PM에게 줄 구체적 지시'),
-      work_type: z.enum(['ui', 'simple', 'modify', 'major', 'new']).describe('작업 종류(필수): ui = UI 수정 · simple = 단순 기능 수정 · modify = 이미 만든 기능 수정 → 1인 / major = 만든 기능의 대폭 수정 · new = 새 기능 → PM+개발+QA. 위험 영역은 종류와 무관하게 검증 역할 필수'),
+      work_type: z.enum(['ui', 'simple', 'modify', 'major', 'new']).describe('작업 종류(필수): ui = UI 수정 · simple = 단순 기능 수정 · modify = 이미 만든 기능 수정 · major = 만든 기능의 대폭 수정 · new = 새 기능. 기본은 모두 1인이고, major·new 는 구현을 마친 뒤 독립 검토를 한 번 받는다(서버가 챙김). 위험 영역은 종류와 무관하게 검증 역할 필수(PM+개발+QA)'),
       ui_heavy: z.boolean().optional().describe('ui 일 때만: 화면 손질이 크면(레이아웃·스타일 전반·새 화면 구성) true → 디자인 1명, 아니면 개발 1명'),
-      members: z.array(memberSchema).max(12).optional().describe('직접 고를 때만: list_roles 의 역할 [{role, count, note}]. 비우면 작업 종류의 기본 구성. 종류와 크게 어긋나면(새 기능인데 1명 등) reason 필수'),
-      reason: z.string().max(500).optional().describe('이 구성을 고른 이유 한두 문장(카드에 보임)'),
+      members: z.array(memberSchema).max(12).optional().describe('직접 고를 때만: list_roles 의 역할 [{role, count, note}]. 비우면 기본 구성(1인 · 위험 영역은 PM+개발+QA) — 대부분 비운다. 기본보다 많은 인원이면 구체적인 reason 이 없을 때 거절된다. 개발 여러 명은 파일이 겹치지 않는 독립 갈래일 때만'),
+      reason: z.string().max(500).optional().describe('이 구성을 고른 이유 한두 문장(카드에 보임). 기본보다 큰 구성이면 필수: 왜 한 명으로 안 되는지 구체적으로. 사용자가 구성을 직접 말했으면 그 말을 적는다'),
       after: z.array(z.object({ team_id: z.string().optional(), proposal_id: z.string().optional().describe('아직 승인 전인 다른 제안(pr-…)의 팀'), until: z.enum(['done', 'pr_merged']).optional().describe('done 완료 보고(기본) · pr_merged PR 병합'), pr: z.number().int().min(1).optional(), note: z.string().max(500).optional() })).max(5).optional().describe('선행 조건: 이것들이 모두 풀린 뒤 시작한다(카드에 보임). 결과가 있어야 시작할 수 있거나 같은 파일을 고쳐 순서가 필요할 때만'),
-      size: z.enum(['small', 'normal', 'large']).optional().describe('small = 고칠 위치가 지시서에 있고 정할 것이 없는 작은 일 · normal · large = 여러 단계·큰 기능. members 가 없으면 small → 개발 1명, 그 밖은 템플릿'),
-      template_id: z.string().optional().describe('호환: list_templates 의 추천 구성 프리셋. members 가 있으면 무시'),
+      size: z.enum(['small', 'normal', 'large']).optional().describe('small = 고칠 위치가 지시서에 있고 정할 것이 없는 작은 일 · normal · large = 여러 단계·큰 기능. 구성은 크기가 아니라 work_type 과 위험 영역으로 정해진다'),
+      template_id: z.string().optional().describe('호환: list_templates 의 추천 구성 프리셋. members 가 있으면 무시. 1명보다 큰 프리셋이면 reason 필수'),
       roles: z.array(roleSchema).optional().describe('템플릿 역할을 바꿀 때만'), priority: z.enum(['urgent', 'normal', 'low']).default('normal'),
       budget_usd: z.number().optional().describe('사용자가 상한을 말했을 때만. 없으면 설정 기본값(기본 무제한)'), note: z.string().optional().describe('사용자에게 보일 한두 문장'),
       ...(opts.split ? { split: splitSchema.optional().describe('나누기 정책(필수): 독립된 갈래가 둘 이상인지 판단한 결과') } : {}),
@@ -1351,7 +1360,7 @@ function poMcpServer(impl: PoTools, opts: { split?: boolean } = {}) {
     T('create_standing_team', '직속 팀을 바로 만든다(승인 카드 없음). 사용자가 이번 대화에서 만들라고 했을 때만. 직속 팀은 평소 대기, 지시·점검 이상 때 깨어나며 사용자가 끝내라고 할 때까지 유지된다', {
       todo: todoArg, name: z.string().min(1).max(60), project: z.string().nullable().describe('프로젝트 id 또는 이름. 없으면 null(모든 프로젝트 읽기)'),
       members: z.array(memberSchema).max(12).optional().describe('역할 조립: list_roles 의 역할 [{role, count, note}]. 운영 점검이면 [{role:"pm"},{role:"ops"}]'),
-      work_type: z.enum(['ui', 'simple', 'modify', 'major', 'new']).optional().describe('해당하면: members 가 없을 때 이 종류의 기본 구성'),
+      work_type: z.enum(['ui', 'simple', 'modify', 'major', 'new']).optional().describe('해당하면: members 가 없을 때 이 종류의 기본 구성(1인 · 위험 영역은 PM+개발+QA)'),
       template_id: z.string().optional().describe('호환: list_templates 에서(운영·점검이면 tpl-ops). members 가 있으면 무시'), brief: z.string().min(1).max(20000).describe('상시 지시서: 맡은 역할·평소 할 일·이상 시 대응·보고 기준'),
       roles: z.array(roleSchema).optional().describe('템플릿 역할을 바꿀 때만'),
       check_command: z.string().max(2000).nullable().optional().describe('선택: 주기 점검 쉘 명령(종료 코드≠0 이면 팀을 깨움). 읽기 명령만'), check_interval_sec: z.number().int().min(30).max(86400).optional(),
@@ -1375,7 +1384,7 @@ function poMcpServer(impl: PoTools, opts: { split?: boolean } = {}) {
     T('reopen_team', '끝난 업무 팀(작업종료·실패)을 다시 살려 이어서 일을 시킨다 — 같은 PM 대화·작업 폴더(정리됐으면 브랜치·보관 패치로 복원). 같은 구성으로 새 팀을 만드는 것보다 먼저. 보관(정리)된 팀·직속 팀·다른 조직 팀은 안 됨. message 를 주면 바로 새 지시로 전한다', {
       team_id: z.string(), reason: z.string().min(3).max(500).describe('왜 다시 살리는지(대화에 한 줄로 보임)'), message: z.string().max(20000).optional().describe('바로 전할 새 지시'), todo: todoArg,
     }, async (a) => text(await impl.reopenTeam(a.team_id, a.reason, a.message, a.todo))),
-    T('expand_team', '팀을 넓힌다. 1인 팀(PM 없음)이면 PM·QA 등을 같은 팀·같은 작업 폴더에 더하고 지금 세션이 PM 이 되어 맥락을 잇는다. 여러 명인 팀이면 인원만 더한다(일하는 중이면 PM 의 지금 턴이 끝난 뒤). 「[사건] 팀 확장 요청」을 받았거나 팀 일이 커졌을 때. 조직이 「총괄이 권한 요청 판단」을 켰으면 바로, 아니면 사용자 확장 카드. 근거 필수', {
+    T('expand_team', '팀을 넓힌다. 1인 팀(PM 없음)이면 PM·QA 등을 같은 팀·같은 작업 폴더에 더하고 지금 세션이 PM 이 되어 맥락을 잇는다. 여러 명인 팀이면 인원만 더한다(일하는 중이면 PM 의 지금 턴이 끝난 뒤). 「[사건] 팀 확장 요청」을 받았거나 한 명으로는 안 될 만큼 커졌을 때(겹치지 않는 갈래가 둘 이상·위험 영역에 닿음·다른 역할이 꼭 필요). 새 기능이라는 이유만으로는 넓히지 않는다. 조직이 「총괄이 권한 요청 판단」을 켰으면 바로, 아니면 사용자 확장 카드. 근거 필수', {
       team_id: z.string(), members: z.array(memberSchema).max(12).default([]).describe('더한 뒤 전체 구성 [{role,count}] — 1인 팀은 비우면 PM+개발+QA, 여러 명인 팀은 전체 구성을 적는다'), reason: z.string().min(5).max(1000).describe('왜 넓히는지(카드에 보임)'),
     }, async (a) => text(impl.expandTeam(a.team_id, a.members, a.reason))),
     T('update_team_members', '만든 뒤 팀의 구성(역할·인원)을 바꾼다(업무·직속 팀). 같은 팀 id·PM 대화·작업 폴더·브랜치와 남는 팀원의 대화는 이어진다. 일하는 중이면 예약되어 업무 팀은 PM 의 지금 턴이 끝난 뒤, 직속 팀은 다음 대기 때 적용. 사용자가 이번 대화에서 바꾸라고 했거나 조직이 「총괄이 권한 요청 판단」을 켰을 때', {

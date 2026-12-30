@@ -14,9 +14,9 @@ import { nowIso, parseJson } from '../util.ts';
 import type { SplitView } from '../../shared/split.ts';
 
 export const BUILTIN_ROLES: RoleDef[] = [
-  { key: 'pm', name: 'PM', description: '지휘·계획·보고(팀이 2명 이상일 때)', tools: 'pm', model: 'opus', mode: 'session', prompt: '', verify: false, builtin: true },
+  { key: 'pm', name: 'PM', description: '지휘·계획·보고(위험 영역이거나 갈래가 나뉘어 2명 이상일 때)', tools: 'pm', model: 'opus', mode: 'session', prompt: '', verify: false, builtin: true },
   { key: 'dev', name: '개발', description: '구현·버그 수정·테스트 작성', tools: 'write', model: 'opus', mode: 'subagent', prompt: '', verify: false, builtin: true },
-  { key: 'qa', name: 'QA', description: '완료 기준 대조·테스트·타입 검사(고치지 않음)', tools: 'verify', model: 'sonnet', mode: 'subagent', prompt: '', verify: true, builtin: true },
+  { key: 'qa', name: 'QA', description: '완료 기준 대조·빠진 범위와 경계 조건 확인(통과한 검사는 결과만 확인 · 고치지 않음)', tools: 'verify', model: 'sonnet', mode: 'subagent', prompt: '', verify: true, builtin: true },
   { key: 'explore', name: '조사', description: '원인 분석·코드 탐색(쓰기 없음)', tools: 'read', model: 'sonnet', mode: 'subagent', prompt: '', verify: false, builtin: true },
   { key: 'db', name: 'DB 검토', description: '스키마·마이그레이션·쿼리 검토(쓰기 없음)', tools: 'read', model: 'opus', mode: 'subagent', verify: true, builtin: true,
     prompt: '너는 DB 검토 담당이다. 스키마·마이그레이션·쿼리 변경을 읽고 데이터 손실·잠금·되돌리기·인덱스·기존 데이터 호환을 점검한다. 아무것도 고치지 않는다. 위험·확인할 점을 근거(파일:줄)와 함께 보고한다.' },
@@ -28,6 +28,12 @@ export const BUILTIN_ROLES: RoleDef[] = [
     prompt: '너는 화면 디자인 담당이다. 화면 구성·스타일·문구를 기존 디자인 규칙에 맞게 고친다. 로직은 바꾸지 않는다. 끝나면 바꾼 파일과 확인 방법을 보고한다.' },
   { key: 'ops', name: '점검', description: '운영 점검 명령 실행(고치지 않음)', tools: 'verify', model: 'sonnet', mode: 'subagent', prompt: '', verify: true, builtin: true },
 ];
+
+/** 기본 역할의 예전 설명 — 사용자가 고치지 않았으면 새 설명으로 바꾼다 */
+const OLD_DESC: Record<string, string> = { qa: '완료 기준 대조·테스트·타입 검사(고치지 않음)', pm: '지휘·계획·보고(팀이 2명 이상일 때)' };
+/** 「1인 + 독립 검토」 기준이 이 서버에서 켜진 때(효과를 앞뒤로 비교하는 데 쓴다) */
+const POLICY_KEY = 'policy:solo_review';
+export const policyAt = (store: Store): string | null => store.getKv<{ at: string } | null>(POLICY_KEY, null)?.at ?? null;
 
 interface Row { key: string; name: string; description: string; tools: string; model: string; mode: string; prompt: string; verify: number; builtin: number }
 const toDef = (r: Row): RoleDef => ({ key: r.key, name: r.name, description: r.description, tools: r.tools as ToolPreset, model: r.model as Model, mode: r.mode as RunMode, prompt: r.prompt, verify: !!r.verify, builtin: !!r.builtin });
@@ -59,6 +65,8 @@ export function deleteRole(store: Store, key: string): boolean {
 export function seedRoles(store: Store): void {
   const have = new Set(listRoles(store).map((r) => r.key));
   for (const r of BUILTIN_ROLES) if (!have.has(r.key)) { upsertRole(store, r); have.add(r.key); }
+  for (const [k, old] of Object.entries(OLD_DESC)) store.db.prepare('UPDATE role_catalog SET description = ? WHERE key = ? AND builtin = 1 AND description = ?').run(BUILTIN_ROLES.find((r) => r.key === k)!.description, k, old);
+  if (!policyAt(store)) store.setKv(POLICY_KEY, { at: nowIso() });
   for (const t of store.listTemplates()) {
     for (const r of t.roles) {
       const k = baseKey(r.key);
@@ -93,7 +101,7 @@ export function compositionStats(store: Store, orgId: string | null, limit = 200
     .sort((a, b) => b.n - a.n);
 }
 
-/** 작업 종류별 실측(1인/다인) — 사용자 기준(ui·simple·modify → 1인 / major·new → 다인)이 맞는지 점검 */
+/** 작업 종류별 실측(1인/다인) — 「모두 1인으로 시작」 기준이 맞는지 점검 */
 export function workTypeStats(store: Store, orgId: string | null, limit = 300): { work_type: string; solo: boolean; n: number; median_min: number }[] {
   const rows = store.db.prepare("SELECT work_type, roles, ai_min FROM work_runs WHERE coalesce(org_id, '') = coalesce(?, '') AND work_type IS NOT NULL ORDER BY id DESC LIMIT ?").all(orgId, limit) as { work_type: string; roles: string | null; ai_min: number }[];
   const by = new Map<string, number[]>();
@@ -131,4 +139,52 @@ export function splitStats(store: Store, orgId: string | null, limit = 300): Spl
     const all = sum((j) => j.tool + j.queue + j.model);
     return { work_type: v[0]!.work_type, mode: v[0]!.mode, n: v.length, ways: mid(v.map((j) => j.ways)), median_min: mid(v.map((j) => j.min)), tool_pct: all ? Math.round((sum((j) => j.tool) / all) * 100) : null, queue_pct: all ? Math.round((sum((j) => j.queue) / all) * 100) : null };
   }).sort((a, b) => order.indexOf(a.work_type ?? '') - order.indexOf(b.work_type ?? '') || a.mode.localeCompare(b.mode));
+}
+
+export interface LeadStat { roles: string; after: boolean; n: number; /** 분 [중앙값, p80, 건수] · 잴 수 없으면 null */ ai: Tri; report: Tri; merge: Tri; prod: Tri; card: Tri }
+type Tri = [number, number, number] | null;
+/**
+ * 구성별 「지시부터 끝까지」 — 새 기준(1인 + 독립 검토)을 켠 때(policyAt) 앞뒤로 나눈다. 새 표 없이 있는 기록으로 잰다.
+ * - ai: AI 분 · report: 지시 → 완료 보고 · merge: 지시 → PR 병합 · prod: 지시 → 운영 반영(모두 「할 일」에 이어진 일만)
+ * - card: 제안 카드 → 업무 팀의 첫 일 끝(「할 일」이 생기기 전 기록까지 비교하는 값)
+ * 사람이 답·승인한 시간과 줄 선 시간이 들어 있다. 독립 검토를 받은 일은 구성 뒤에 「+검토」.
+ */
+export function leadTimes(store: Store, orgId: string | null, days = 60): LeadStat[] {
+  const db = store.db;
+  const at = policyAt(store);
+  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+  const runs = db.prepare("SELECT id, team_id, roles, ai_min, spent, started_at, finished_at FROM work_runs WHERE coalesce(org_id, '') = coalesce(?, '') AND status = 'done' AND roles IS NOT NULL AND started_at >= ? ORDER BY id").all(orgId, since) as { id: number; team_id: string; roles: string; ai_min: number; spent: string | null; started_at: string; finished_at: string }[];
+  const byTeam = new Map<string, typeof runs>();
+  for (const r of runs) { if (!byTeam.has(r.team_id)) byTeam.set(r.team_id, []); byTeam.get(r.team_id)!.push(r); }
+  // 할 일 → 그 일을 끝낸 실행: 첫 완료 보고와 끝난 때가 가장 가까운 것(10분 안)
+  const todos = db.prepare(`SELECT t.dev_at, t.prod_at, l.ref, l.created_at report_at,
+      min(t.created_at, coalesce((SELECT min(c.created_at) FROM todo_links x JOIN po_chat c ON c.id = CAST(x.ref AS INTEGER) WHERE x.todo_id = t.id AND x.kind = 'chat'), t.created_at)) asked_at
+    FROM todos t JOIN todo_links l ON l.id = (SELECT min(id) FROM todo_links WHERE todo_id = t.id AND kind = 'report')
+    WHERE t.org_id = ? AND t.kind = 'order' AND t.gone = 0 AND t.state != 'cancelled'`).all(orgId ?? '') as { dev_at: string | null; prod_at: string | null; ref: string; report_at: string; asked_at: string }[];
+  const ends = new Map<number, { asked: string; report: string; dev: string | null; prod: string | null }>();
+  for (const t of todos) {
+    const near = (byTeam.get(t.ref.slice(0, t.ref.indexOf(':'))) ?? []).map((r) => ({ r, d: Math.abs(Date.parse(r.finished_at) - Date.parse(t.report_at)) })).sort((a, b) => a.d - b.d)[0];
+    if (!near || near.d > 600_000) continue;
+    const o = ends.get(near.r.id);
+    const later = (a: string | null, b: string | null) => (a && b ? (a > b ? a : b) : null);
+    ends.set(near.r.id, o ? { asked: o.asked < t.asked_at ? o.asked : t.asked_at, report: o.report > t.report_at ? o.report : t.report_at, dev: later(o.dev, t.dev_at), prod: later(o.prod, t.prod_at) } : { asked: t.asked_at, report: t.report_at, dev: t.dev_at, prod: t.prod_at });
+  }
+  const card = new Map((db.prepare("SELECT t.id, min(p.created_at) at FROM teams t JOIN proposals p ON p.task_id = t.task_id WHERE t.lifetime != 'standing' AND p.expand_team_id IS NULL GROUP BY t.id").all() as { id: string; at: string }[]).map((r) => [r.id, r.at]));
+  const by = new Map<string, { roles: string; after: boolean; ai: number[]; report: number[]; merge: number[]; prod: number[]; card: number[] }>();
+  for (const r of runs) {
+    const reviewed = parseJson<Partial<TimeSpent> | null>(r.spent, null)?.handoff_list?.some((h) => h.to === 'review') && !r.roles.includes('리뷰어');
+    const roles = reviewed ? `${r.roles}+검토` : r.roles;
+    const after = !!at && r.started_at >= at;
+    const k = `${after ? 1 : 0}|${roles}`;
+    if (!by.has(k)) by.set(k, { roles, after, ai: [], report: [], merge: [], prod: [], card: [] });
+    const g = by.get(k)!;
+    const add = (xs: number[], from: string | null | undefined, to: string | null) => { if (!from || !to) return; const m = (Date.parse(to) - Date.parse(from)) / 60_000; if (m >= 0) xs.push(m); };
+    g.ai.push(r.ai_min);
+    const e = ends.get(r.id);
+    if (e) { add(g.report, e.asked, e.report); add(g.merge, e.asked, e.dev); add(g.prod, e.asked, e.prod); }
+    if (byTeam.get(r.team_id)![0] === r) add(g.card, card.get(r.team_id), r.finished_at);
+  }
+  const tri = (xs: number[]): Tri => { if (!xs.length) return null; const v = [...xs].sort((a, b) => a - b); const q = (f: number) => Math.round(v[Math.min(v.length - 1, Math.floor(v.length * f))]! * 10) / 10; return [q(0.5), q(0.8), v.length]; };
+  return [...by.values()].map((g) => ({ roles: g.roles, after: g.after, n: g.ai.length, ai: tri(g.ai), report: tri(g.report), merge: tri(g.merge), prod: tri(g.prod), card: tri(g.card) }))
+    .sort((a, b) => Number(b.after) - Number(a.after) || b.n - a.n);
 }

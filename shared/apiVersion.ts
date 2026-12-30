@@ -29,5 +29,6 @@
  * 24 = 원격 서버 재시작(StateSnapshot.restart · GET /api/restart · pause_kind restart)
  * 25 = 배운 것 수를 조직마다(StateSnapshot.knowledge · 전체 합 knowledgeCount 없앰)
  * 26 = 할 일(StateSnapshot.todosByOrg · GET /api/todos)
+ * 27 = 큰 일(대폭 수정·새 기능)은 1인 + 끝에 독립 검토 1회(제안 카드 표시 · 데이터 모양은 그대로)
  */
-export const API_VERSION = 26;
+export const API_VERSION = 27;

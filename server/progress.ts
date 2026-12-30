@@ -11,7 +11,7 @@ import { setLanes } from './split.ts';
 import type { TeamProgressView, TemplateRole } from '../shared/types.ts';
 import { nowIso, truncate } from './util.ts';
 import { costShown } from './costShow.ts';
-import { timeSpent } from './teams/timeSpent.ts';
+import { keepReview, timeSpent } from './teams/timeSpent.ts';
 import { compositionLabel } from '../shared/roles.ts';
 
 interface Row { team_id: string; title: string; started_at: string; planned_at: string | null; done_at: string | null; status: string | null; active_ms: number; run_since: number | null; shown: number; reported: number | null; note: string | null; cost_start: number }
@@ -109,7 +109,7 @@ export function endJob(store: Store, team: TeamRow, status: 'done' | 'failed', n
   const ts = nowIso();
   store.db.prepare('UPDATE team_progress SET done_at = ?, status = ?, active_ms = ?, run_since = NULL, shown = 100, updated_at = ? WHERE team_id = ?').run(ts, status, active, ts, team.id);
   let spent: string | null = null;
-  try { const s = timeSpent(store.db, team.id, r.started_at, ts, now); spent = s ? JSON.stringify({ ...s, handoff_list: s.handoff_list.slice(0, 10) }) : null; } catch { /* 실측은 덤 */ }
+  try { const s = timeSpent(store.db, team.id, r.started_at, ts, now); spent = s ? JSON.stringify({ ...s, handoff_list: keepReview(s.handoff_list, 10) }) : null; } catch { /* 실측은 덤 */ }
   const teamRoles = store.getKv<TemplateRole[]>(`roles:${team.id}`, []);
   const comp = store.getKv<{ work_type?: string | null; split?: SplitView | null } | null>(`compose:${team.id}`, null);
   const sp = comp?.split;
