@@ -19,6 +19,7 @@ The Mac app (DMG) for each version is published on [Releases](https://github.com
 - **A to-do missing from a team's plan** is sent back once, then the Lead is told.
 
 ### Fixed
+- On phones the Lead's *Thinking* card could hardly be folded: only a small line of text away from the card worked. Now the whole top row folds and unfolds it, the choice is remembered separately from the Mac, the open card takes at most a third of the screen, and it shrinks to one row while the keyboard is up. The background task card in team channels works the same way.
 - An instruction sent at the moment a team finished its report was not delivered.
 
 ## 1.9.0 — 2026-12-23

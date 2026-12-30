@@ -90,6 +90,7 @@ export default {
   '새 기능': 'New feature',
   '허락 기다림: {what}': 'Waiting for permission: {what}',
   '눌러서 카드로': 'go to the card',
+  '카드 보기': 'Show card',
   '{n}번째': '#{n} in line',
   '백그라운드 작업 {n}개 끝나기 기다림': 'Waiting for {n} background task(s) to finish',
   '백그라운드 작업 끝나기 기다림': 'Waiting for background tasks to finish',

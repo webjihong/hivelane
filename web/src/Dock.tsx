@@ -5,15 +5,18 @@
  *          총괄이 report_progress 로 알린 글이 있으면 📍 그 글을 위에, 상태는 아래 더 작은 줄로.
  *          같은 줄 오른쪽 링크 「행동 6 · 감시 2 ▴」 = 아래 카드 접기/펴기(기본 펼침 · 고른 것은 기억).
  *          카드 하나에 왼쪽 「행동」 타임라인, 오른쪽 「감시」·「대기」 — 없는 쪽은 숨기고 있는 쪽이 전체 폭, 좁은 화면은 위아래.
+ * 휴대폰(M): 카드 하나 — 머리줄 전체(44px)를 눌러 접고 편다. 접으면 이 한 줄만 남고, 펴도 화면의 1/3 까지(안쪽 스크롤).
+ *          키보드가 올라온 동안은 고른 것과 상관없이 한 줄만. 접은 선택은 맥과 따로 기억.
  * B: 대화 마지막 자리에 총괄 말풍선과 같은 모양의 「입력 중」 말풍선 — 메신저식.
  * 고르기: localStorage hl.dock.style = 'a' | 'b'.
  */
-import { useState } from 'react';
+import { useRef } from 'react';
 import type { AgentPhase, McpApprovalView, PoQueueView, TurnStep, WatchView } from '../../shared/types.ts';
 import { normActivity } from './compat.ts';
 import { t } from './i18n.ts';
 import { QueueBar, WatchList } from './QueueBar.tsx';
-import { act, api, clock, useBox } from './store.ts';
+import { isTap, useKeyboard, useMobile } from './mobile.ts';
+import { act, api, box, clock, useBox } from './store.ts';
 import { dur, stepName, Timeline } from './TurnActivity.tsx';
 import { statusOf, type Status } from './phase.ts';
 import { BgTasks, bgList } from './Background.tsx';
@@ -21,10 +24,44 @@ import { BgTasks, bgList } from './Background.tsx';
 export type DockStyle = 'a' | 'b';
 export const dockStyle = (): DockStyle => { try { return localStorage.getItem('hl.dock.style') === 'b' ? 'b' : 'a'; } catch { return 'a'; } };
 
-/** 행동·감시 카드 펼침(기본 펼침 · 사용자가 접으면 기억) */
-const OPEN_KEY = 'hl.dock.open';
-const readOpen = (): boolean => { try { return localStorage.getItem(OPEN_KEY) !== '0'; } catch { return true; } };
-const saveOpen = (v: boolean) => { try { localStorage.setItem(OPEN_KEY, v ? '1' : '0'); } catch { /* 저장 못 해도 동작 */ } };
+/** 행동·감시 카드 펼침(기본 펼침 · 사용자가 접으면 기억 · 맥과 휴대폰은 따로) */
+type Where = 'mac' | 'phone';
+const OPEN_KEY: Record<Where, string> = { mac: 'hl.dock.open', phone: 'hl.dock.open.phone' };
+const readOpen = (w: Where): boolean => { try { return localStorage.getItem(OPEN_KEY[w]) !== '0'; } catch { return true; } };
+const folds = box<Record<Where, boolean>>({ mac: readOpen('mac'), phone: readOpen('phone') });
+export function useFold(w: Where): [boolean, (v: boolean) => void] {
+  return [useBox(folds)[w], (v) => { folds.set((p) => ({ ...p, [w]: v })); try { localStorage.setItem(OPEN_KEY[w], v ? '1' : '0'); } catch { /* 저장 못 해도 동작 */ } }];
+}
+
+/** 휴대폰 카드: 머리줄 전체가 접기 단추 · 밀다가 뗀 것은 누름으로 치지 않는다 */
+function PhoneCard({ head, parts, approval, subs, children }: { head: React.ReactNode; parts?: string; approval?: Status | null; subs?: React.ReactNode; children?: React.ReactNode }) {
+  const [want, setWant] = useFold('phone');
+  const kb = useKeyboard();
+  const from = useRef<{ x: number; y: number } | null>(null);
+  const open = want && !kb;
+  const toggle = (e: React.MouseEvent) => {
+    const p = from.current; from.current = null;
+    if (!isTap(p, e)) return;
+    // 키보드 때문에 접혀 있던 것이면 키보드를 내리고 편다
+    if (kb && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setWant(!open);
+  };
+  return (
+    <div className="dock dock-m ptr-off">
+      <div className={`panel dk-m${open ? ' open' : ''}`}>
+        <div className="dk-mh">
+          <button type="button" className="dk-mt" aria-expanded={open} onPointerDown={(e) => { from.current = { x: e.clientX, y: e.clientY }; }} onClick={toggle}>
+            <span className="dk-ml" role="status">{approval ? <span className="dk-st-approval">⏳ {t('허락 기다림: {what}', { what: approval.title })}</span> : head}</span>
+            {parts && !approval && <span className="dk-mp">{parts}</span>}
+            <span className="dk-caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
+          </button>
+          {approval && <button type="button" className="btn dk-mgo" onClick={() => toCard(approval.approvalId!)}>{t('카드 보기')}</button>}
+        </div>
+        {open && (subs || children) && <div className="dk-mb">{subs}{children}</div>}
+      </div>
+    </div>
+  );
+}
 
 const first = (s: string) => { const l = s.split('\n').map((x) => x.trim()).find(Boolean) ?? ''; return l.length > 80 ? `${l.slice(0, 79)}…` : l; };
 const Dots = () => <span className="typing" aria-hidden="true"><span /><span /><span /></span>;
@@ -55,8 +92,8 @@ export function StatusLine({ s, now }: { s: Status; now: number }) {
 
 export function PoDock({ busy, activity, queue, watches, approvals, background }: { busy: boolean; activity: unknown; queue?: PoQueueView; watches?: WatchView[]; background?: unknown; approvals?: McpApprovalView[] }) {
   const now = useBox(clock);
-  const [open, setOpenS] = useState(readOpen);
-  const setOpen = (v: boolean) => { setOpenS(v); saveOpen(v); };
+  const mobile = useMobile();
+  const [open, setOpen] = useFold('mac');
   const style = dockStyle();
   const a = busy ? normActivity(activity) : null;
   const queued = queue?.items.filter((i) => i.state === 'queued') ?? [];
@@ -96,12 +133,13 @@ export function PoDock({ busy, activity, queue, watches, approvals, background }
       {queued.length > 0 && <section><div className="dk-ct">{t('대기')}</div><QueueBar q={queue} busy={busy} bare /></section>}
     </div>
   );
-  const card = open && parts.length > 0 && (
-    <div className={`panel dk-card dk-split${steps > 0 && side ? ' two' : ''}`}>
-      {steps > 0 && a && <div className="dk-col"><div className="dk-ct">{t('행동')}</div><Timeline steps={a.steps} now={now} total={a.total} /></div>}
-      {side}
-    </div>
-  );
+  const split = `dk-split${steps > 0 && side ? ' two' : ''}`;
+  const cols = <>{steps > 0 && a && <div className="dk-col"><div className="dk-ct">{t('행동')}</div><Timeline steps={a.steps} now={now} total={a.total} /></div>}{side}</>;
+  if (mobile) {
+    const ap = status?.kind === 'approval' ? status : null;
+    return <PhoneCard head={<>{head}{status?.slow && status.kind === 'model' && <span className="dk-slow">· {t('응답이 오래 걸립니다')}</span>}</>} parts={parts.join(' · ')} approval={ap} subs={ap ? subs.slice(0, 1) : subs}>{parts.length > 0 && <div className={split}>{cols}</div>}</PhoneCard>;
+  }
+  const card = open && parts.length > 0 && <div className={`panel dk-card ${split}`}>{cols}</div>;
 
   if (style === 'b') {
     return (
@@ -147,7 +185,10 @@ export function TeamDock({ note, phase, approvals }: { note: string | null | und
 /** 팀 화면: 뒤에서 도는 작업(일하는 중이면 끝나기를 기다리고, 보고를 마쳤으면 그대로 돈다) */
 export function TeamBackground({ id, tasks }: { id: string; tasks: unknown }) {
   const now = useBox(clock);
+  const mobile = useMobile();
   const n = bgList(tasks).length;
   if (!n) return null;
-  return <div className="dock dock-a"><div className="panel dk-card"><div className="dk-ct">{t('뒤에서 도는 작업')} {n}</div><BgTasks tasks={tasks} now={now} stopUrl={(x) => `/api/teams/${encodeURIComponent(id)}/background/${encodeURIComponent(x)}/stop`} /></div></div>;
+  const list = <BgTasks tasks={tasks} now={now} stopUrl={(x) => `/api/teams/${encodeURIComponent(id)}/background/${encodeURIComponent(x)}/stop`} />;
+  if (mobile) return <PhoneCard head={<>{t('뒤에서 도는 작업')} {n}</>}>{list}</PhoneCard>;
+  return <div className="dock dock-a"><div className="panel dk-card"><div className="dk-ct">{t('뒤에서 도는 작업')} {n}</div>{list}</div></div>;
 }

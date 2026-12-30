@@ -22,14 +22,8 @@ import { TermFloats } from './TermFloat.tsx';
 import { HoursBar } from './OpHours.tsx';
 import { SuperBanner, SuperPage, OrgRail, OrgSettings, OrgsOverview, OtherOrgsNote } from './Orgs.tsx';
 import { t } from './i18n.ts';
+import { useMobile } from './mobile.ts';
 import { costShownIn, setCostShown } from './ui.tsx';
-
-const MOBILE = '(max-width: 760px)';
-function useMobile(): boolean {
-  const [m, setM] = useState(() => matchMedia(MOBILE).matches);
-  useEffect(() => { const q = matchMedia(MOBILE); const h = () => setM(q.matches); q.addEventListener('change', h); return () => q.removeEventListener('change', h); }, []);
-  return m;
-}
 
 /** 아래 알림(맥 앱 독립 창에서도 씀 — PopApp) */
 export function Toasts() {
