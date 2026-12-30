@@ -1,5 +1,6 @@
 /** 할 일(할 일 화면·총괄·팀이 남기는 글) */
 export default {
+  '「{org}」 조직이 맡긴 일': 'Requested by "{org}"',
   '없거나 이미 처리된 할 일입니다': 'This to-do is gone or already handled',
   '없는 할 일입니다': 'No such to-do',
   '이미 할 일로 만들었거나 없는 메시지입니다': 'This message is gone or already a to-do',

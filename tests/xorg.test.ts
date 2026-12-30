@@ -10,6 +10,7 @@ import { Search } from '../server/search/index.ts';
 import { DEFAULT_BLOCKED, DEFAULT_HEAVY, DEFAULT_ORG } from '../server/store.ts';
 import type { TeamTools } from '../server/teams/tools.ts';
 import { Orchestrator, type TurnRunner } from '../server/teams/orchestrator.ts';
+import { todosOf } from '../server/todos.ts';
 import { flushPendingDeploys, headOf } from '../server/xorg.ts';
 import type { PoTools } from '../server/po/agent.ts';
 import { makeRepo, testEnv } from './helpers.ts';
@@ -79,5 +80,23 @@ describe('조직 간 요청 자동 회신', () => {
     const deployed = w.store.pendingPoEvents(DEFAULT_ORG).map((e) => JSON.parse(e.payload)).find((x) => x.kind === 'deployed');
     expect(deployed.answer).toContain('반영');
     expect(w.store.getKv<unknown[]>('xorg:pending_restart', [])).toHaveLength(0);
+  });
+});
+
+describe('조직 간 요청 ↔ 할 일', () => {
+  it('맡긴 할 일은 회신으로 확인 중 → 총괄이 전하면 끝남 · 받은 조직이 나중에 보내도 회신된다', async () => {
+    const w = world(); const td = todosOf(w.store);
+    const a = td.add(DEFAULT_ORG, { title: '버그 고치기 맡기기' }, '총괄').id;
+    td.forwarded(DEFAULT_ORG, [a], { id: w.b.id, name: 'Hivelane' });
+    w.setPoTurn((spec) => { if (spec.prompt.includes('[다른 조직에서 전달]')) (spec.toolsImpl as PoTools).todoAdd([{ title: '버그 고치기', team_id: w.team.id, why: '앞 일이 끝나면' }]); });
+    w.store.addPoEvent('forward', null, { from: DEFAULT_ORG, from_name: '쇼핑몰', message: '버그 고쳐 주세요', todo: [a] }, w.b.id);
+    await until(() => td.ready(w.b.id).length === 1 && !w.hub.busy);
+    const b = td.ready(w.b.id)[0]!;
+    expect(b.how).toContain('쇼핑몰'); expect(td.get(DEFAULT_ORG, b.id)).toBeNull(); // 조직이 다르면 안 보인다
+    expect(w.hub.autoSend('green', Date.now() + 600_000)).toBe(1);
+    await until(() => td.get(DEFAULT_ORG, a)!.state === 'done');
+    expect(td.get(DEFAULT_ORG, a)).toMatchObject({ state: 'done', result: '고쳤습니다. 커밋 abc · 테스트 통과' });
+    await until(() => td.get(w.b.id, b.id)!.state === 'done');
+    expect(td.get(w.b.id, b.id)!.state).toBe('done');
   });
 });

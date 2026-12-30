@@ -30,7 +30,7 @@ One list that follows everything you asked for until it's done. It replaces the 
 | Section | What's in it |
 |---|---|
 | For you to look at | PM questions, command approvals, team proposals, failures, to-dos that need an answer, and things the Lead or a team **decided on its own** |
-| In progress | Sent to a team (Sent), being worked on (In progress), built and being checked (Checking) |
+| In progress | Sent but not in the team's plan yet (Sent), in the team's plan (In progress), built and being checked (Checking) |
 | To send | Not sent to a team yet, with the reason it's waiting |
 | News | New replies and new PRs |
 | Done | Folded by date. Cancelled items stay, with the reason |
@@ -38,6 +38,10 @@ One list that follows everything you asked for until it's done. It replaces the 
 - Click a row to see your original message, how it's handled, the team's steps and the history. Edit title, Mark done and Cancel are there too.
 - **Decided on its own** lists only visible changes, departures from your instruction, anything touching money or data, and rules that will keep applying. *OK* only marks it as read; work continues either way. What you type in *Change* goes to the Lead as a new instruction.
 - Drag **To send** items to reorder them (on a phone, open the row and use ↑↓), or press *Send now*.
+- **Auto-send**: when a team reports done or is idle, its *To send* items go out in order, up to 3 from the same area at a time. While a team is working, only urgent items are sent. Nothing is sent while the team has an open question, failed its last job, is paused or is waiting for another team, outside operating hours, or while a server restart is scheduled. Turn it off per organization next to *To send* or in Settings › Organizations.
+- **On dev** means the PR was merged or the change reached the dev server. **Live** means a watched production deploy succeeded, so it appears only when the Lead set up a watch for that deploy.
+- If a team leaves a to-do out of its plan, the plan is sent back once. If it's still missing, the Lead is told.
+- Work handed to another organization updates here when that organization replies.
 - In the Lead chat, the small "1 to-do · In progress" label under your message jumps to that item.
 - *Messages not turned into to-dos* at the bottom helps you catch an instruction that was missed.
 - Permanently deleting a chat message also deletes the text of the to-dos that came from it.

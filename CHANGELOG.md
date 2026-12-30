@@ -5,6 +5,22 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3). The middle number goes up only for big features; smaller features, improvements and fixes go up the last number.
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## Unreleased
+
+### Upgrade notes
+- **Restart the server.** Until then the old Inbox stays. The first start adds three tables and one column to the database; existing data is unchanged.
+
+### Added
+- **To-dos.** Replaces the Inbox. One list follows each instruction from To send to In progress to Done. Questions, approvals and proposals are still at the top.
+  - Of the things the Lead or a team decided on its own, only the ones you should know about appear, with *OK* and *Change*.
+  - Your messages in the Lead chat show a small "1 to-do · In progress" label.
+  - If the Lead forgets to record an instruction, the server does it, and messages that never became a to-do are listed.
+- **Automatic sending.** When a team finishes its work, the next to-do is sent in the order you set. You can turn it off per organization.
+- **A to-do missing from a team's plan** is sent back once, then the Lead is told.
+
+### Fixed
+- An instruction sent at the moment a team finished its report was not delivered.
+
 ## 1.9.0 — 2026-12-23
 
 ### Upgrade notes

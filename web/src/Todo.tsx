@@ -164,7 +164,10 @@ export function Todo({ snap, focus }: { snap: StateSnapshot; focus: number[] }) 
   const ready = items.filter((x) => x.state === 'ready');
   const done = items.filter((x) => x.state === 'done' && !(x.kind === 'self' && !x.ack));
   const off = items.filter((x) => x.state === 'cancelled');
-  const total = list?.items.length ?? 0;
+  // 맨 위 숫자는 거르거나 찾아도 늘 전체
+  const every = list?.items ?? [];
+  const all = { me: every.filter((x) => x.state === 'ask' || (x.kind === 'self' && !x.ack && x.state !== 'cancelled')).length, run: every.filter((x) => AT_TEAM.includes(x.state)).length, ready: every.filter((x) => x.state === 'ready').length };
+  const total = every.length;
   const teamOf = (x: TodoView) => snap.teams.find((m) => m.id === x.team_id);
   const loose = filtered ? [] : d.working.filter((m) => !run.some((x) => x.team_id === m.id));
   const mine = d.needs.length + d.proposals.length;
@@ -213,7 +216,7 @@ export function Todo({ snap, focus }: { snap: StateSnapshot; focus: number[] }) 
       <header className="tq-h">
         <h1>{t('할 일')}</h1>
         <span className="tq-sum">
-          <button type="button" onClick={() => see('nw-need')}>{t('볼 것')} <b>{mine + asks.length + self.length}</b></button><button type="button" onClick={() => see('nw-work')}>{t('하는 중')} <b>{run.length}</b></button><button type="button" onClick={() => see('tq-ready')}>{t('보낼 것')} <b>{ready.length}</b></button>
+          <button type="button" onClick={() => see('nw-need')}>{t('볼 것')} <b>{mine + all.me}</b></button><button type="button" onClick={() => see('nw-work')}>{t('하는 중')} <b>{all.run}</b></button><button type="button" onClick={() => see('tq-ready')}>{t('보낼 것')} <b>{all.ready}</b></button>
           <button type="button" onClick={() => see('nw-work')}>{t('일하는 팀')} <b>{running}</b></button><button type="button" onClick={() => go('prs')}>{t('열린 PR')} <b>{d.openPrs.length}</b></button>{d.news > 0 && <button type="button" onClick={() => see('nw-news')}>{t('새 소식')} <b>{d.news}</b></button>}
         </span>
       </header>

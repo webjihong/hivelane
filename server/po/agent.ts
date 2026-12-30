@@ -307,12 +307,21 @@ export class PoAgent {
         batch = mine.filter((t) => t.urgent && (t.why.trim() || !this.cutLately(teamId, now))).slice(0, 3);
         if (batch.length && this.deps.orch.isRunning(teamId)) this.deps.store.setKv(`todos:cut:${teamId}`, now);
       }
+      // 회신할 조직이 다르면 결과가 섞이므로 따로 보낸다
+      const back = (t: TodoRow) => this.todos.originOf(t.id)?.from ?? '';
+      batch = batch.filter((t, i) => i === 0 || (!back(batch[0]!) && !back(t)));
       if (!batch.length) continue;
       this.deps.store.setKv(`todos:gap:${teamId}`, 0);
       try { this.deliver(batch, teamId, '엔진'); n += batch.length; }
       catch (e) { log.warn('할 일 자동 보내기 실패', e); for (const t of batch) this.todos.set(t, { hold: 1 }, '엔진', '자동으로 보내지 않음', e instanceof Error ? e.message : String(e)); }
     }
     return n;
+  }
+  /** 다른 조직이 맡긴 일이면(이번 턴에 받았거나 「보낼 것」에 두었던 것) 결과가 그 조직에 자동 회신되게 잇는다 */
+  private linkBack(teamId: string, ids: number[]): void {
+    if (this.fwd?.from) for (const id of ids) this.todos.fromOrg(id, this.fwd);
+    const from = this.fwd?.from ? this.fwd : ids.map((id) => this.todos.originOf(id)).find((x) => x);
+    if (from) linkTeam(this.deps.store, teamId, from);
   }
   private cutLately(teamId: string, now = Date.now()): boolean { return now - this.deps.store.getKv<number>(`todos:cut:${teamId}`, 0) < 30 * 60_000; }
 
@@ -321,6 +330,7 @@ export class PoAgent {
     const head = by === '엔진' ? (this.deps.orch.isRunning(teamId) && rows.some((r) => r.urgent) ? '급한 지시다. 하던 단계를 안전하게 멈추고 이것부터 한 뒤 하던 일로 돌아간다.\n\n' : '하던 일이 끝나 다음 할 일을 보낸다.\n\n') : '';
     const body = head + (rows.length === 1 ? rows[0]!.brief || rows[0]!.title : rows.map((r, i) => `${i + 1}. ${r.brief || r.title}`).join('\n\n'));
     const ids = rows.map((r) => r.id);
+    this.linkBack(teamId, ids);
     this.deps.orch.message(teamId, body + this.todos.tag(this.orgId, ids), 'po', 'instruction');
     this.todos.sent(this.orgId, ids, teamId, by);
     const name = this.deps.store.getTeam(teamId)?.name ?? '';
@@ -1157,11 +1167,11 @@ ${chat}
           store.setKv(`todos:cut:${teamId}`, Date.now());
           if (why?.trim()) store.addDecision(teamId, 'agent', 'interrupt', st('일하는 중에 끼어든 이유: {reason}', { reason: truncate(why, 200) }));
         }
-        if (this.fwd?.from) linkTeam(store, teamId, this.fwd); // 다른 조직 요청 → 결과 자동 회신
         const asking = before.state === 'waiting_human' && !!before.question && (!parseJson<{ kind?: string } | null>(before.question, null)?.kind || parseJson<{ kind?: string } | null>(before.question, null)?.kind === 'ask');
         // 팀 질문의 답은 새 일이 아니다(todo 를 넣었을 때만 기록)
         const td = this.todos.resolve(org, todo, { text: msg, msgs: this.currentIds, by: '총괄', team: teamId, auto: !(asking && as !== 'instruction') });
         if ('error' in td) return `전하지 않았다: ${td.error}`;
+        this.linkBack(teamId, td.ids); // 다른 조직 요청 → 결과 자동 회신
         const r = orch.message(teamId, msg + this.todos.tag(org, td.ids), 'po', as === 'reopen' ? undefined : as);
         this.todos.sent(org, td.ids, teamId, '총괄');
         const out = (() => {
@@ -1181,6 +1191,7 @@ ${chat}
           const said = quote && this.currentTexts().some((t) => t.includes(quote.trim().slice(0, 40)));
           const state = it.state === 'done' && it.kind !== 'self' && !said ? 'check' as const : it.state ?? (it.kind === 'self' ? 'done' as const : 'ready' as const);
           const t = this.todos.add(org, { ...it, state, ...(state === 'done' ? { evidence: said ? 'user' : 'self' } : {}), messages: it.messages?.length ? it.messages : this.todos.pick(org, this.currentIds, `${it.title} ${it.why ?? ''}`) }, '총괄');
+          if (this.fwd?.from && it.kind !== 'self') this.todos.fromOrg(t.id, this.fwd);
           out.push(`- #${t.id} [${STATE_KO[t.state]}] ${t.title}${it.state === 'done' && state === 'check' ? ' (끝낼 근거가 없어 「확인 중」으로 두었다)' : ''}`);
         }
         return out.join('\n');

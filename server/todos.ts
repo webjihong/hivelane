@@ -386,6 +386,20 @@ export class Todos {
   /** 총괄이 팀 보고를 사용자에게 전함 → 끝남(총괄이 「확인 중」으로 직접 둔 것은 그대로) */
   relayed(teamIds: (string | null)[]): void { for (const id of new Set(teamIds)) if (id) for (const t of this.ofTeam(id, ['check'])) if (t.evidence === 'report') this.set(t, { state: 'done' }, '엔진', '끝남', '총괄이 결과를 전함'); }
   /* ---------- 다른 조직에 맡긴 것 ---------- */
+  /** 다른 조직이 맡긴 일(받은 쪽 할 일): 나중에 보내도 결과가 그 조직으로 돌아가게 적어 둔다 */
+  fromOrg(id: number, l: { from: string; from_name: string; at: string; todo?: number[] }): void {
+    this.link(id, 'xorg', `from:${l.from}`, JSON.stringify({ at: l.at, todo: (l.todo ?? []).slice(0, 10) }));
+    const t = this.db.prepare('SELECT * FROM todos WHERE id = ?').get(id) as TodoRow;
+    if (!t.how) this.set(t, { how: st('「{org}」 조직이 맡긴 일', { org: l.from_name }) }, '엔진');
+  }
+  originOf(id: number): { from: string; from_name: string; asked: string; at: string; todo?: number[] } | null {
+    const l = this.links(id, 'xorg').find((x) => x.ref.startsWith('from:'));
+    if (!l) return null;
+    const from = l.ref.slice(5);
+    const v = parseJson<{ at?: string; todo?: number[] }>(l.note, {});
+    const t = this.db.prepare('SELECT title, created_at FROM todos WHERE id = ?').get(id) as { title: string; created_at: string };
+    return { from, from_name: this.store.getOrg(from)?.name ?? '', asked: t.title, at: v.at ?? t.created_at, ...(v.todo?.length ? { todo: v.todo } : {}) };
+  }
   forwarded(org: string, ids: number[], to: { id: string; name: string }): void {
     for (const id of ids) {
       const t = this.get(org, id);
