@@ -1,3 +1,4 @@
+import { todosOf } from '../todos.ts';
 import { st } from '../i18n.ts';
 import { cpus } from 'node:os';
 import { bus, type ResourceSnapshot } from '../bus.ts';
@@ -71,6 +72,8 @@ export class Engine {
     await this.deps.hours?.tick(now, procs);
     // 선행 조건이 풀린 팀을 대기열로(아래 정책이 자리에 맞춰 시작)
     this.deps.waits?.tick(now);
+    // 끝나거나 없어진 팀에 남은 할 일을 되돌린다
+    todosOf(store).sweep();
     // 다시 로그인된 계정을 기다리던 팀을 푼다
     orch.releaseLogins(z.zone);
     const teams = store.listTeams("state IN ('queued','running','paused','waiting_human','idle','down','reviving')");

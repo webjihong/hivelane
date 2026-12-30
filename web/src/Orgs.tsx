@@ -281,7 +281,7 @@ export function OrgSettings({ snap, full, ro }: { snap: StateSnapshot; full: Sta
   );
 }
 
-/** 「지금 볼 것」 위: 다른 조직에서 내 답이 필요한 것 한 줄 */
+/** 「할 일」 위: 다른 조직에서 내 답이 필요한 것 한 줄 */
 export function OtherOrgsNote({ full }: { full: StateSnapshot }) {
   const cur = useBox(currentOrg);
   const others = (full.orgs ?? []).filter((o) => o.id !== cur).map((o) => ({ o, n: orgNeeds(full, o.id) })).filter((x) => x.n > 0);

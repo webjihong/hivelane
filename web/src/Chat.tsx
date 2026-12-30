@@ -19,6 +19,7 @@ import { ActivitySummary, ThinkingCard } from './TurnActivity.tsx';
 import { Safe } from './Safe.tsx';
 import { apiAtLeast, knowledgeOf, normActivity } from './compat.ts';
 import { queueBadge } from './QueueBar.tsx';
+import { TodoMark, useTodos } from './todos.tsx';
 import { dockStyle, PoDock } from './Dock.tsx';
 import { assembleFrom, checkRoles, compositionLabel, defaultPicks, picksOf, WORK_TYPE_LABEL, WORK_TYPES, type WorkType } from '../../shared/roles.ts';
 
@@ -174,7 +175,7 @@ function Links({ links }: { links: ChatView['links'] }) {
 
 function Row({ c, snap, outcome, q }: { c: ChatView; snap: StateSnapshot; outcome: Record<string, 'approved' | 'rejected'>; q?: PoQueueView }) {
   if (c.role === 'event') return <div className={`c ev ${c.tone ?? ''}`}><span className="mono c-t">{hhmm(c.created_at)}</span> {c.body}<Links links={c.links} /></div>;
-  if (c.role === 'user') { const badge = queueBadge(q, c.id); return <div className="c user tc-qable" {...qAttrs(`#c${c.id}`, c.created_at, '사용자')}><QuotedText text={c.body} />{badge && <span className="q-badge">{badge}</span>}<MsgActions><QuoteButton q={makeQuote(`#c${c.id}`, c.created_at, '사용자', c.body)} /><PurgeButton id={c.id} /></MsgActions></div>; }
+  if (c.role === 'user') { const badge = queueBadge(q, c.id); return <><div className="c user tc-qable" {...qAttrs(`#c${c.id}`, c.created_at, '사용자')}><QuotedText text={c.body} />{badge && <span className="q-badge">{badge}</span>}<MsgActions><QuoteButton q={makeQuote(`#c${c.id}`, c.created_at, '사용자', c.body)} /><PurgeButton id={c.id} /></MsgActions></div><TodoMark id={c.id} /></>; }
   const prop = c.proposal_id ? snap.proposals.find((p) => p.id === c.proposal_id) : undefined;
   const pending = prop?.status === 'pending' ? prop : undefined;
   const done = c.proposal_id && !pending ? (outcome[c.proposal_id] ?? (prop && prop.status !== 'pending' ? prop.status : undefined)) : undefined;
@@ -224,6 +225,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
   const sendText = async (v: string, mode?: SendMode) => { const r = await act(() => api('/api/chat', 'POST', { text: v, ...(mode ? { mode } : {}) })); sb.stickNow(); return r !== undefined; };
   const queue = snap.poByOrg?.[org]?.queue;
   const learned = knowledgeOf(snap, org);
+  useTodos(snap); // 내 메시지 밑 「할 일」 표시
 
   return (
     <QuoteKey.Provider value={poDraftKey(org)}>

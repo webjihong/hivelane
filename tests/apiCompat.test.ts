@@ -27,6 +27,15 @@ const OLD_PO_ACTIVITY = { since: '2026-12-15T07:00:00.000Z', progress: null, ste
 const WEIRD = [undefined, null, 0, 'x', [], {}, { since: 5 }, { since: '2026-12-15T07:00:00.000Z', steps: 'nope', total: 'x', progress: { doing: 3 } }, { since: '2026-12-15T07:00:00.000Z', steps: [null, 1, { tool: 3 }, { tool: 'Bash', at: 'bad-date' }] }];
 
 describe('새 화면 × 옛 서버 데이터', () => {
+  it('「할 일」: 옛 서버(할 일 없음)면 예전 화면, 엉뚱한 목록 값에도 던지지 않는다', async () => {
+    const N = await import('../web/src/Now.tsx'); const T = await import('../web/src/todos.tsx');
+    const snap = (x: object) => ({ teams: [], chat: [], proposals: [], prs: [], projects: [], orgs: [], settings: {}, reads: {}, ...x }) as never;
+    expect(renderToString(createElement(N.Now, { snap: snap({}), focus: [] }))).not.toContain('tq-h');
+    for (const todosByOrg of [undefined, null, {}, { x: null }]) expect(renderToString(createElement(N.Now, { snap: snap({ api: 26, todosByOrg }), focus: [3] }))).toContain('tq-h');
+    for (const v of [...WEIRD, { items: 'x' }, { items: [null, 1, { id: 'a' }, { id: 1, state: '없는 상태' }], unmade: 5 }]) expect(T.normTodos(v).items).toEqual([]);
+    expect(T.normTodos({ items: [{ id: 1, state: 'ready' }] }).items[0]).toMatchObject({ title: '', options: [], prs: [], chat_ids: [], steps: null });
+    expect(renderToString(createElement(T.TodoMark, { id: 1 }))).toBe('');
+  });
   it('「생각 중」 카드: 옛 서버 모양(steps 없음·recent)·엉뚱한 값에도 던지지 않는다', () => {
     for (const a of [OLD_PO_ACTIVITY, ...WEIRD]) expect(() => renderToString(createElement(TA.ThinkingCard, { a }))).not.toThrow();
     expect(renderToString(createElement(TA.ThinkingCard, { a: OLD_PO_ACTIVITY }))).toContain('ta-card');
@@ -91,7 +100,7 @@ describe('새 화면 × 옛 서버 데이터', () => {
 });
 
 /** 서버 → 화면으로 가는 데이터 선언(바뀌면 API_VERSION 을 올리고 위 호환 테스트에 옛 모양을 더한다) */
-const WATCHED = ['StateSnapshot', 'PoActivity', 'TurnActivity', 'TurnStep', 'ChatView', 'AcctUsageSnap', 'TeamView', 'TeamProgressView'];
+const WATCHED = ['StateSnapshot', 'PoActivity', 'TurnActivity', 'TurnStep', 'ChatView', 'AcctUsageSnap', 'TeamView', 'TeamProgressView', 'TodoView', 'TodoCounts', 'TodoList', 'TodoDetail'];
 function shapeHash(): string {
   const src = readFileSync(join(import.meta.dirname, '..', 'shared', 'types.ts'), 'utf8');
   const parts = WATCHED.map((n) => {

@@ -34,7 +34,7 @@ export const ghLookup = (store: Store): PrLookup => async (projectId, number) =>
 /**
  * 팀 사이 선행 조건: 「A 가 끝나면 / PR 이 병합되면 이어서」.
  * - DB(team_waits)에 남아 서버 재시작 뒤에도 유지되고, 엔진 틱과 팀 상태가 바뀔 때 확인한다.
- * - 기다리는 업무 팀은 state paused · pause_kind deps(사람 기다림 아님 — 알림·정체 경보·「지금 볼 것」에서 빠진다). 자리도 쓰지 않는다.
+ * - 기다리는 업무 팀은 state paused · pause_kind deps(사람 기다림 아님 — 알림·정체 경보·「할 일」에서 빠진다). 자리도 쓰지 않는다.
  * - 충족되면 대기열로 보내 자원 엔진이 자리에 맞춰 이어서 시작한다. 선행 팀이 실패·보관·PR 닫힘이면 총괄에게 사건(기다림은 유지 → 총괄이 정함).
  */
 export class TeamWaits implements WaitGate {

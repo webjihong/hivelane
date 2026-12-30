@@ -1,7 +1,9 @@
 import { okOption } from './siteAllow.ts';
 import type { StateSnapshot, TeamView } from '../../shared/types.ts';
 import { asks, dotOf, isApproval, leadQuiet, nowCount, onWait, waitText } from './chan.ts';
+import { apiAtLeast } from './compat.ts';
 import { PrRow } from './Prs.tsx';
+import { Todo } from './Todo.tsx';
 import { t } from './i18n.ts';
 import { UpdateBanner } from './Update.tsx';
 import { WindowButton } from './Connections.tsx';
@@ -10,7 +12,7 @@ import { act, api, chat, clock, go, refreshState, useBox } from './store.ts';
 const STAGE = [t('기획'), t('구현'), t('검사'), t('보고')];
 
 /** bare: 「전」 없이(경과 시간) */
-function ago(iso: string | null | undefined, now: number, bare = false): string {
+export function ago(iso: string | null | undefined, now: number, bare = false): string {
   if (!iso) return '';
   const m = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
   if (m < 1) return t('방금');
@@ -56,7 +58,8 @@ function Need({ tm, snap }: { tm: TeamView; snap: StateSnapshot }) {
   );
 }
 
-export function Now({ snap }: { snap: StateSnapshot }) {
+/** 이 화면에 올릴 것: 할 일 화면과 옛 화면이 같은 기준을 쓴다 */
+export function useNow(snap: StateSnapshot) {
   const now = useBox(clock);
   const rows = useBox(chat);
   const live = snap.teams.filter((tm) => tm.state !== 'archived');
@@ -73,28 +76,14 @@ export function Now({ snap }: { snap: StateSnapshot }) {
     await Promise.all([...unread.map((tm) => api('/api/seen', 'POST', { team_id: tm.id })), ...(snap.poUnread ? [api('/api/seen', 'POST', { po: true })] : [])]);
     await refreshState();
   }, t('모두 읽음으로 표시했습니다'));
+  return { now, needs, proposals, unread, lastPo, freshPrs, working, openPrs, need, news, allRead };
+}
+type Data = ReturnType<typeof useNow>;
 
+/** 팀 질문·명령 승인·실패·장애 카드와 총괄 제안 카드 */
+export function NeedCards({ needs, proposals, snap }: Pick<Data, 'needs' | 'proposals'> & { snap: StateSnapshot }) {
   return (
-    <div className="nw">
-      <header className="nw-h">
-        <h1>{t('지금 볼 것')}</h1>
-        <span className="muted">{need ? t('답·결정이 필요한 것 {n}', { n: need }) : t('답할 것 없음')} · {t('새 소식 {n}', { n: news })}</span>
-        {news > 0 && <button type="button" className="link-btn" onClick={() => void allRead()}>{t('모두 읽음으로')}</button>}
-      </header>
-
-      <UpdateBanner snap={snap} />
-
-      <div className="nw-tiles">
-        <button type="button" className={`nw-tile${need ? ' ask' : ''}`} onClick={() => document.getElementById('nw-need')?.scrollIntoView({ behavior: 'smooth' })}><b>{need}</b><span>{t('결정 기다림')}</span></button>
-        <button type="button" className="nw-tile run" onClick={() => document.getElementById('nw-work')?.scrollIntoView({ behavior: 'smooth' })}><b>{working.filter((tm) => tm.state === 'running').length}</b><span>{t('일하는 팀')}</span></button>
-        <button type="button" className="nw-tile pr" onClick={() => go('prs')}><b>{openPrs.length}</b><span>{t('열린 PR')}</span></button>
-        <button type="button" className="nw-tile" onClick={() => document.getElementById('nw-news')?.scrollIntoView({ behavior: 'smooth' })}><b>{news}</b><span>{t('새 소식')}</span></button>
-      </div>
-
-      <section id="nw-need" className="nw-sec">
-        <h2 className="ask-t">{t('내 답이 필요함')}</h2>
-        {needs.length || proposals.length ? (
-          <div className="nw-list">
+    <>
             {needs.map((tm) => <Need key={tm.id} tm={tm} snap={snap} />)}
             {proposals.map((p) => (
               <article key={p.id} className="nw-card ask">
@@ -103,14 +92,14 @@ export function Now({ snap }: { snap: StateSnapshot }) {
                 <div className="nw-acts"><a className="btn primary" href="#po">{t('총괄에서 승인·수정')}</a></div>
               </article>
             ))}
-          </div>
-        ) : <div className="nw-empty">{t('지금 답할 것은 없습니다.')}</div>}
-      </section>
+    </>
+  );
+}
 
-      <section id="nw-news" className="nw-sec">
-        <h2 className="news-t">{t('새 소식')}</h2>
-        {unread.length || lastPo || freshPrs.length ? (
-          <div className="nw-rows">
+/** 안 읽은 팀 답변 · 총괄 답변 · 하루 안에 열린 PR */
+export function NewsRows({ n: { unread, lastPo, freshPrs }, snap, now }: { n: Pick<Data, 'unread' | 'lastPo' | 'freshPrs'>; snap: StateSnapshot; now: number }) {
+  return (
+    <>
             {unread.map((tm) => (
               <a key={tm.id} href={`#team-${tm.id}`} className="nw-row">
                 <span className="nw-kind news">{t('새 답변')}</span>
@@ -132,6 +121,61 @@ export function Now({ snap }: { snap: StateSnapshot }) {
                 <span className="nw-when">{t('검사·병합 ›')}</span>
               </a>
             ))}
+    </>
+  );
+}
+
+/** 일하는 팀 한 줄(기다림·멈춘 이유·지금 하는 일·작업 중 변경·단계·경과 시간) */
+export function WorkRow({ tm, now }: { tm: TeamView; now: number }) {
+  return (
+  <a href={`#team-${tm.id}`} className="nw-row">
+    <span className={`sdot ${dotOf(tm)}`} />
+    <span className="nw-text"><b>{tm.title || tm.name}</b> · {tm.project_name ?? t('프로젝트 없음')} · {onWait(tm) ? t('다른 팀 기다림: {what}', { what: waitText(tm) }) : tm.state === 'paused' ? (tm.paused_reason ?? t('멈춤')) : tm.state === 'queued' ? t('대기열') : tm.busy_note ?? t('진행 중')}{tm.wip?.n ? <span className="muted"> · {t('작업 중 변경 {n}개', { n: tm.wip.n })}</span> : null}</span>
+    {tm.lifetime === 'task' && <span className="nw-steps" aria-label={t('{stage} 단계', { stage: STAGE[Math.min(tm.stage, 3)]! })}>{STAGE.map((s, i) => <span key={s} className={i < tm.stage ? 'd' : i === tm.stage ? 'n' : ''} />)}</span>}
+    {tm.lifetime === 'task' && <span className="nw-when">{ago(tm.started_at, now, true)}</span>}
+  </a>
+  );
+}
+
+/** 서버가 할 일을 모르면(재시작 전) 옛 화면 그대로 */
+export function Now({ snap, focus }: { snap: StateSnapshot; focus?: number[] }) {
+  return apiAtLeast(snap, 26) ? <Todo snap={snap} focus={focus ?? []} /> : <OldNow snap={snap} />;
+}
+
+function OldNow({ snap }: { snap: StateSnapshot }) {
+  const { now, needs, proposals, unread, lastPo, freshPrs, working, openPrs, need, news, allRead } = useNow(snap);
+
+  return (
+    <div className="nw">
+      <header className="nw-h">
+        <h1>{t('할 일')}</h1>
+        <span className="muted">{need ? t('답·결정이 필요한 것 {n}', { n: need }) : t('답할 것 없음')} · {t('새 소식 {n}', { n: news })}</span>
+        {news > 0 && <button type="button" className="link-btn" onClick={() => void allRead()}>{t('모두 읽음으로')}</button>}
+      </header>
+
+      <UpdateBanner snap={snap} />
+
+      <div className="nw-tiles">
+        <button type="button" className={`nw-tile${need ? ' ask' : ''}`} onClick={() => document.getElementById('nw-need')?.scrollIntoView({ behavior: 'smooth' })}><b>{need}</b><span>{t('결정 기다림')}</span></button>
+        <button type="button" className="nw-tile run" onClick={() => document.getElementById('nw-work')?.scrollIntoView({ behavior: 'smooth' })}><b>{working.filter((tm) => tm.state === 'running').length}</b><span>{t('일하는 팀')}</span></button>
+        <button type="button" className="nw-tile pr" onClick={() => go('prs')}><b>{openPrs.length}</b><span>{t('열린 PR')}</span></button>
+        <button type="button" className="nw-tile" onClick={() => document.getElementById('nw-news')?.scrollIntoView({ behavior: 'smooth' })}><b>{news}</b><span>{t('새 소식')}</span></button>
+      </div>
+
+      <section id="nw-need" className="nw-sec">
+        <h2 className="ask-t">{t('내 답이 필요함')}</h2>
+        {needs.length || proposals.length ? (
+          <div className="nw-list">
+            <NeedCards needs={needs} proposals={proposals} snap={snap} />
+          </div>
+        ) : <div className="nw-empty">{t('지금 답할 것은 없습니다.')}</div>}
+      </section>
+
+      <section id="nw-news" className="nw-sec">
+        <h2 className="news-t">{t('새 소식')}</h2>
+        {unread.length || lastPo || freshPrs.length ? (
+          <div className="nw-rows">
+            <NewsRows n={{ unread, lastPo, freshPrs }} snap={snap} now={now} />
           </div>
         ) : <div className="nw-empty">{t('새 소식이 없습니다.')}</div>}
       </section>
@@ -140,14 +184,7 @@ export function Now({ snap }: { snap: StateSnapshot }) {
         <h2>{t('일하는 중')}</h2>
         {working.length ? (
           <div className="nw-rows">
-            {working.map((tm) => (
-              <a key={tm.id} href={`#team-${tm.id}`} className="nw-row">
-                <span className={`sdot ${dotOf(tm)}`} />
-                <span className="nw-text"><b>{tm.title || tm.name}</b> · {tm.project_name ?? t('프로젝트 없음')} · {onWait(tm) ? t('다른 팀 기다림: {what}', { what: waitText(tm) }) : tm.state === 'paused' ? (tm.paused_reason ?? t('멈춤')) : tm.state === 'queued' ? t('대기열') : tm.busy_note ?? t('진행 중')}{tm.wip?.n ? <span className="muted"> · {t('작업 중 변경 {n}개', { n: tm.wip.n })}</span> : null}</span>
-                {tm.lifetime === 'task' && <span className="nw-steps" aria-label={t('{stage} 단계', { stage: STAGE[Math.min(tm.stage, 3)]! })}>{STAGE.map((s, i) => <span key={s} className={i < tm.stage ? 'd' : i === tm.stage ? 'n' : ''} />)}</span>}
-                {tm.lifetime === 'task' && <span className="nw-when">{ago(tm.started_at, now, true)}</span>}
-              </a>
-            ))}
+            {working.map((tm) => <WorkRow key={tm.id} tm={tm} now={now} />)}
           </div>
         ) : <div className="nw-empty">{t('지금 일하는 팀이 없습니다. 총괄에게 지시하거나 팀 채널에서 바로 시키세요.')}</div>}
       </section>

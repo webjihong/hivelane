@@ -696,4 +696,67 @@ ALTER TABLE proposals ADD COLUMN after_teams TEXT;
     name: 'work_runs_split',
     sql: `ALTER TABLE work_runs ADD COLUMN split TEXT;`,
   },
+  {
+    // 할 일: 지시·스스로 정한 것·결함을 끝까지 따라간다. 번호(#12)는 id 를 그대로 쓴다
+    // todo_links·todo_log 는 조직을 따로 갖지 않는다 — 늘 todos 를 거쳐 조직을 확인한다
+    id: 23,
+    name: 'todos',
+    sql: `
+CREATE TABLE todos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'order',
+  basis TEXT,
+  title TEXT NOT NULL,
+  how TEXT NOT NULL DEFAULT '',
+  why TEXT NOT NULL DEFAULT '',
+  brief TEXT NOT NULL DEFAULT '',
+  area TEXT NOT NULL DEFAULT '',
+  options TEXT,
+  team_id TEXT,
+  state TEXT NOT NULL,
+  pos REAL NOT NULL DEFAULT 0,
+  urgent INTEGER NOT NULL DEFAULT 0,
+  hold INTEGER NOT NULL DEFAULT 0,
+  auto INTEGER NOT NULL DEFAULT 0,
+  result TEXT NOT NULL DEFAULT '',
+  evidence TEXT,
+  ack INTEGER NOT NULL DEFAULT 0,
+  dev_at TEXT,
+  prod_at TEXT,
+  by TEXT NOT NULL,
+  gone INTEGER NOT NULL DEFAULT 0,
+  ext_key TEXT,
+  asked INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  sent_at TEXT,
+  started_at TEXT,
+  done_at TEXT
+);
+CREATE INDEX idx_todos_org ON todos(org_id, state, pos);
+CREATE INDEX idx_todos_team ON todos(team_id, state);
+CREATE UNIQUE INDEX idx_todos_ext ON todos(org_id, ext_key) WHERE ext_key IS NOT NULL;
+CREATE TABLE todo_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  todo_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  UNIQUE(todo_id, kind, ref)
+);
+CREATE INDEX idx_todo_links_ref ON todo_links(kind, ref);
+CREATE TABLE todo_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  todo_id INTEGER NOT NULL,
+  by TEXT NOT NULL,
+  what TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_todo_log_todo ON todo_log(todo_id, id);
+ALTER TABLE checklist ADD COLUMN todo_ids TEXT;
+`,
+  },
 ];

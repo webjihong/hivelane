@@ -340,7 +340,7 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
         <div className="stack">
           {!standing && (
             <>
-              <div className="panel"><h3>{t('할 일 · 완료 기준')}</h3>
+              <div className="panel"><h3>{t('단계 · 완료 기준')}</h3>
                 <ul className="check">{check.length ? check.map((c) => <li key={c.idx} className={c.done ? 'ok' : ''}><span className="bx">{c.done ? '✓' : ''}</span><span>{c.text}</span></li>) : <li className="muted">{t('아직 없음')}</li>}</ul>
               </div>
               <div className="panel"><h3>{t('바뀐 파일')}{!!tm.wip?.n && <small className="muted" title={t('커밋 전 변경(1분마다 잼) — 「바뀐 파일」은 팀원 턴이 끝날 때 모입니다')}> · {t('작업 중 변경 {n}개', { n: tm.wip.n })}</small>}</h3>

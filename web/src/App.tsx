@@ -174,7 +174,7 @@ export function App() {
 
   if (!snap || !full) return <div className="boot muted">{c === 'down' ? t('서버에 연결하지 못했습니다 · 다시 시도 중') : t('불러오는 중…')}</div>;
 
-  // 휴대폰: 첫 화면은 채널 목록. 데스크톱: 첫 화면은 「지금 볼 것」
+  // 휴대폰: 첫 화면은 채널 목록. 데스크톱: 첫 화면은 「할 일」
   const term = r.name === 'terminal';
   const showList = mobile && (r.name === 'home' || r.name === 'list' || (term && !r.id));
   let main: ReactElement;
@@ -191,7 +191,7 @@ export function App() {
   else if (r.name === 'po') main = <Chat key={org} snap={snap} />;
   else if (r.name === 'team') main = <TeamChannel key={r.id} id={r.id} snap={snap} detail={!!r.detail} />;
   else if (r.name === 'terminal') main = <TermMain snap={snap} id={r.id} />;
-  else main = <div className="page"><OtherOrgsNote full={full} /><Now snap={snap} /></div>;
+  else main = <div className="page"><OtherOrgsNote full={full} /><Now key={org} snap={snap} focus={r.name === 'now' ? r.focus : undefined} /></div>;
 
   return (
     <>

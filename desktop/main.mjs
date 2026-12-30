@@ -202,7 +202,7 @@ async function openMain() {
 
 /* ---------- 메뉴 막대 ---------- */
 
-/** 서버 스냅샷에서 「일하는 팀」·「내가 확인할 것」을 센다(화면의 「지금 볼 것」과 같은 기준) */
+/** 서버 스냅샷에서 「일하는 팀」·「내가 확인할 것」을 센다(화면의 「할 일」과 같은 기준) */
 async function teamSummary() {
   try {
     const r = await fetch(`${BASE}/api/state`, { signal: AbortSignal.timeout(3000) });
@@ -213,7 +213,8 @@ async function teamSummary() {
     const needTeams = live.filter((t) => asks(t) || ['waiting_human', 'failed', 'down'].includes(t.state));
     const proposals = (snap.proposals ?? []).filter((p) => p.status === 'pending').length;
     const working = live.filter((t) => ['running', 'queued', 'reviving'].includes(t.state));
-    return { need: needTeams.length + proposals, needTeams, proposals, working, poBusy: !!snap.poBusy, update: snap.update ?? null };
+    const asked = Object.values(snap.todosByOrg ?? {}).reduce((a, c) => a + (c?.ask ?? 0), 0);
+    return { need: needTeams.length + proposals + asked, needTeams, proposals, working, poBusy: !!snap.poBusy, update: snap.update ?? null };
   } catch { return null; }
 }
 

@@ -79,7 +79,7 @@ export const TOKENS: { v: string; label: string; group: '본문' | '왼쪽 목�
   { v: '--sb-hover', label: t('마우스 올림'), group: '왼쪽 목록' },
   { v: '--sb-on', label: t('선택된 항목'), group: '왼쪽 목록' },
   { v: '--sb-line', label: t('구분선'), group: '왼쪽 목록' },
-  { v: '--sb-amber', label: t('강조(지금 볼 것·배지)'), group: '왼쪽 목록' },
+  { v: '--sb-amber', label: t('강조(할 일·배지)'), group: '왼쪽 목록' },
   { v: '--good', label: t('좋음(완료·초록)'), group: '상태' },
   { v: '--warn', label: t('주의(노랑)'), group: '상태' },
   { v: '--crit', label: t('위험(실패·빨강)'), group: '상태' },
@@ -126,7 +126,7 @@ function toHex(c: string): string {
 /** 글자 크기를 바꿀 수 있는 화면 영역 */
 export const AREAS = [
   { key: 'sb', label: t('왼쪽 목록'), desc: t('채널·팀·저장소·상태줄') },
-  { key: 'page', label: t('페이지'), desc: t('지금 볼 것·PR·스크립트·설정·끝난 팀') },
+  { key: 'page', label: t('페이지'), desc: t('할 일·PR·스크립트·설정·끝난 팀') },
   { key: 'chat', label: t('대화'), desc: t('총괄·팀 채널의 말풍선과 기록') },
   { key: 'input', label: t('입력칸'), desc: t('지시·답장 쓰는 칸') },
 ] as const;

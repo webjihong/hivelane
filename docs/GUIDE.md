@@ -6,9 +6,9 @@
 
 ```
 ┌──────────────┬──────────────────────────────────────┐
-│ Inbox      3 │                                      │
+│ To-dos     3 │                                      │
 │ Lead         │   Center: the selected channel       │
-│ Scripts      │   (Inbox / Lead chat / team channel /│
+│ Scripts      │   (To-dos/ Lead chat / team channel /│
 │ Standing team ＋ │    PRs / Scripts / Settings)         │
 │ Task teams   │                                      │
 │ ──────────── │                                      │
@@ -23,9 +23,24 @@
 - **Far-left strip**: **AI** (this screen) with your **organizations** right under it (colored squares, ⌘1–9; a green ring means that organization is working) and **Terminal**. See [12. Organizations](#12-organizations-workspaces).
 - **Phone**: the first screen is the channel list (pick the organization at the top). The bottom tabs are Chat · PR · Terminal · Scripts · Settings.
 
-### Inbox
+### To-dos
 
-Gathers everything that needs your answer (PM questions, command approval requests, failures, team proposals), what's new (new replies, new PRs), teams that are working, and open PRs on a single screen. You can answer directly with the buttons on a question card.
+One list that follows everything you asked for until it's done. It replaces the old Inbox, and everything the Inbox showed is still here.
+
+| Section | What's in it |
+|---|---|
+| For you to look at | PM questions, command approvals, team proposals, failures, to-dos that need an answer, and things the Lead or a team **decided on its own** |
+| In progress | Sent to a team (Sent), being worked on (In progress), built and being checked (Checking) |
+| To send | Not sent to a team yet, with the reason it's waiting |
+| News | New replies and new PRs |
+| Done | Folded by date. Cancelled items stay, with the reason |
+
+- Click a row to see your original message, how it's handled, the team's steps and the history. Edit title, Mark done and Cancel are there too.
+- **Decided on its own** lists only visible changes, departures from your instruction, anything touching money or data, and rules that will keep applying. *OK* only marks it as read; work continues either way. What you type in *Change* goes to the Lead as a new instruction.
+- Drag **To send** items to reorder them (on a phone, open the row and use ↑↓), or press *Send now*.
+- In the Lead chat, the small "1 to-do · In progress" label under your message jumps to that item.
+- *Messages not turned into to-dos* at the bottom helps you catch an instruction that was missed.
+- Permanently deleting a chat message also deletes the text of the to-dos that came from it.
 
 ## 2. Handing work to the Lead
 

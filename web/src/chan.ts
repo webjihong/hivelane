@@ -49,10 +49,10 @@ export const isStandingCh = (t: TeamView) => t.lifetime === 'standing' && t.stat
 export const isActiveTask = (t: TeamView) => t.lifetime === 'task' && !['done', 'archived'].includes(t.state);
 export const isDoneTask = (t: TeamView) => t.lifetime === 'task' && t.state === 'done';
 
-/** 「지금 볼 것」 수: 내 답이 필요한 것 + 안 읽은 것 */
+/** 「할 일」 수: 내 답이 필요한 것 + 안 읽은 것 */
 export function nowCount(snap: StateSnapshot): { need: number; news: number } {
   const live = snap.teams.filter((t) => t.state !== 'archived');
-  const need = live.filter((t) => !leadQuiet(t) && (asks(t) || t.state === 'waiting_human' || t.state === 'failed' || t.state === 'down')).length + snap.proposals.filter((p) => p.status === 'pending').length;
+  const need = live.filter((t) => !leadQuiet(t) && (asks(t) || t.state === 'waiting_human' || t.state === 'failed' || t.state === 'down')).length + snap.proposals.filter((p) => p.status === 'pending').length + Object.values(snap.todosByOrg ?? {}).reduce((a, c) => a + (c?.ask ?? 0), 0);
   const news = live.reduce((a, t) => a + (t.unread > 0 && !asks(t) && t.state !== 'waiting_human' ? 1 : 0), 0) + (snap.poUnread > 0 ? 1 : 0);
   return { need, news };
 }

@@ -88,11 +88,12 @@ export async function act<T>(fn: () => Promise<T>, okText?: string): Promise<T |
 }
 
 /* ---------- 라우트 ---------- */
-/** home: 데스크톱은 「지금 볼 것」, 휴대폰은 채널 목록 · now: 「지금 볼 것」 · list: 채널 목록(휴대폰) */
-export type Route = { name: 'home' | 'now' | 'list' | 'po' | 'scripts' | 'templates' | 'orgs' | 'restart' } | { name: 'settings'; tab?: string } | { name: 'prs'; focus?: string } | { name: 'finished'; tab: 'teams' | 'log' } | { name: 'team'; id: string; detail?: boolean } | { name: 'terminal'; id?: string } | { name: 'super'; id: string };
+/** home: 데스크톱은 「할 일」, 휴대폰은 채널 목록 · now: 「할 일」 · list: 채널 목록(휴대폰) */
+export type Route = { name: 'now'; /** 펼쳐 보일 할 일 번호(#now/12) */ focus?: number[] } | { name: 'home' | 'list' | 'po' | 'scripts' | 'templates' | 'orgs' | 'restart' } | { name: 'settings'; tab?: string } | { name: 'prs'; focus?: string } | { name: 'finished'; tab: 'teams' | 'log' } | { name: 'team'; id: string; detail?: boolean } | { name: 'terminal'; id?: string } | { name: 'super'; id: string };
 function parseRoute(): Route {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h.startsWith('team-')) { const id = h.slice(5); return id.endsWith('/detail') ? { name: 'team', id: id.slice(0, -7), detail: true } : { name: 'team', id }; }
+  if (h.startsWith('now/')) return { name: 'now', focus: h.slice(4).split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0) };
   if (h.startsWith('prs/')) return { name: 'prs', focus: h.slice(4) };
   if (h === 'terminal') return { name: 'terminal' };
   if (h.startsWith('terminal/')) return { name: 'terminal', id: h.slice(9) };
@@ -129,7 +130,7 @@ export function setOrg(id: string): void {
 }
 
 /**
- * 사용자가 조직을 고를 때(전환기·⌘1~9·목록 고르기). 팀 채널·터미널·전체 보기에 있었으면 그 조직의 「지금 볼 것」으로 간다
+ * 사용자가 조직을 고를 때(전환기·⌘1~9·목록 고르기). 팀 채널·터미널·전체 보기에 있었으면 그 조직의 「할 일」로 간다
  * (다른 조직 팀 채널에 머물면 화면이 그 팀의 조직으로 되돌아가 「눌러도 안 바뀌는」 것처럼 보였다)
  */
 export function switchOrg(id: string): void {
@@ -152,6 +153,7 @@ export function scopeSnap(s: StateSnapshot | null, org: string): StateSnapshot |
     ...s, projects, teams: s.teams.filter(mine), proposals: s.proposals.filter(mine),
     scripts: s.scripts.filter((x) => inProj(x.project_id)), prs: s.prs.filter((x) => inProj(x.project_id)), repos: s.repos.filter((x) => inProj(x.project_id)),
     prErrors: Object.fromEntries(Object.entries(s.prErrors ?? {}).filter(([k]) => names.has(k))),
+    todosByOrg: s.todosByOrg?.[id] ? { [id]: s.todosByOrg[id] } : undefined,
     poBusy: po ? po.busy : s.poBusy, poUnread: po ? po.unread : s.poUnread,
     finishedCount: s.finishedByOrg?.[id] ?? s.finishedCount, gitClean: s.gitCleanByOrg?.[id] ?? s.gitClean,
   };

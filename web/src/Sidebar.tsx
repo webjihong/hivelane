@@ -229,7 +229,7 @@ export function Sidebar({ snap }: { snap: StateSnapshot }) {
     <nav className="sb" aria-label={t('채널')}>
       <OrgPicker />
       <div className="sb-top">
-        <a href="#now" className="sb-logo" aria-label={t('Hivelane 지금 볼 것')}>
+        <a href="#now" className="sb-logo" aria-label={t('Hivelane 할 일')}>
           <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><g strokeLinejoin="round" strokeWidth="1.6"><polygon points="7.6,4.2 10.9,6.1 10.9,9.9 7.6,11.8 4.3,9.9 4.3,6.1" fill="none" stroke="#7FC8C8" /><polygon points="16.4,4.2 19.7,6.1 19.7,9.9 16.4,11.8 13.1,9.9 13.1,6.1" fill="none" stroke="#7FC8C8" /><polygon points="12,11.8 15.3,13.7 15.3,17.5 12,19.4 8.7,17.5 8.7,13.7" fill="#F2B33D" stroke="#F2B33D" /></g></svg>
           Hivelane
         </a>
@@ -242,13 +242,13 @@ export function Sidebar({ snap }: { snap: StateSnapshot }) {
       <div className="sb-scroll">
         <a href="#now" className={`sb-now${nowOn ? ' on' : ''}${need ? ' need' : ''}`}>
           <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l4 4L20 5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          {t('지금 볼 것')}
+          {t('할 일')}
           {need + news > 0 && <span className="sb-now-n">{need + news}</span>}
         </a>
         <a href="#po" className={`sb-item sb-po${r.name === 'po' ? ' on' : ''}${snap.poUnread || poPending ? ' loud' : ''}`}>
           <span className={`sdot ${snap.poBusy ? 'run' : 'idle'}`} aria-label={snap.poBusy ? t('생각 중') : t('대기')} />
           <span className="sb-name">{t('총괄')}</span>
-          {(() => { const n = snap.poByOrg?.[org]?.queue?.items.filter((i) => i.state === 'queued').length ?? 0; return n > 0 ? <span className="sb-badge q" title={t('생각 중에 보낸 메시지 대기')}>{t('대기 {n}', { n })}</span> : null; })()}
+          {(() => { const n = snap.poByOrg?.[org]?.queue?.items.filter((i) => i.state === 'queued').length ?? 0; return n > 0 ? <span className="sb-badge q" title={t('생각 중에 보낸 메시지 대기')}>{t('메시지 대기 {n}', { n })}</span> : null; })()}
           {poPending > 0 ? <span className="sb-badge ask">{t('제안 {n}', { n: poPending })}</span> : snap.poUnread > 0 ? <span className="sb-badge">{snap.poUnread}</span> : <span className={`sb-note ${snap.poBusy ? 't-run' : 't-muted'}`}>{snap.poBusy ? t('생각 중') : t('대기')}</span>}
         </a>
 

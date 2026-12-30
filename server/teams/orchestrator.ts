@@ -29,6 +29,7 @@ import { presetTools, TurnHandle, type TurnResult, type TurnSpec } from '../agen
 import type { HeavySlots } from '../po/slots.ts';
 import { expandGrant, IMAGE_TOOL_NAME, imageMcpServer, teamMcpServer, teamToolNames, type TeamTools } from './tools.ts';
 import { resultText, type ImageGen } from '../imagegen.ts';
+import { todosOf } from '../todos.ts';
 import { moveProposalLink, replyToRequester, type SelfRepo } from '../xorg.ts';
 import type { AccountManager } from '../accounts.ts';
 import { isSolo, type MemberPick, type Priority, type Project, type TemplateRole, type ToolPreset, type Zone } from '../../shared/types.ts';
@@ -193,6 +194,7 @@ export class Orchestrator {
     const team = store.insertTeam({ org_id: p.org_id ?? null, task_id: task.id, project_id: projectId, name: p.title, managed_by: 'po', lifetime: 'task', state: 'queued', priority, budget_usd: budget });
     this.createAgents(team, roles, store.getProject(projectId), false, '');
     store.updateProposal(proposalId, { status: 'approved', task_id: task.id, roles, priority, project_id: projectId, budget_usd: budget });
+    todosOf(store).approved(proposalId, team.id); // 이 제안에 걸린 할 일은 그 팀에 보낸 것이 된다
     moveProposalLink(store, proposalId, team.id); // 다른 조직 요청으로 만든 제안이면 그 팀에 「요청 원 조직」을 잇는다
     const split = settleSplit(store, p.split, roles);
     if (p.reason || p.size || p.work_type || split) store.setKv(`compose:${team.id}`, { reason: p.reason ?? null, size: p.size ?? null, work_type: p.work_type ?? null, ...(split ? { split } : {}) });
@@ -1129,6 +1131,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     try { xorg = replyToRequester(store, store.getTeam(teamId)!, r, this.deps.selfRepo); } catch (e) { log.warn('조직 간 회신 실패', e); }
     // 다른 조직 요청의 결과는 요청 원 조직 총괄만 알린다(이 조직 총괄·팀 알림 없음)
     const xo = xorg ? { xorg: true } : {};
+    try { todosOf(store).reported(teamId, r.status, r.summary, asker.from === '사용자'); } catch (e) { log.warn('할 일 상태 바꾸기 실패', e); }
     if (team.lifetime === 'standing') {
       store.updateTeam(teamId, { state: 'idle' });
       // 총괄이 맡긴 일의 답은 총괄에게 사건으로 넘겨 사용자에게 전하게 한다
@@ -1616,7 +1619,11 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const l = this.L(teamId);
     // 사람에게 온 질문(예산 포함)이 걸려 있으면 사람의 말은 그 질문의 답이다(답으로 한 번만 남긴다)
     if (!l.loop && team.question && actor === 'user' && ['waiting_human', 'idle', 'down', 'paused'].includes(team.state)) return this.answer(teamId, text, '사용자', o);
-    if (!o.silent) store.addMessage({ team_id: teamId, from_label: fromLabel, to_label: 'PM', kind: 'instruction', body: text });
+    if (!o.silent) {
+      const mid = store.addMessage({ team_id: teamId, from_label: fromLabel, to_label: 'PM', kind: 'instruction', body: text });
+      // 사용자가 팀에 직접 시킨 일도 할 일로 남긴다(총괄이 보낸 것은 총괄 도구가 남긴다)
+      if (actor === 'user') todosOf(store).fromTeamChannel(teamId, mid, text);
+    }
     // 운영 시간 밖: 받아 두었다가 시작 때 처리하거나, 사용자가 골랐으면 이 팀만 지금 켠다
     if (!this.isRunning(teamId) && this.isClosed(teamId)) {
       if (o.when !== 'now' || actor !== 'user') { this.defer(teamId, { k: 'message', text, actor, as }); return 'queued'; }

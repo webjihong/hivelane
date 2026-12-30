@@ -17,7 +17,7 @@ const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator
 /** 기본 단축키(라벨은 한국어 키 — 화면에서 t() 로 번역) */
 export const DEFAULTS: ShortcutDef[] = [
   { id: 'help', group: 'general', label: '단축키 도움말', keys: ['Mod+/'] },
-  { id: 'nav.now', group: 'general', label: '「지금 볼 것」으로', keys: ['Mod+0'] },
+  { id: 'nav.now', group: 'general', label: '「할 일」로', keys: ['Mod+0'] },
   { id: 'nav.lead', group: 'ai', label: '총괄 대화로', keys: ['Mod+Shift+L'] },
   { id: 'nav.switch', group: 'general', label: 'AI ↔ 터미널 전환', keys: ['Mod+J'] },
   { id: 'nav.settings', group: 'general', label: '설정 열기', keys: ['Mod+,'] },

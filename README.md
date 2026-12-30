@@ -77,9 +77,9 @@ Longer jobs get a **progress bar**. Each plan step carries an estimate in AI min
 
 ### 3. You only make the decisions
 
-<img src="docs/images/en/now.png" alt="Inbox: questions that need an answer, teams at work" width="900" />
+<img src="docs/images/en/now.png" alt="To-dos: questions that need an answer, teams at work" width="900" />
 
-The **Inbox** gathers only **what needs your answer**, plus the teams that are working. You answer a team's question right there with option buttons. When answers or reports arrive, you're notified via macOS notifications, phone push notifications or Slack.
+**To-dos** follows every instruction until it's done, with **what needs your answer** at the top. You answer a team's question right there with option buttons. When answers or reports arrive, you're notified via macOS notifications, phone push notifications or Slack.
 
 <img src="docs/images/en/team-finish.png" alt="A task team that reported done, with an End task team button" width="900" />
 
@@ -96,7 +96,7 @@ For things you ask for often, like server checks or incident response, set up a 
 ### 5. On your phone, too
 
 <p>
-  <img src="docs/images/en/mobile.png" alt="Phone: Inbox" width="260" />
+  <img src="docs/images/en/mobile.png" alt="Phone: To-dos" width="260" />
   &nbsp;&nbsp;
   <img src="docs/images/en/mobile-team.png" alt="Phone: team channel" width="260" />
 </p>
@@ -222,7 +222,7 @@ There are already several tools for running multiple AI coding agents at once. M
 | Roles within one task | One agent (+ subagents) | One agent per session | One agent | **A PM delegates to developer, QA and reviewer** |
 | Task isolation | Same folder | git worktree | Cloud container | git worktree |
 | Mac load management | None | Mostly none | N/A (cloud) | **Pauses and resumes teams based on CPU and memory, heavy command queue** |
-| Human check-ins | Answer in the terminal | Per session in the app | On the web | **Only questions gathered in the Inbox, answered with buttons** · approval required for production commands |
+| Human check-ins | Answer in the terminal | Per session in the app | On the web | **Questions gathered at the top of To-dos, answered with buttons** · approval required for production commands |
 | Phone | Limited | Mostly desktop-only | Web | **Messenger-style web + push notifications** (Tailscale) |
 | Always-on teams | None | None | None | **Standing teams** (checks and incident response, revive themselves) |
 | Unit for choosing model and account | One per session | One per session (task) | Per task | Model and account **per role within a team** (mix Claude and Codex) |
@@ -389,7 +389,7 @@ server/
   projects/           worktrees, PRs, repository status, git cleanup
   search/             FTS5 (Korean trigram) + optional vector search
   http/app.ts         REST, SSE, access control
-web/src/              React UI (channel list, Inbox, Lead, team channels, PRs, scripts, settings), PWA
+web/src/              React UI (channel list, To-dos, Lead, team channels, PRs, scripts, settings), PWA
 desktop/              Mac app (Electron): first-run setup, menu bar, notifications
 shared/               types and helpers shared by server and UI
 ```

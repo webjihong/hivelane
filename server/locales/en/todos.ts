@@ -1,0 +1,21 @@
+/** 할 일(할 일 화면·총괄·팀이 남기는 글) */
+export default {
+  '없거나 이미 처리된 할 일입니다': 'This to-do is gone or already handled',
+  '없는 할 일입니다': 'No such to-do',
+  '이미 할 일로 만들었거나 없는 메시지입니다': 'This message is gone or already a to-do',
+  '할 일을 「{name}」 팀에 보냄 · {what}': 'To-do sent to "{name}" · {what}',
+  '할 일 보기': 'View to-do',
+  '할 일 #{id} 「{title}」 지금 시작해줘': 'Start to-do #{id} "{title}" now',
+  '할 일 #{id} 「{title}」 바꿔줘: {text}': 'Change to-do #{id} "{title}": {text}',
+  '할 일 #{id} 「{title}」 답: {text}': 'Answer to to-do #{id} "{title}": {text}',
+  '할 일 #{id} 「{title}」 취소해줘. 하던 팀이 있으면 멈추게 해': 'Cancel to-do #{id} "{title}". If a team is on it, tell them to stop',
+  '직속 팀 「{name}」 을 만듦': 'Created the standing team "{name}"',
+  '제목 없음': 'Untitled',
+  '팀 채널에서 직접 지시': 'Instructed directly in the team channel',
+  '팀 제안이 거절됨': 'Team proposal was rejected',
+  '팀이 실패로 보고함: {line}': 'The team reported a failure: {line}',
+  '「{org}」 조직에 맡김': 'Handed to the "{org}" organization',
+  '맡긴 조직이 실패로 회신함: {line}': 'The other organization replied with a failure: {line}',
+  '서버를 다시 시작하면 반영됨': 'Applies after the server restarts',
+  '팀이 이 일을 끝냈다는 보고 없이 종료됨': 'The team closed without reporting this as finished',
+} as Record<string, string>;

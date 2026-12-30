@@ -89,7 +89,8 @@ describe('끔(기본)이면 그대로', () => {
     expect(splitCfg(e.store, e.org)).toEqual({ on: false, maxWays: 3 });
     const a = await e.propose('알림 기능', { mode: 'members', reason: '무시돼야 함', lanes: LANES });
     const b = e.tools().proposeTeam({ project: e.pid, title: '알림 기능 2', instruction: 'x', brief: 'x', work_type: 'new', priority: 'normal' });
-    expect(a.replace(/pr-\w+/, '')).toBe(b.replace(/pr-\w+/, ''));
+    const plain = (x: string) => x.replace(/pr-\w+/, '').replace(/ \(todo 를 안 넣어.*$/, '');
+    expect(plain(a)).toBe(plain(b));
     expect(e.card('알림 기능')).toMatchObject({ split: null });
     expect(e.card('알림 기능').roles.map((r) => r.key)).toEqual(['pm', 'dev', 'qa']);
     expect([splitPoNote(splitCfg(e.store, e.org)), splitPmNote(splitCfg(e.store, e.org), e.card('알림 기능').roles, null)]).toEqual(['', '']);

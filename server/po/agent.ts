@@ -1,7 +1,8 @@
 import type { OpHours } from '../opHours.ts';
 import { restartGate } from '../restart/gate.ts';
 import { VERSION } from '../version.ts';
-import type { PoActivity, TurnActivity } from '../../shared/types.ts';
+import type { PoActivity, TodoBasis, TodoKind, TodoState, TurnActivity } from '../../shared/types.ts';
+import { STATE_KO, titleOf, todosOf, type TodoArg, type TodoInput, type TodoRow } from '../todos.ts';
 import { turnSteps } from '../agents/turnSteps.ts';
 import { mkdirSync } from 'node:fs';
 import { createSdkMcpServer, tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk';
@@ -79,18 +80,21 @@ export interface PoTools {
   findChanges(pathContains?: string, sinceHours?: number, project?: string, scope?: 'org' | 'all'): string;
   readTeamPatch(teamId: string, path?: string): string; getTimeline(fromIso?: string, toIso?: string, project?: string, scope?: 'org' | 'all'): string;
   searchRecords(q: string, project?: string, scope?: 'org' | 'all'): Promise<string>;
-  forwardToOrg(org: string, message: string): string;
+  forwardToOrg(org: string, message: string, todo?: TodoArg): string;
+  /** 할 일: 만들기·고치기·목록·순서·장부 옮기기 */
+  todoAdd(items: TodoAddItem[]): string; todoUpdate(id: number, p: TodoEdit): string; todoList(o?: { state?: TodoState | 'open'; q?: string; team_id?: string }): string; todoOrder(ids: number[]): string;
+  todoImport(items: (TodoInput & { key: string; ack?: boolean })[], dry: boolean): string;
   listRoles(text?: string): string;
   /** 도중 확장: 1인 팀에 PM·QA 등을 더한다(총괄 권한 판단이 켜져 있으면 바로, 아니면 사용자 확장 카드) */
   expandTeam(teamId: string, members: MemberPick[], reason: string): string;
-  proposeTeam(p: { project: string | null; title: string; instruction: string; brief: string; template_id?: string | null; size?: TeamSize; work_type?: WorkType; ui_heavy?: boolean; members?: MemberPick[]; reason?: string; after?: { team_id?: string; proposal_id?: string; until?: WaitCond; pr?: number; note?: string }[]; roles?: TemplateRole[]; priority: Priority; budget_usd?: number | null; note?: string; split?: SplitView }): string;
+  proposeTeam(p: { todo?: TodoArg; project: string | null; title: string; instruction: string; brief: string; template_id?: string | null; size?: TeamSize; work_type?: WorkType; ui_heavy?: boolean; members?: MemberPick[]; reason?: string; after?: { team_id?: string; proposal_id?: string; until?: WaitCond; pr?: number; note?: string }[]; roles?: TemplateRole[]; priority: Priority; budget_usd?: number | null; note?: string; split?: SplitView }): string;
   /** 나누기 정책이 켜진 조직의 제안: 판단을 확인한 뒤 제안한다(꺼져 있으면 proposeTeam 그대로) */
   proposeSplit(p: Omit<Parameters<PoTools['proposeTeam']>[0], 'split'> & { split?: SplitInput }): Promise<string>;
   /** 고칠 파일이 진행 중인 팀·승인 전 제안과 겹치는지 */
   checkOverlap(project: string | null, files: string[]): Promise<string>;
   systemStatus(): Promise<string>;
   learn(k: { kind: 'skill' | 'note'; name: string; when_to_use?: string; body: string; source?: string }): string; recall(name: string): string; forget(name: string): string;
-  createStanding(p: { name: string; project: string | null; template_id?: string | null; work_type?: WorkType; members?: MemberPick[]; brief: string; roles?: TemplateRole[]; check_command?: string | null; check_interval_sec?: number | null }): string;
+  createStanding(p: { todo?: TodoArg; name: string; project: string | null; template_id?: string | null; work_type?: WorkType; members?: MemberPick[]; brief: string; roles?: TemplateRole[]; check_command?: string | null; check_interval_sec?: number | null }): string;
   updateStanding(teamId: string, p: { name?: string; brief?: string; check_command?: string | null; check_interval_sec?: number | null; project?: string | null; template_id?: string; members?: MemberPick[]; cancel_members?: boolean }): Promise<string>;
   endStanding(teamId: string, reason: string): Promise<string>;
   scanGitCleanup(project: string): Promise<string>;
@@ -101,9 +105,16 @@ export interface PoTools {
   /** 만든 뒤 팀원 더하기·빼기(직속·업무 팀) */
   updateMembers(teamId: string, members: MemberPick[] | undefined, cancel?: boolean, reason?: string): string;
   finishTeam(teamId: string): string; setFinishCondition(teamId: string, condition: string, quote: string): string;
-  sendToTeam(teamId: string, msg: string, as?: 'answer' | 'instruction' | 'reopen'): Promise<string> | string;
+  sendToTeam(teamId: string, msg: string, as?: 'answer' | 'instruction' | 'reopen', todo?: TodoArg): Promise<string> | string;
   /** 끝난 업무 팀(작업종료·실패)을 다시 살린다(화면 「업무팀으로 복귀」와 같은 경로) · message 가 있으면 바로 새 지시 */
-  reopenTeam(teamId: string, reason: string, message?: string): Promise<string>; approvePermission(teamId: string, reason: string, scope: 'once' | 'task'): Promise<string>; denyPermission(teamId: string, reason: string): Promise<string>; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; reportProgress(doing: string, etaMin?: number | null): string; askBrowser(a: { what?: string; done_url?: string; done?: boolean }): Promise<string>; archiveTeam(teamId: string, reason: string): Promise<string>;
+  reopenTeam(teamId: string, reason: string, message?: string, todo?: TodoArg): Promise<string>; approvePermission(teamId: string, reason: string, scope: 'once' | 'task'): Promise<string>; denyPermission(teamId: string, reason: string): Promise<string>; setPriority(teamId: string, p: Priority): string; pauseTeam(teamId: string, reason: string): Promise<string>; resumeTeam(teamId: string): Promise<string>; pinTeam(teamId: string, on: boolean): string; reportProgress(doing: string, etaMin?: number | null): string; askBrowser(a: { what?: string; done_url?: string; done?: boolean }): Promise<string>; archiveTeam(teamId: string, reason: string): Promise<string>;
+}
+
+export type TodoAddItem = Omit<TodoInput, 'at' | 'ext_key' | 'auto' | 'evidence'> & { quote?: string };
+/** 총괄이 고치는 것. 끝냄에는 근거가 필요하다(팀 보고·병합된 PR·감시 성공은 서버가 확인, 사용자 확인은 quote 로) */
+export interface TodoEdit {
+  title?: string; how?: string; why?: string; state?: TodoState; team_id?: string | null; result?: string; area?: string; urgent?: boolean; hold?: boolean; brief?: string; basis?: TodoBasis; kind?: TodoKind; options?: string[];
+  messages?: number[]; pr?: string; watch?: string; dev?: boolean; prod?: boolean; quote?: string; merge_into?: number;
 }
 
 export class PoAgent {
@@ -133,6 +144,9 @@ export class PoAgent {
   readonly queue: PoQueue;
   /** 지금 턴에서 처리 중인 사용자 메시지(「멈추고 먼저」 때 이어서 할 일로) */
   private current: string[] = [];
+  /** 지금 턴에서 처리 중인 사용자 메시지 번호(할 일의 출처) */
+  private currentIds: number[] = [];
+  private get todos() { return todosOf(this.deps.store); }
   /** 이번 차례에 받은 사건(조건부 종료 판단) */
   private turnEvents: { team_id: string | null; type: string }[] = [];
   private currentTexts(): string[] { return this.current; }
@@ -237,13 +251,64 @@ export class PoAgent {
   }
 
   /** 사용자 → 총괄(생각 중이면 대기열 · mode: 차례대로 / 지금 작업에 반영 / 멈추고 먼저) */
-  say(textIn: string, mode: 'queue' | 'inject' | 'first' = 'queue'): void {
+  say(textIn: string, mode: 'queue' | 'inject' | 'first' = 'queue'): number {
     const row = this.chat({ role: 'user', body: textIn });
     // 쉬고 있으면 방식과 상관없이 바로 처리
     this.queue.add(row.id, textIn, this.busy ? mode : 'queue');
     bus.changed('po');
     if (this.busy && mode === 'first') void this.interruptForFirst();
     void this.pump();
+    return row.id;
+  }
+
+  /* ---------- 할 일 화면에서 사용자가 누른 것 ---------- */
+
+  /** 팀이 지금 지시를 받을 수 있나 */
+  private takes(teamId: string | null): boolean { const t = this.deps.store.getTeam(teamId); return !!t && this.own(teamId) && !['done', 'failed', 'archived'].includes(t.state); }
+  /** 할 일을 그 팀에 전한다(같은 팀 것 여러 개면 한 번에) */
+  private deliver(rows: TodoRow[], teamId: string, by: string): void {
+    const body = rows.length === 1 ? rows[0]!.brief || rows[0]!.title : rows.map((r, i) => `${i + 1}. ${r.brief || r.title}`).join('\n\n');
+    const ids = rows.map((r) => r.id);
+    this.deps.orch.message(teamId, body + this.todos.tag(this.orgId, ids), 'po', 'instruction');
+    this.todos.sent(this.orgId, ids, teamId, by);
+    const name = this.deps.store.getTeam(teamId)?.name ?? '';
+    this.chat({ role: 'event', tone: 'info', team_id: teamId, body: st('할 일을 「{name}」 팀에 보냄 · {what}', { name, what: rows.map((r) => `#${r.id} ${truncate(r.title, 60)}`).join(' · ') }), links: [{ label: st('할 일 보기'), href: `#now/${ids[0]}` }] });
+  }
+  /** 할 일에 대한 사용자 말을 총괄에게(그 할 일의 출처로 이어진다) */
+  private sayFor(t: TodoRow, text: string): void { this.todos.link(t.id, 'chat', this.say(text)); }
+
+  /** 「지금 보내기」: 정해진 팀이 있으면 바로, 없으면 총괄에게 맡긴다 */
+  todoSend(id: number): 'team' | 'lead' | null {
+    const t = this.todos.get(this.orgId, id);
+    if (!t || t.state !== 'ready') return null;
+    if (t.team_id && this.takes(t.team_id)) { this.deliver([t], t.team_id, '사용자'); return 'team'; }
+    this.todos.set(t, { hold: 0 }, '사용자', '지금 보내라고 함');
+    this.sayFor(t, st('할 일 #{id} 「{title}」 지금 시작해줘', { id, title: t.title }));
+    return 'lead';
+  }
+  /** 「바꾸기」·「내용 바꾸기」: 적은 내용이 새 지시로 총괄에게 */
+  todoChange(id: number, text: string): boolean {
+    const t = this.todos.get(this.orgId, id);
+    if (!t) return false;
+    this.todos.set(t, t.kind === 'self' ? { ack: 2 } : {}, '사용자', '바꾸라고 함', text);
+    this.sayFor(t, st('할 일 #{id} 「{title}」 바꿔줘: {text}', { id, title: t.title, text }));
+    return true;
+  }
+  /** 「답 필요」에 답하기 */
+  todoAnswer(id: number, text: string): boolean {
+    const t = this.todos.get(this.orgId, id);
+    if (!t || t.state !== 'ask') return false;
+    this.todos.set(t, t.team_id && this.takes(t.team_id) && t.sent_at ? { state: 'sent' } : { state: 'ready', hold: 1 }, '사용자', '답함', text);
+    this.sayFor(t, st('할 일 #{id} 「{title}」 답: {text}', { id, title: t.title, text }));
+    return true;
+  }
+  todoCancel(id: number): boolean {
+    const t = this.todos.get(this.orgId, id);
+    if (!t || t.state === 'done' || t.state === 'cancelled') return false;
+    this.todos.set(t, { state: 'cancelled' }, '사용자');
+    // 이미 팀이 받았으면 멈추게 총괄에게 말한다
+    if (t.sent_at && t.state !== 'ready') this.sayFor(t, st('할 일 #{id} 「{title}」 취소해줘. 하던 팀이 있으면 멈추게 해', { id, title: t.title }));
+    return true;
   }
 
   private pendingResume(): PoQueueView['resume'] { return this.firstInterrupt ? null : this.queue.resume(); }
@@ -333,9 +398,11 @@ export class PoAgent {
         const events = batch.some((j) => j.kind === 'events') ? this.deps.store.pendingPoEvents(this.orgId) : [];
         if (!userTexts.length && !events.length) { this.queue.finishTurn(); continue; }
         this.current = userTexts;
+        this.currentIds = users.map((u) => u.id);
         bus.changed('po');
         this.cut = await this.turn(userTexts, events) === 'login';
         this.current = [];
+        this.currentIds = [];
         if (this.cut) {
           // 하나도 잃지 않게 되돌린다: 메시지는 대기열 · 사건은 처리 안 됨 그대로 · 멈췄던 일도 다시
           this.queue.requeue();
@@ -395,7 +462,10 @@ export class PoAgent {
     }
     const hoursLine = this.hours()?.poLine(this.orgId);
     if (hoursLine) parts.push(hoursLine);
+    const todoNote = this.todos.poNote(this.orgId);
+    if (todoNote) parts.push(todoNote.text);
     if (userTexts.length) parts.push(`사용자: ${userTexts.map((t) => forAgent(cfg, t)).join('\n사용자: ')}`);
+    if (this.currentIds.length > 1) parts.push(`(위 사용자 메시지 번호 — 할 일의 messages 에 쓴다: ${this.currentIds.map((id, i) => `${id} 「${truncate(titleOf(userTexts[i] ?? ''), 30)}」`).join(' · ')})`);
     const prompt = parts.join('\n\n');
     const org = this.org();
     const orgs = store.listOrgs();
@@ -407,7 +477,7 @@ export class PoAgent {
     this.userTurn = userTexts.length > 0;
     this.turnEvents = events.map((e) => ({ team_id: e.team_id, type: e.type }));
     const fe = [...events].reverse().find((e) => e.type === 'forward');
-    if (fe) { const p = parseJson<Record<string, unknown>>(fe.payload, {}); this.fwd = { from: String(p.from ?? ''), from_name: String(p.from_name ?? ''), asked: String(p.message ?? ''), at: new Date().toISOString() }; } else this.fwd = null;
+    if (fe) { const p = parseJson<Record<string, unknown>>(fe.payload, {}); this.fwd = { from: String(p.from ?? ''), from_name: String(p.from_name ?? ''), asked: String(p.message ?? ''), at: new Date().toISOString(), ...(Array.isArray(p.todo) ? { todo: p.todo as number[] } : {}) }; } else this.fwd = null;
     this.busy = true;
     this.busySince = new Date().toISOString();
     this.progress = null;
@@ -437,6 +507,7 @@ export class PoAgent {
         injectContext: () => {
           const xs = this.queue.takeInject();
           if (!xs.length) return null;
+          this.currentIds.push(...xs.map((x) => x.id));
           bus.changed('po');
           return `사용자 직접 지시(진행 중 추가 — 멈추지 말고 지금 작업에 반영해 계속하라):\n${xs.map((x) => `- ${forAgent(cfg, x.text)}`).join('\n')}`;
         },
@@ -456,7 +527,7 @@ export class PoAgent {
         return;
       }
       if (bound && await this.deps.accounts!.judge(bound.account.id, res)) return 'login';
-      if (res.ok) store.markPoEventsHandled(events.map((e) => e.id));
+      if (res.ok) { store.markPoEventsHandled(events.map((e) => e.id)); todoNote?.commit(); }
       // 뒤에서 도는 작업이 있으면 그 세션을 계속 쓴다(새 세션으로 바꾸면 작업이 꺼진다)
       if (res.contextTokens > store.getSettings().contextLimitTokens && !this.background().length) {
         store.updateAgent(agent.id, { session_id: null });
@@ -495,6 +566,9 @@ export class PoAgent {
         // 이미 전했으니 다시 처리하지 않는다(실패로 남은 다른 사건은 다음 턴에)
         store.markPoEventsHandled(replies.map((e) => e.id));
       }
+      // 팀 결과가 사용자에게 전해졌다 → 그 팀이 끝낸 할 일은 끝남
+      this.todos.relayed(replies.map((e) => e.team_id));
+      this.todos.xorgRelayed(this.orgId, replies.filter((e) => e.type === 'xorg_reply').map((e) => parseJson<Record<string, unknown>>(e.payload, {})));
       if (!res.ok && agent.session_id && /session|resume/i.test(res.error ?? '')) store.updateAgent(agent.id, { session_id: null });
     } catch (e) {
       log.error('PO 턴 실패', e);
@@ -759,14 +833,17 @@ ${chat}
           } else if (w.pr && pid) after.push({ cond, pr: w.pr, note: w.note, name: store.getProject(pid)?.name ?? '' });
           else return no('team_id·proposal_id·pr 가운데 하나가 필요하다.');
         }
+        const td = this.todos.resolve(org, p.todo, { text: `${p.title}\n${p.instruction}`, msgs: this.currentIds, by: '총괄' });
+        if ('error' in td) return `제안하지 않았다: ${td.error}`;
         const prop = (() => { const pr = store.insertProposal({ org_id: org, project_id: pid, title: p.title, instruction: p.instruction, brief: p.brief, template_id: tplId, roles, priority: p.priority, budget_usd: p.budget_usd ?? o?.default_budget_usd ?? s.defaultBudgetUsd, note: p.note ?? '', size: p.size ?? null, reason: p.reason?.trim() || null, work_type: p.work_type ?? null, after, split: p.split ?? null }); if (this.fwd?.from) linkProposal(store, pr.id, this.fwd); return pr; })();
         this.chat({ role: 'po', body: p.note?.trim() || st('「{title}」 팀 구성을 제안합니다.', { title: p.title }), proposal_id: prop.id });
+        for (const id of td.ids) this.todos.link(id, 'proposal', prop.id);
         if (o?.auto_approve ?? s.autoApprove) {
           const team = orch.createFromProposal(prop.id);
           this.chat({ role: 'event', body: st('자동 승인 · 「{title}」 팀 생성', { title: p.title }), team_id: team.id, tone: 'good' });
-          return `제안 ${prop.id} 를 만들었고 자동 승인 설정이라 팀 ${team.id} 가 생성됐다.`;
+          return `제안 ${prop.id} 를 만들었고 자동 승인 설정이라 팀 ${team.id} 가 생성됐다.${td.note}`;
         }
-        return `제안 ${prop.id} 를 만들었다(${via}). 사용자가 화면에서 승인하면 팀이 생긴다.${after.length ? ` 승인돼도 선행 조건(${after.map((w) => w.name).join(', ')})이 풀린 뒤 시작한다.` : ''}`;
+        return `제안 ${prop.id} 를 만들었다(${via}). 사용자가 화면에서 승인하면 팀이 생긴다.${after.length ? ` 승인돼도 선행 조건(${after.map((w) => w.name).join(', ')})이 풀린 뒤 시작한다.` : ''}${td.note}`;
       },
       terminalList: () => this.terminals?.describeForAi() ?? '터미널 기능이 없습니다.',
       terminalRead: (id, lines) => { if (!this.terminals) return '터미널 기능이 없습니다.'; try { return this.terminals.readText(id, lines ?? 200) || '(출력 없음)'; } catch (e) { return e instanceof Error ? e.message : String(e); } },
@@ -852,9 +929,12 @@ ${chat}
           const bad = checkTeam(store, roles, p.brief, { standing: true });
           if (bad) return `거절(안전 규칙): ${bad}`;
         } else if (!store.getTemplate(p.template_id)) return `거절: 템플릿 ${p.template_id ?? '(없음)'} 없음. members 로 역할을 고르거나 list_templates 의 템플릿을 쓴다.`;
+        const td = this.todos.resolve(org, p.todo, { text: `직속 팀 「${p.name}」 만들기`, msgs: this.currentIds, by: '총괄' });
+        if ('error' in td) return `거절: ${td.error}`;
         const t = orch.createStanding({ org_id: org, name: p.name, project_id: pid, template_id: sPicks ? null : p.template_id ?? null, roles, brief: p.brief, check_command: p.check_command ?? null, check_interval_sec: p.check_command ? (p.check_interval_sec ?? 300) : null });
         if (this.fwd?.from) linkTeam(store, t.id, this.fwd);
         this.chat({ role: 'event', body: st('직속 팀 생성 · 「{name}」 (총괄이 사용자 지시로 만듦)', { name: t.name }), team_id: t.id, tone: 'good' });
+        for (const id of td.ids) { const x = this.todos.get(org, id); if (x) this.todos.set(x, { state: 'done', team_id: t.id, result: st('직속 팀 「{name}」 을 만듦', { name: t.name }), evidence: 'report' }, '총괄'); }
         return `직속 팀 ${t.id} 「${t.name}」 를 만들었다. 평소 대기하다가 지시·점검 이상 때 깨어나고, 사용자가 끝내라고 할 때까지 유지된다.`;
       },
       updateStanding: async (teamId, p) => {
@@ -906,15 +986,18 @@ ${chat}
         this.chat({ role: 'event', body: `${st('git 정리 · {name} · {n}개 지움', { name: p.name, n: done })}${a.discard_changes ? ` ${st('(변경 버림 동의)')}` : ''} · ${a.reason}\n${lines.join('\n')}`, tone: 'info' });
         return lines.join('\n');
       },
-      forwardToOrg: (target, message) => {
+      forwardToOrg: (target, message, todo) => {
         if (!this.userTurn) return '거절: 다른 조직 총괄에게 전달은 사용자가 이번 대화에서 전하라고 했을 때만 한다.';
         const all = store.listOrgs();
         const to = all.find((o) => o.id === target || o.name.toLowerCase() === target.trim().toLowerCase());
         if (!to) return `조직 「${target}」 없음. 조직: ${all.map((o) => o.name).join(', ')}`;
         if (to.id === org) return '같은 조직이다.';
-        store.addPoEvent('forward', null, { from: org, from_name: this.org()?.name ?? '', message }, to.id);
+        const td = this.todos.resolve(org, todo, { text: message, msgs: this.currentIds, by: '총괄' });
+        if ('error' in td) return `전달하지 않았다: ${td.error}`;
+        store.addPoEvent('forward', null, { from: org, from_name: this.org()?.name ?? '', message, ...(td.ids.length ? { todo: td.ids } : {}) }, to.id);
+        this.todos.forwarded(org, td.ids, to);
         this.chat({ role: 'event', body: `↗ 「${to.name}」 총괄에게 전달: ${truncate(message, 300)}`, tone: 'info' });
-        return `「${to.name}」 총괄에게 전달했다(원문만, 기록·첨부는 넘기지 않음).`;
+        return `「${to.name}」 총괄에게 전달했다(원문만, 기록·첨부는 넘기지 않음).${td.note}`;
       },
       finishTeam: (teamId) => {
         // 사용자가 미리 「완료 보고하면 종료」 조건을 말해 둔 팀은, 그 팀의 완료 보고를 받은 이번 차례에 조건이 충족되면 종료할 수 있다
@@ -984,12 +1067,14 @@ ${chat}
         const left = store.teamWaits(teamId).length;
         return n ? `기다림 ${n}개를 취소했다.${left ? ` 아직 ${left}개를 기다린다.` : ' 팀이 자리가 나는 대로 이어서 진행한다.'}` : '취소할 기다림이 없다.';
       },
-      reopenTeam: async (teamId, reason, msg) => {
+      reopenTeam: async (teamId, reason, msg, todo) => {
         if (!this.own(teamId)) return store.getTeam(teamId) ? OTHER : '없는 팀이다.';
         const t = store.getTeam(teamId)!;
         if (t.lifetime !== 'task') return '직속 팀은 복귀 대상이 아니다(직속 팀은 send_to_team 으로 바로 지시한다).';
         if (t.state === 'archived') return '보관(정리)된 팀이라 총괄이 살리지 않는다. 필요하면 사용자에게 끝난 팀 화면의 「업무팀으로 복귀」를 부탁하거나 새 팀을 제안한다.';
         if (!['done', 'failed'].includes(t.state)) return `끝난 팀이 아니다(지금 상태 ${t.state}). send_to_team 으로 지시한다.`;
+        const td = msg?.trim() ? this.todos.resolve(org, todo, { text: msg, msgs: this.currentIds, by: '총괄', team: teamId }) : { ids: [], note: '' };
+        if ('error' in td) return `복귀시키지 않았다: ${td.error}`;
         let r: { patch: 'none' | 'applied' | 'failed' };
         try { r = await orch.reopenTask(teamId, '총괄'); } catch (e) { return `복귀하지 못했다: ${e instanceof Error ? e.message : String(e)}`; }
         // 예전 일의 종료 조건은 버린다 · 회신 연결은 지금 요청 기준(다른 조직 요청 턴이면 그 조직, 아니면 끊음)
@@ -1000,28 +1085,80 @@ ${chat}
         this.chat({ role: 'event', tone: 'info', body: st('「{name}」 업무팀 복귀(총괄) · {reason}', { name: t.name, reason: truncate(reason, 160) }), team_id: teamId });
         const patchNote = r.patch === 'applied' ? ' 정리 때 보관한 변경도 되살렸다.' : r.patch === 'failed' ? ' 보관한 변경은 자동으로 못 되살렸다(팀이 브랜치에서 이어 간다).' : '';
         if (!msg?.trim()) return `팀을 복귀시켰다(같은 PM 대화·작업 폴더).${patchNote} 이어서 할 일을 send_to_team 으로 전한다.`;
-        try { orch.message(teamId, msg, 'po'); } catch (e) { return `복귀는 했지만 지시를 못 전했다: ${e instanceof Error ? e.message : String(e)}`; }
-        return `팀을 복귀시키고 지시를 전했다. 같은 PM 대화·작업 폴더로 이어서 일한다.${patchNote}`;
+        try { orch.message(teamId, msg + this.todos.tag(org, td.ids), 'po'); this.todos.sent(org, td.ids, teamId, '총괄', '팀 복귀'); } catch (e) { return `복귀는 했지만 지시를 못 전했다: ${e instanceof Error ? e.message : String(e)}`; }
+        return `팀을 복귀시키고 지시를 전했다. 같은 PM 대화·작업 폴더로 이어서 일한다.${patchNote}${td.note}`;
       },
-      sendToTeam: async (teamId, msg, as) => {
+      sendToTeam: async (teamId, msg, as, todo) => {
         if (!this.own(teamId)) return store.getTeam(teamId) ? OTHER : '없는 팀이다.';
         const ended = store.getTeam(teamId)!;
         if (['done', 'failed', 'archived'].includes(ended.state)) {
-          if (as === 'reopen') return this.tools().reopenTeam(teamId, '끝난 팀에 이어서 지시', msg);
+          if (as === 'reopen') return this.tools().reopenTeam(teamId, '끝난 팀에 이어서 지시', msg, todo);
           return ended.lifetime === 'task' && ended.state !== 'archived'
             ? '끝난 업무 팀이라 지금은 전하지 않았다. 이어서 시키려면 reopen_team(team_id, reason, message) 또는 send_to_team(as: \'reopen\') 으로 다시 살린 뒤 전한다(같은 PM 대화·작업 폴더 유지).'
             : '끝난 팀이라 전할 수 없다(보관·직속 팀은 복귀 대상 아님).';
         }
         const before = store.getTeam(teamId)!;
         if (this.fwd?.from) linkTeam(store, teamId, this.fwd); // 다른 조직 요청 → 결과 자동 회신
-        const r = orch.message(teamId, msg, 'po', as === 'reopen' ? undefined : as);
         const asking = before.state === 'waiting_human' && !!before.question && (!parseJson<{ kind?: string } | null>(before.question, null)?.kind || parseJson<{ kind?: string } | null>(before.question, null)?.kind === 'ask');
-        if (r === 'queued' && store.getTeam(teamId)?.pause_kind === 'login') return '받아 두었다: 이 팀이 쓰는 AI 계정의 로그인이 풀려 기다리는 중이다. 다시 로그인하면 자동으로 전하고 이어서 일한다. 다시 보내지 마라.';
-        if (r === 'queued' && this.hours()?.closed(teamId)) return '받아 두었다: 지금은 조직 운영 시간 밖이라 시작 때 팀에 전한다. 사용자가 지금 하라고 했으면 resume_team 으로 이 팀만 켠다.';
-        if (r === 'delivered') return asking ? (as === 'instruction' ? '새 지시로 전달했고 팀이 다시 일한다(팀의 질문은 답하지 않은 채 그대로 남겼다).' : '팀이 올린 질문의 답으로 전달했고 팀이 다시 일한다(새 지시였다면 as: \'instruction\' 으로 보내야 질문이 그대로 남는다).') : before.state === 'waiting_human' ? '전달했고 팀이 다시 일한다.' : '전달했다.';
-        if (before.state === 'waiting_human') return '전달만 해 두었다. 이 팀은 사람만 답할 수 있는 질문(예산·명령 승인·임시 권한)을 기다리고 있어, 사용자가 팀 채널 질문 카드에서 답해야 진행된다. 사용자에게 그렇게 알려라.';
-        return '팀이 멈춰 있어 재개될 때 전달된다.';
+        // 팀 질문의 답은 새 일이 아니다(todo 를 넣었을 때만 기록)
+        const td = this.todos.resolve(org, todo, { text: msg, msgs: this.currentIds, by: '총괄', team: teamId, auto: !(asking && as !== 'instruction') });
+        if ('error' in td) return `전하지 않았다: ${td.error}`;
+        const r = orch.message(teamId, msg + this.todos.tag(org, td.ids), 'po', as === 'reopen' ? undefined : as);
+        this.todos.sent(org, td.ids, teamId, '총괄');
+        const out = (() => {
+          if (r === 'queued' && store.getTeam(teamId)?.pause_kind === 'login') return '받아 두었다: 이 팀이 쓰는 AI 계정의 로그인이 풀려 기다리는 중이다. 다시 로그인하면 자동으로 전하고 이어서 일한다. 다시 보내지 마라.';
+          if (r === 'queued' && this.hours()?.closed(teamId)) return '받아 두었다: 지금은 조직 운영 시간 밖이라 시작 때 팀에 전한다. 사용자가 지금 하라고 했으면 resume_team 으로 이 팀만 켠다.';
+          if (r === 'delivered') return asking ? (as === 'instruction' ? '새 지시로 전달했고 팀이 다시 일한다(팀의 질문은 답하지 않은 채 그대로 남겼다).' : '팀이 올린 질문의 답으로 전달했고 팀이 다시 일한다(새 지시였다면 as: \'instruction\' 으로 보내야 질문이 그대로 남는다).') : before.state === 'waiting_human' ? '전달했고 팀이 다시 일한다.' : '전달했다.';
+          if (before.state === 'waiting_human') return '전달만 해 두었다. 이 팀은 사람만 답할 수 있는 질문(예산·명령 승인·임시 권한)을 기다리고 있어, 사용자가 팀 채널 질문 카드에서 답해야 진행된다. 사용자에게 그렇게 알려라.';
+          return '팀이 멈춰 있어 재개될 때 전달된다.';
+        })();
+        return out + td.note;
       },
+      todoAdd: (items) => {
+        const out: string[] = [];
+        for (const { quote, ...it } of items) {
+          if (it.team_id && !this.own(it.team_id)) { out.push(`- 「${it.title}」 만들지 않음: ${store.getTeam(it.team_id) ? OTHER : '없는 팀이다.'}`); continue; }
+          if (it.kind === 'self' && !it.basis) { out.push(`- 「${it.title}」 만들지 않음: 스스로 정한 것은 basis(visible 눈에 보이는 변화 · differs 지시와 다름 · risk 돈·데이터 · rule 계속 쓸 규칙)에 해당할 때만 올린다.`); continue; }
+          const said = quote && this.currentTexts().some((t) => t.includes(quote.trim().slice(0, 40)));
+          const state = it.state === 'done' && it.kind !== 'self' && !said ? 'check' as const : it.state ?? (it.kind === 'self' ? 'done' as const : 'ready' as const);
+          const t = this.todos.add(org, { ...it, state, ...(state === 'done' ? { evidence: said ? 'user' : 'self' } : {}), messages: it.messages?.length ? it.messages : this.todos.pick(org, this.currentIds, `${it.title} ${it.why ?? ''}`) }, '총괄');
+          out.push(`- #${t.id} [${STATE_KO[t.state]}] ${t.title}${it.state === 'done' && state === 'check' ? ' (끝낼 근거가 없어 「확인 중」으로 두었다)' : ''}`);
+        }
+        return out.join('\n');
+      },
+      todoUpdate: (id, p) => {
+        const t = this.todos.get(org, id);
+        if (!t) return `할 일 #${id} 이(가) 없다.`;
+        if (p.team_id && !this.own(p.team_id)) return store.getTeam(p.team_id) ? OTHER : '없는 팀이다.';
+        if (p.merge_into) {
+          const to = this.todos.get(org, p.merge_into);
+          if (!to || to.id === t.id) return `할 일 #${p.merge_into} 이(가) 없다.`;
+          this.todos.mergeInto(t, to, '총괄');
+          return `#${t.id} 을(를) #${to.id} 「${to.title}」 에 합쳤다.`;
+        }
+        for (const m of p.messages ?? []) if (store.db.prepare("SELECT 1 FROM po_chat WHERE id = ? AND org_id = ? AND role = 'user'").get(m, org)) this.todos.link(id, 'chat', m);
+        if (p.pr) this.todos.link(id, 'pr', p.pr.trim(), this.todos.prs().find((x) => x.url === p.pr!.trim())?.state ?? '');
+        if (p.watch) { const w = this.watcher?.list(org).find((x) => x.id === p.watch); if (!w) return `감시 ${p.watch} 이(가) 없다.`; this.todos.link(id, 'watch', w.id, w.status); }
+        const said = !!p.quote?.trim() && this.currentTexts().some((x) => x.includes(p.quote!.trim().slice(0, 40)));
+        let ev = t.evidence;
+        if (p.state === 'done') {
+          ev = said ? 'user' : this.todos.evidenceOf(t);
+          if (!ev) return `끝내지 않았다: #${id} 은(는) 끝났다는 근거가 없다. 팀 완료 보고·병합된 PR(pr 에 주소)·감시 성공(watch) 가운데 하나가 있거나, 사용자가 이번 대화에서 확인했으면 quote 에 그 말을 그대로 넣는다. 확인이 남았으면 state: "check".`;
+        }
+        if (p.state === 'cancelled' && !p.why?.trim()) return '취소하지 않았다: 취소는 why 에 이유를 적는다.';
+        const at = new Date().toISOString();
+        const next = this.todos.set(t, {
+          title: p.title, how: p.how, why: p.why, area: p.area, result: p.result, brief: p.brief, basis: p.basis, kind: p.kind, state: p.state, team_id: p.team_id,
+          // 총괄이 직접 「확인 중」으로 두면 결과를 전해도 저절로 끝나지 않는다
+          evidence: p.state === 'check' ? null : p.state ? ev : undefined,
+          options: p.options ? JSON.stringify(p.options.slice(0, 5)) : undefined, urgent: p.urgent === undefined ? undefined : p.urgent ? 1 : 0, hold: p.hold === undefined ? undefined : p.hold ? 1 : 0,
+          auto: 0, dev_at: p.dev === undefined ? undefined : p.dev ? t.dev_at ?? at : null, prod_at: p.prod === undefined ? undefined : p.prod ? t.prod_at ?? at : null,
+        }, '총괄', p.state && p.state !== t.state ? undefined : '고침', p.why ?? p.result ?? '');
+        return `#${id} [${STATE_KO[next.state]}] ${next.title}`;
+      },
+      todoList: (o) => this.todos.text(org, o),
+      todoOrder: (ids) => { const n = this.todos.order(org, ids, '총괄'); return n ? `「보낼 것」 순서를 바꿨다.\n${this.todos.text(org, { state: 'ready' })}` : '바꿀 「보낼 것」이 없다.'; },
+      todoImport: (items, dry) => this.todos.import(org, items, dry),
       setPriority: (teamId, p) => { if (!this.own(teamId)) return OTHER; orch.setPriority(teamId, p, 'agent'); return `우선순위를 ${p}로 바꿨다.`; },
       archiveTeam: async (teamId, reason) => {
         if (!this.own(teamId)) return OTHER;
@@ -1076,7 +1213,7 @@ ${chat}
 /** 지금 구성을 members 형식에 가깝게 — 총괄이 그대로 고쳐 다시 보낼 수 있게 */
 const memberText = (roles: TemplateRole[]) => `${picksExact(roles).map((p) => `${p.role}${(p.count ?? 1) > 1 ? `×${p.count}` : ''}${p.note ? `(덧붙임: ${truncate(p.note, 120)})` : ''}`).join(' + ')} (${roles.length}명)`;
 
-const PO_TOOL_NAMES = ['report_progress', 'list_projects', 'list_roles', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'reopen_team', 'expand_team', 'update_team_members', 'wait_for_team', 'cancel_wait', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'terminal_run', 'watch', 'watch_cancel', 'forward_to_org', 'finish_team', 'set_finish_condition', 'ask_browser'].map((n) => `mcp__hivelane__${n}`);
+const PO_TOOL_NAMES = ['report_progress', 'todo_add', 'todo_update', 'todo_list', 'todo_order', 'todo_import', 'list_projects', 'list_roles', 'list_templates', 'list_teams', 'get_task_status', 'find_changes', 'read_team_patch', 'get_timeline', 'search_records', 'propose_team', 'system_status', 'learn', 'recall', 'forget', 'create_standing_team', 'update_standing_team', 'end_standing_team', 'scan_git_cleanup', 'git_cleanup', 'send_to_team', 'reopen_team', 'expand_team', 'update_team_members', 'wait_for_team', 'cancel_wait', 'approve_permission', 'deny_permission', 'set_priority', 'pause_team', 'resume_team', 'pin_team', 'archive_team', 'terminal_list', 'terminal_read', 'terminal_check', 'terminal_type', 'terminal_run', 'watch', 'watch_cancel', 'forward_to_org', 'finish_team', 'set_finish_condition', 'ask_browser'].map((n) => `mcp__hivelane__${n}`);
 
 /** 총괄의 Bash 는 진단·조회용. 프로세스 종료·시스템 변경은 사람 몫. */
 /** 총괄은 어느 브랜치든 PR 만들기·병합·고치기·닫기를 할 수 있다. 저장소·릴리스 만들기·지우기는 계속 막는다 */
@@ -1087,6 +1224,15 @@ const memberSchema = z.object({ role: z.string().min(1).max(40).describe('역할
 const roleSchema = z.object({ key: z.string(), name: z.string(), model: z.enum(['opus', 'sonnet', 'haiku']), mode: z.enum(['session', 'subagent']), tools: z.enum(['pm', 'write', 'verify', 'read']), prompt: z.string().optional() });
 
 const SCOPE = z.enum(['org', 'all']).optional().describe('기본 org(이 조직). all 은 사용자가 「전체에서」 찾으라고 했을 때만');
+
+const todoKind = z.enum(['order', 'self', 'defect']).describe('order 지시(기본) · self 총괄·팀이 스스로 정한 것 · defect 찾은 결함');
+const todoBasis = z.enum(['visible', 'differs', 'risk', 'rule']).describe('self 만(필수): visible 사용자 눈에 보이는 동작·문구·제한값이 달라짐 · differs 지시·시안과 다르거나 범위를 줄임·미룸 · risk 돈·데이터·외부 서비스·되돌리기 어려움 · rule 앞으로 계속 쓸 규칙. 여기 안 들면 올리지 않는다');
+/** 팀에 보내는 도구가 모두 받는다. 빠지면 서버가 자동으로 기록한다 */
+const todoArg = z.object({
+  ids: z.array(z.number().int()).max(10).optional().describe('이미 있는 할 일 번호(todo_list)'),
+  add: z.array(z.object({ title: z.string().min(2).max(200), why: z.string().max(500).optional(), kind: todoKind.optional(), basis: todoBasis.optional(), area: z.string().max(80).optional(), messages: z.array(z.number().int()).max(20).optional() })).max(10).optional().describe('새로 만들 할 일. 사용자가 알아볼 제목으로, 지시가 여럿이면 여러 개'),
+  none: z.string().min(3).max(200).optional().describe('할 일이 아닌 이유(답·확인 물음 등)'),
+}).optional().describe('필수: 이 지시가 어느 할 일인지 — ids · add · none 가운데 하나. 빠뜨리면 자동 기록되고 정리할 일이 생긴다');
 
 const splitSchema = z.object({
   mode: z.enum(['none', 'members', 'teams']).describe('none = 나누지 않음 · members = 한 팀 안에서 개발 여러 명 · teams = 팀 여러 개(갈래마다 propose_team 한 번)'),
@@ -1108,9 +1254,9 @@ function poMcpServer(impl: PoTools, opts: { split?: boolean } = {}) {
     T('find_changes', '파일 변경 기록 조회(기본: 이 조직)', { path_contains: z.string().optional(), since_hours: z.number().optional(), project: z.string().optional(), scope: SCOPE }, async (a) => text(impl.findChanges(a.path_contains, a.since_hours, a.project, a.scope))),
     T('get_timeline', '기간별 작업 요약(기본: 이 조직)', { from: z.string().optional().describe('ISO 시각'), to: z.string().optional(), project: z.string().optional(), scope: SCOPE }, async (a) => text(impl.getTimeline(a.from, a.to, a.project, a.scope))),
     T('search_records', '대화·요약·파일 기록 전문/의미 검색(기본: 이 조직 + 공통 메모)', { query: z.string(), project: z.string().optional(), scope: SCOPE }, async (a) => text(await impl.searchRecords(a.query, a.project, a.scope))),
-    T('forward_to_org', '다른 조직의 총괄에게 말을 전한다. 사용자가 이번 대화에서 그 조직(총괄)에게 전하라고 명시했을 때만. 원문만 넘어가고 기록·첨부는 넘기지 않는다', { org: z.string().describe('조직 이름 또는 id'), message: z.string().min(1).max(4000) }, async (a) => text(impl.forwardToOrg(a.org, a.message))),
+    T('forward_to_org', '다른 조직의 총괄에게 말을 전한다. 사용자가 이번 대화에서 그 조직(총괄)에게 전하라고 명시했을 때만. 원문만 넘어가고 기록·첨부는 넘기지 않는다', { org: z.string().describe('조직 이름 또는 id'), message: z.string().min(1).max(4000), todo: todoArg }, async (a) => text(impl.forwardToOrg(a.org, a.message, a.todo))),
     T('propose_team', '팀 구성을 제안한다(사용자가 승인해야 생성)', {
-      project: z.string().nullable().describe('프로젝트 id 또는 이름'), title: z.string(), instruction: z.string().describe('사용자 원문'), brief: z.string().describe('PM에게 줄 구체적 지시'),
+      todo: todoArg, project: z.string().nullable().describe('프로젝트 id 또는 이름'), title: z.string(), instruction: z.string().describe('사용자 원문'), brief: z.string().describe('PM에게 줄 구체적 지시'),
       work_type: z.enum(['ui', 'simple', 'modify', 'major', 'new']).describe('작업 종류(필수): ui = UI 수정 · simple = 단순 기능 수정 · modify = 이미 만든 기능 수정 → 1인 / major = 만든 기능의 대폭 수정 · new = 새 기능 → PM+개발+QA. 위험 영역은 종류와 무관하게 검증 역할 필수'),
       ui_heavy: z.boolean().optional().describe('ui 일 때만: 화면 손질이 크면(레이아웃·스타일 전반·새 화면 구성) true → 디자인 1명, 아니면 개발 1명'),
       members: z.array(memberSchema).max(12).optional().describe('직접 고를 때만: list_roles 의 역할 [{role, count, note}]. 비우면 작업 종류의 기본 구성. 종류와 크게 어긋나면(새 기능인데 1명 등) reason 필수'),
@@ -1133,7 +1279,7 @@ function poMcpServer(impl: PoTools, opts: { split?: boolean } = {}) {
     T('recall', '배운 스킬 본문을 꺼낸다. 해당 상황이면 일하기 전에 먼저', { name: z.string() }, async (a) => text(impl.recall(a.name))),
     T('forget', '배운 것을 지운다(사용자가 잊으라고 할 때, 틀린 것으로 확인됐을 때)', { name: z.string() }, async (a) => text(impl.forget(a.name))),
     T('create_standing_team', '직속 팀을 바로 만든다(승인 카드 없음). 사용자가 이번 대화에서 만들라고 했을 때만. 직속 팀은 평소 대기, 지시·점검 이상 때 깨어나며 사용자가 끝내라고 할 때까지 유지된다', {
-      name: z.string().min(1).max(60), project: z.string().nullable().describe('프로젝트 id 또는 이름. 없으면 null(모든 프로젝트 읽기)'),
+      todo: todoArg, name: z.string().min(1).max(60), project: z.string().nullable().describe('프로젝트 id 또는 이름. 없으면 null(모든 프로젝트 읽기)'),
       members: z.array(memberSchema).max(12).optional().describe('역할 조립: list_roles 의 역할 [{role, count, note}]. 운영 점검이면 [{role:"pm"},{role:"ops"}]'),
       work_type: z.enum(['ui', 'simple', 'modify', 'major', 'new']).optional().describe('해당하면: members 가 없을 때 이 종류의 기본 구성'),
       template_id: z.string().optional().describe('호환: list_templates 에서(운영·점검이면 tpl-ops). members 가 있으면 무시'), brief: z.string().min(1).max(20000).describe('상시 지시서: 맡은 역할·평소 할 일·이상 시 대응·보고 기준'),
@@ -1155,10 +1301,10 @@ function poMcpServer(impl: PoTools, opts: { split?: boolean } = {}) {
       async (a) => text(await impl.endStanding(a.team_id, a.reason))),
     T('finish_team', '완료를 보고한 업무 팀을 「업무팀 작업종료」로 끝난 팀에 보낸다. 사용자가 이번 대화에서 종료하라고 했을 때만(worktree·브랜치는 남아 다시 복귀 가능)', { team_id: z.string() }, async (a) => text(impl.finishTeam(a.team_id))),
     T('set_finish_condition', '사용자가 이번 대화에서 「~하면 종료해」처럼 미리 말했을 때: 그 팀이 완료 보고를 하면 자동 종료할 조건을 기록한다. condition = 조건 요약(예: dev 에 올리고 인계 문서까지 끝나면), quote = 사용자 원문 그대로(일부). 완료 보고가 오면 조건 충족을 보고 내용으로 판단해 finish_team', { team_id: z.string(), condition: z.string().min(3).max(300), quote: z.string().min(3).max(500) }, async (a) => text(impl.setFinishCondition(a.team_id, a.condition, a.quote))),
-    T('send_to_team', '팀 PM 에게 말을 전한다. 팀이 질문(ask_human)에 대한 답을 기다리는 중이면 as 로 밝힌다: answer = 그 질문의 답(기본) · instruction = 질문과 별개의 새 지시(질문은 답하지 않은 채 그대로 남는다). 질문의 답인지 애매하면 instruction 으로 보내고 메시지에 이유를 적는다', { team_id: z.string(), message: z.string(), as: z.enum(['answer', 'instruction', 'reopen']).optional().describe('reopen = 끝난 업무 팀이면 다시 살린 뒤 전한다') }, async (a) => text(await impl.sendToTeam(a.team_id, a.message, a.as))),
+    T('send_to_team', '팀 PM 에게 말을 전한다. 팀이 질문(ask_human)에 대한 답을 기다리는 중이면 as 로 밝힌다: answer = 그 질문의 답(기본) · instruction = 질문과 별개의 새 지시(질문은 답하지 않은 채 그대로 남는다). 질문의 답인지 애매하면 instruction 으로 보내고 메시지에 이유를 적는다', { team_id: z.string(), message: z.string(), todo: todoArg, as: z.enum(['answer', 'instruction', 'reopen']).optional().describe('reopen = 끝난 업무 팀이면 다시 살린 뒤 전한다') }, async (a) => text(await impl.sendToTeam(a.team_id, a.message, a.as, a.todo))),
     T('reopen_team', '끝난 업무 팀(작업종료·실패)을 다시 살려 이어서 일을 시킨다 — 같은 PM 대화·작업 폴더(정리됐으면 브랜치·보관 패치로 복원). 같은 구성으로 새 팀을 만드는 것보다 먼저. 보관(정리)된 팀·직속 팀·다른 조직 팀은 안 됨. message 를 주면 바로 새 지시로 전한다', {
-      team_id: z.string(), reason: z.string().min(3).max(500).describe('왜 다시 살리는지(대화에 한 줄로 보임)'), message: z.string().max(20000).optional().describe('바로 전할 새 지시'),
-    }, async (a) => text(await impl.reopenTeam(a.team_id, a.reason, a.message))),
+      team_id: z.string(), reason: z.string().min(3).max(500).describe('왜 다시 살리는지(대화에 한 줄로 보임)'), message: z.string().max(20000).optional().describe('바로 전할 새 지시'), todo: todoArg,
+    }, async (a) => text(await impl.reopenTeam(a.team_id, a.reason, a.message, a.todo))),
     T('expand_team', '팀을 넓힌다. 1인 팀(PM 없음)이면 PM·QA 등을 같은 팀·같은 작업 폴더에 더하고 지금 세션이 PM 이 되어 맥락을 잇는다. 여러 명인 팀이면 인원만 더한다(일하는 중이면 PM 의 지금 턴이 끝난 뒤). 「[사건] 팀 확장 요청」을 받았거나 팀 일이 커졌을 때. 조직이 「총괄이 권한 요청 판단」을 켰으면 바로, 아니면 사용자 확장 카드. 근거 필수', {
       team_id: z.string(), members: z.array(memberSchema).max(12).default([]).describe('더한 뒤 전체 구성 [{role,count}] — 1인 팀은 비우면 PM+개발+QA, 여러 명인 팀은 전체 구성을 적는다'), reason: z.string().min(5).max(1000).describe('왜 넓히는지(카드에 보임)'),
     }, async (a) => text(impl.expandTeam(a.team_id, a.members, a.reason))),
@@ -1174,6 +1320,33 @@ function poMcpServer(impl: PoTools, opts: { split?: boolean } = {}) {
       team_id: z.string(), reason: z.string().min(5).describe('승인 근거(지시 범위·필요성·위험 없음)'), scope: z.enum(['once', 'task']).default('once').describe('once 이번만 · task 이 작업 동안(같은 명령)'),
     }, async (a) => text(await impl.approvePermission(a.team_id, a.reason, a.scope))),
     T('deny_permission', '「[사건] 권한 요청」을 거절한다(근거 필수). 팀에 이유가 전해진다.', { team_id: z.string(), reason: z.string().min(5) }, async (a) => text(await impl.denyPermission(a.team_id, a.reason))),
+    T('todo_add', '할 일을 만든다(여러 개를 한 번에). 바로 보내지 않을 지시 · 총괄이나 팀이 스스로 정한 것 · 찾은 결함. 팀에 바로 보낼 일은 보내기 도구의 todo.add 로 함께 만든다. 질문·잡담·진행 물음은 만들지 않는다', {
+      items: z.array(z.object({
+        title: z.string().min(2).max(200).describe('사용자가 알아볼 한 줄. 한 메시지에 지시가 여럿이면 항목도 여럿'), kind: todoKind.optional(), basis: todoBasis.optional(),
+        state: z.enum(['ready', 'ask', 'check', 'done']).optional().describe('ready 보낼 것(기본) · ask 사용자 답이 필요함(options 에 고를 답) · 스스로 정한 것은 기본 done'),
+        how: z.string().max(500).optional().describe('어떻게 처리하기로 했나'), why: z.string().max(500).optional().describe('바로 안 보내는 이유(보낼 것) · 그렇게 정한 이유(스스로 정한 것). 화면에 그대로 보인다'),
+        team_id: z.string().optional().describe('보낼 팀 또는 정한 팀'), area: z.string().max(80).optional().describe('같은 영역끼리 묶는 이름(예: 상품 편집 화면)'), brief: z.string().max(20000).optional().describe('보낼 때 팀에 전할 지시 전문'),
+        options: z.array(z.string().max(80)).max(5).optional(), urgent: z.boolean().optional().describe('급하거나 하던 일이 틀리게 되는 것만'), messages: z.array(z.number().int()).max(20).optional().describe('나온 사용자 메시지 번호(비우면 이번 메시지)'),
+        result: z.string().max(1000).optional(), quote: z.string().max(500).optional().describe('state done 의 근거: 사용자가 이번 대화에서 확인해 준 말 그대로'),
+      })).min(1).max(30),
+    }, async (a) => text(impl.todoAdd(a.items))),
+    T('todo_update', '할 일을 고친다. 끝냄(done)은 근거가 있어야 한다: 팀 완료 보고·병합된 PR(pr)·감시 성공(watch)은 서버가 확인하고, 사용자 확인은 quote 로 넣는다. 팀 결과를 사용자에게 전하면 저절로 끝남이 되니, 개발 서버 확인 등이 남았으면 같은 턴에 state: "check" 로 둔다', {
+      id: z.number().int().positive(), title: z.string().min(2).max(200).optional(), state: z.enum(['ready', 'ask', 'check', 'done', 'cancelled']).optional(), why: z.string().max(500).optional(), how: z.string().max(500).optional(),
+      result: z.string().max(1000).optional(), team_id: z.string().nullable().optional(), area: z.string().max(80).optional(), brief: z.string().max(20000).optional(), kind: todoKind.optional(), basis: todoBasis.optional(), options: z.array(z.string().max(80)).max(5).optional(),
+      urgent: z.boolean().optional(), hold: z.boolean().optional().describe('true = 자동으로 보내지 않음'), messages: z.array(z.number().int()).max(20).optional().describe('출처 메시지 더하기'), pr: z.string().url().max(300).optional().describe('이어진 PR 주소'), watch: z.string().optional().describe('이어진 감시 id'),
+      dev: z.boolean().optional().describe('개발 서버에 반영됨'), prod: z.boolean().optional().describe('운영에 반영됨'), quote: z.string().max(500).optional(), merge_into: z.number().int().optional().describe('같은 일이면 이 번호에 합친다'),
+    }, async (a) => { const { id, ...p } = a; return text(impl.todoUpdate(id, p)); }),
+    T('todo_list', '할 일 목록. 기본은 안 끝난 것 전부(보낼 것은 순서대로)와 사용자가 아직 확인 안 한 「스스로 정한 것」. 「지금 뭐 남았어?」에는 먼저 이것', {
+      state: z.enum(['open', 'ready', 'sent', 'doing', 'check', 'ask', 'done', 'cancelled']).optional(), q: z.string().max(100).optional().describe('찾기(끝난 것까지)'), team_id: z.string().optional(),
+    }, async (a) => text(impl.todoList(a))),
+    T('todo_order', '「보낼 것」의 순서를 바꾼다(앞에 둘 번호부터. 나머지는 원래 순서). 사용자가 정한 순서는 사용자가 말했을 때만 바꾼다', { ids: z.array(z.number().int()).min(1).max(200) }, async (a) => text(impl.todoOrder(a.ids))),
+    T('todo_import', '예전에 따로 적어 온 지시 장부(md 등)를 할 일로 옮긴다. 사용자가 옮기기로 했을 때만. 장부 파일을 직접 읽어 지시와 스스로 정한 것만 넣는다. key 가 같으면 다시 넣지 않으므로 여러 번 불러도 된다. 먼저 dry_run: true 로 확인한다. 옮긴 「보낼 것」은 자동으로 보내지 않는다', {
+      items: z.array(z.object({
+        key: z.string().min(1).max(80).describe('장부의 줄을 가리키는 고유 이름(예: order-12)'), title: z.string().min(2).max(200), kind: todoKind.optional(), basis: todoBasis.optional(), state: z.enum(['ready', 'sent', 'doing', 'check', 'ask', 'done', 'cancelled']),
+        how: z.string().max(500).optional(), why: z.string().max(500).optional(), result: z.string().max(1000).optional(), team_id: z.string().optional(), area: z.string().max(80).optional(), messages: z.array(z.number().int()).max(20).optional(),
+        at: z.string().datetime().optional().describe('원래 지시한 시각(ISO)'), ack: z.boolean().optional().describe('스스로 정한 것 가운데 사용자가 이미 확인한 것'),
+      })).min(1).max(100), dry_run: z.boolean().default(false),
+    }, async (a) => text(impl.todoImport(a.items, a.dry_run))),
     T('set_priority', '팀 우선순위 변경', { team_id: z.string(), priority: z.enum(['urgent', 'normal', 'low']) }, async (a) => text(impl.setPriority(a.team_id, a.priority))),
     T('archive_team', '업무 팀을 「끝난 팀」으로 보낸다(보관). 끝남·실패·멈춤·대기·사람 확인 상태의 업무 팀만 된다(일하는 팀·직속 팀은 안 됨). worktree 가 남아 있으면 변경을 패치로 남기고 정리한다(브랜치는 남김). 사용자가 이 대화에서 그 팀을 닫으라고(끝내라·목록에서 빼라·보관하라) 했을 때만 쓴다. 일을 끝내려고 멈춤·재개를 우회하지 말 것.', { team_id: z.string(), reason: z.string().describe('사용자가 닫으라고 한 말과 이유') }, async (a) => text(await impl.archiveTeam(a.team_id, a.reason))),
     T('pause_team', '팀을 멈춘다(근거 필요)', { team_id: z.string(), reason: z.string() }, async (a) => text(await impl.pauseTeam(a.team_id, a.reason))),

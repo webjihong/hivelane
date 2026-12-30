@@ -10,12 +10,14 @@ import { realpathSync } from 'node:fs';
 import { st } from './i18n.ts';
 import { logger } from './log.ts';
 import type { Store, TeamRow } from './store.ts';
+import { todosOf } from './todos.ts';
 import { truncate } from './util.ts';
 
 const log = logger('xorg');
 
-export interface XorgLink { from: string; from_name: string; asked: string; at: string }
-export interface PendingDeploy { to: string; to_name: string; team_id: string; team_name: string; asked: string; sha: string | null; at: string }
+/** todo = 요청한 조직의 할 일 번호(결과가 그 할 일로 돌아간다) */
+export interface XorgLink { from: string; from_name: string; asked: string; at: string; todo?: number[] }
+export interface PendingDeploy { to: string; to_name: string; team_id: string; team_name: string; asked: string; sha: string | null; at: string; todo?: number[] }
 /** 서버가 돌고 있는 저장소(소스 설치일 때)와 시작할 때의 커밋 */
 export interface SelfRepo { root: string; runningSha: string }
 
@@ -58,13 +60,14 @@ export function replyToRequester(store: Store, team: TeamRow, r: { status: strin
   }
   store.addPoEvent('xorg_reply', null, {
     from: team.org_id, from_name: fromOrg?.name ?? '', team_id: team.id, team_name: team.name, status: r.status,
-    asked: truncate(link.asked, 300), answer: truncate(r.summary, 2500), deploy, head: head?.slice(0, 7) ?? null,
+    asked: truncate(link.asked, 300), answer: truncate(r.summary, 2500), deploy, head: head?.slice(0, 7) ?? null, ...(link.todo?.length ? { todo: link.todo } : {}),
   }, link.from);
+  if (link.todo?.length) todosOf(store).xorgReply(link.from, link.todo, r.status === 'failed' ? 'failed' : 'done', r.summary, pending);
   const toName = store.getOrg(link.from)?.name ?? link.from_name;
   store.addChat({ role: 'event', body: st('↩ 「{org}」 총괄에게 요청 결과를 자동 회신 · {team}{deploy}', { org: toName, team: team.name, deploy: deploy ? ` · ${deploy}` : '' }), team_id: team.id, tone: 'info', org_id: team.org_id });
   if (pending) {
     const list = store.getKv<PendingDeploy[]>(PENDING, []);
-    list.push({ to: link.from, to_name: toName, team_id: team.id, team_name: team.name, asked: truncate(link.asked, 300), sha: head, at: new Date().toISOString() });
+    list.push({ to: link.from, to_name: toName, team_id: team.id, team_name: team.name, asked: truncate(link.asked, 300), sha: head, at: new Date().toISOString(), ...(link.todo?.length ? { todo: link.todo } : {}) });
     store.setKv(PENDING, list);
   }
   // 직속 팀은 계속 다른 일을 받으니 한 번 회신하면 연결을 끊는다(업무 팀은 추가 지시 결과도 회신)
@@ -83,8 +86,9 @@ export function flushPendingDeploys(store: Store, runningSha: string | null): nu
     const team = store.getTeam(p.team_id);
     store.addPoEvent('xorg_reply', null, {
       kind: 'deployed', from: team?.org_id ?? null, from_name: store.getOrg(team?.org_id)?.name ?? '', team_id: p.team_id, team_name: p.team_name,
-      asked: p.asked, answer: st('서버가 다시 시작해 반영됐습니다(지금 실행 중인 커밋 {sha}).', { sha }), deploy: st('반영됨'), head: sha,
+      asked: p.asked, answer: st('서버가 다시 시작해 반영됐습니다(지금 실행 중인 커밋 {sha}).', { sha }), deploy: st('반영됨'), head: sha, ...(p.todo?.length ? { todo: p.todo } : {}),
     }, p.to);
+    if (p.todo?.length) todosOf(store).xorgDeployed(p.to, p.todo);
     store.addChat({ role: 'event', body: st('↩ 「{org}」 총괄에게 반영됨 알림 · {team} · {sha}', { org: p.to_name, team: p.team_name, sha }), team_id: p.team_id, tone: 'good', org_id: team?.org_id ?? null });
   }
   store.setKv(PENDING, []);

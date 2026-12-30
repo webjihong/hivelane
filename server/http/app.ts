@@ -1,3 +1,4 @@
+import { titleOf, todosOf } from '../todos.ts';
 import { HHMM } from '../../shared/opHours.ts';
 import type { OpHours } from '../opHours.ts';
 import { setSplitCfg, splitCfg } from '../split.ts';
@@ -202,6 +203,7 @@ export function createApp(d: AppDeps): Hono<Env> {
     const pub = store.getSettings();
     const settings = pub.slackWebhook && (await human(c)) ? { ...pub, slackWebhook: null } : pub;
     const snap: StateSnapshot = {
+      todosByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, todosOf(store).counts(o.id)])),
       api: API_VERSION, version: VERSION, restart: d.restart?.brief(), update: d.updates?.view(), terminals: d.terminals?.view(), access: c.get('access'), settings, resource: engine.last, usage: d.usage?.last ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, gitClean: d.gitClean?.summary ?? { remove: 0, ask: 0, takenAt: null, running: false }, projects: store.listProjects(), templates: store.listTemplates(), roleCatalog: listRoles(store),
       teams: snapshotTeams(store.listTeams()).map((t) => ({ ...store.teamView(t), resume_grace_until: orch.graceUntil(t.id), hours: d.hours?.teamView(t.id) ?? null })), finishedCount: store.finishedCount(), finishedByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, store.finishedCount(o.id)])), gitCleanByOrg: d.gitClean ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.gitClean!.summaryFor(new Set(store.listProjects(o.id).map((p) => p.id)))])) : undefined, proposals: store.listProposals(), poBusy: po.busy, knowledge: store.knowledgeCounts(), poUnread: store.poUnread(), orgs: store.listOrgs(), poByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, { unread: store.poUnread(o.id), busy: po.busyOf(o.id), activity: po.activityOf(o.id), queue: po.queueOf(o.id), watches: po.watchesOf(o.id), background: po.backgroundOf(o.id) }])), orgUsage: (() => { const u: Record<string, { cpu: number; rss: number }> = {}; for (const [tid, v] of Object.entries(engine.teamUsage)) { const o = store.orgOfTeam(tid); u[o] = { cpu: (u[o]?.cpu ?? 0) + v.cpu, rss: (u[o]?.rss ?? 0) + v.rss }; } return u; })(), prs: d.prs?.prs ?? [], repos: d.repos?.repos ?? [], scripts: d.scripts?.list() ?? [], prErrors: d.prs?.problems ?? {}, mcpApprovals: [...(d.mcp?.approvals.list() ?? []), ...(d.termRun?.list() ?? [])], hoursByOrg: d.hours ? Object.fromEntries(store.listOrgs().map((o) => [o.id, d.hours!.view(o.id)])) : undefined, splitByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, splitCfg(store, o.id)])), superByOrg: Object.fromEntries(store.listOrgs().map((o) => [o.id, superView(store, o.id)])), acctUsage: d.accounts?.usageSnap(store.listOrgs(), snapshotTeams(store.listTeams()).map((t) => ({ id: t.id, account: orch.rolesOf(t.id).find((r) => r.key === 'pm')?.account }))), vapidPublicKey: notifier.vapidPublicKey(), binaries: bins()?.status(),
     };
@@ -448,6 +450,42 @@ export function createApp(d: AppDeps): Hono<Env> {
     if (!po.get(orgOf(c)).queueAction(Number(c.req.param('id')), b.action, b.text)) throw new HttpError(409, st('이미 처리됐거나 없는 메시지입니다'));
     return c.json({ ok: true });
   });
+  /* ---------- 할 일 ---------- (쓰기는 모두 guard 의 사람 화면 확인을 거친다) */
+  const td = todosOf(store);
+  const todoId = (c: Context<Env>) => Number(c.req.param('id'));
+  const gone = () => new HttpError(409, st('없거나 이미 처리된 할 일입니다'));
+  app.get('/api/todos', (c) => c.json(td.list(orgOf(c), { q: c.req.query('q') || undefined, doneLimit: c.req.query('all') ? 2000 : undefined })));
+  app.get('/api/todos/:id', (c) => { const x = td.detail(orgOf(c), todoId(c)); if (!x) throw new HttpError(404, st('없는 할 일입니다')); return c.json(x); });
+  // 「할 일로 안 만든 메시지」 → 할 일
+  app.post('/api/todos', async (c) => {
+    const b = await body(c, z.object({ msg_id: z.number().int().positive() }));
+    const m = td.unmade(orgOf(c), 1000).items.find((x) => x.id === b.msg_id);
+    if (!m) throw new HttpError(409, st('이미 할 일로 만들었거나 없는 메시지입니다'));
+    return c.json({ id: td.add(orgOf(c), { title: titleOf(m.body), messages: [m.id], hold: true }, '사용자').id });
+  });
+  app.put('/api/todos/order', async (c) => { const b = await body(c, z.object({ ids: z.array(z.number().int()).min(1).max(1000) })); return c.json({ ok: td.order(orgOf(c), b.ids, '사용자') > 0 }); });
+  app.post('/api/todos/ack', async (c) => {
+    const b = await body(c, z.object({ ids: z.array(z.number().int()).min(1).max(1000) }));
+    let n = 0;
+    for (const id of b.ids) { const t = td.get(orgOf(c), id); if (t?.kind === 'self' && !t.ack) { td.set(t, { ack: 1 }, '사용자', '확인함'); n++; } }
+    return c.json({ n });
+  });
+  app.post('/api/todos/:id/send', (c) => { const to = po.get(orgOf(c)).todoSend(todoId(c)); if (!to) throw gone(); return c.json({ to }); });
+  const todoText = z.object({ text: z.string().trim().min(1).max(4000) });
+  app.post('/api/todos/:id/change', async (c) => { const b = await body(c, todoText); if (!po.get(orgOf(c)).todoChange(todoId(c), b.text)) throw gone(); return c.json({ ok: true }); });
+  app.post('/api/todos/:id/answer', async (c) => { const b = await body(c, todoText); if (!po.get(orgOf(c)).todoAnswer(todoId(c), b.text)) throw gone(); return c.json({ ok: true }); });
+  app.post('/api/todos/:id/cancel', (c) => { if (!po.get(orgOf(c)).todoCancel(todoId(c))) throw gone(); return c.json({ ok: true }); });
+  // 내용·상태를 직접 고치기(팀에 전하지 않는다)
+  app.post('/api/todos/:id/edit', async (c) => {
+    const b = await body(c, z.object({ title: z.string().trim().min(2).max(200).optional(), state: z.enum(['done', 'ready']).optional(), hold: z.boolean().optional() }));
+    const t = td.get(orgOf(c), todoId(c));
+    if (!t) throw gone();
+    if (b.title && b.title !== t.title) td.set(t, { title: b.title, auto: 0 }, '사용자', '내용 고침', b.title);
+    if (b.hold !== undefined) td.set(t, { hold: b.hold ? 1 : 0 }, '사용자', b.hold ? '자동으로 보내지 않음' : '자동으로 보냄');
+    if (b.state && b.state !== t.state) td.set(t, { state: b.state, ...(b.state === 'done' ? { evidence: 'user' } : { hold: 1 }) }, '사용자');
+    return c.json({ ok: true });
+  });
+
   app.put('/api/po/queue', async (c) => { const b = await body(c, z.object({ ids: z.array(z.number().int()).max(200) })); po.get(orgOf(c)).queueReorder(b.ids); return c.json({ ok: true }); });
   app.post('/api/po/queue-resume/skip', (c) => c.json({ ok: po.get(orgOf(c)).skipResume() }));
   // 조건부 자동 종료 조건 취소(팀 화면)
@@ -491,6 +529,7 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.post('/api/proposals/:id/reject', (c) => {
     const p = store.getProposal(c.req.param('id'));
     store.updateProposal(c.req.param('id'), { status: 'rejected' });
+    td.rejected(c.req.param('id'));
     store.addChat({ role: 'event', body: st('제안을 거절했습니다'), proposal_id: c.req.param('id') });
     // 확장 카드를 거절하면 팀에 알려 지금 구성으로 계속하게 한다
     if (p?.expand_team_id && p.status === 'pending') {

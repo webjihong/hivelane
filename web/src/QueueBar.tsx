@@ -53,7 +53,7 @@ export function QueueBar({ q, busy, bare = false }: { q: PoQueueView | undefined
       )}
       {queued.length > 0 && !bare && (
         <button type="button" className="qbar-h" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          <span>🕒 {t('대기 {n}', { n: queued.length })}</span>
+          <span>🕒 {t('메시지 대기 {n}', { n: queued.length })}</span>
           {!open && <span className="qbar-peek">{first(queued[0]!.text)}</span>}
           <span className="qbar-tog">{open ? '▴' : '▾'}</span>
         </button>

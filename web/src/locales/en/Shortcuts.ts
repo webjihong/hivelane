@@ -55,7 +55,7 @@ export default {
   '스크립트': 'Scripts',
   '입력': 'Typing',
   '단축키 도움말': 'Shortcut help',
-  '「지금 볼 것」으로': 'Go to Inbox',
+  '「할 일」로': 'Go to To-dos',
   '총괄 대화로': 'Go to Lead chat',
   'AI ↔ 터미널 전환': 'Switch AI ↔ Terminal',
   '설정 열기': 'Open settings',

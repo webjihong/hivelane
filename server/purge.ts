@@ -18,6 +18,7 @@ import { bus } from './bus.ts';
 import type { AppConfig } from './config.ts';
 import { logger } from './log.ts';
 import type { Store } from './store.ts';
+import { todosOf } from './todos.ts';
 import { nowIso } from './util.ts';
 
 const log = logger('purge');
@@ -158,7 +159,12 @@ export function purgeMessages(store: Store, cfg: AppConfig, items: PurgeItem[], 
         fix('po_chat', 'body');
         fix('agent_events', 'body');
         fix('checklist', 'text');
+        for (const c of ['title', 'how', 'why', 'brief', 'result', 'area']) fix('todos', c);
+        fix('todo_log', 'note');
+        fix('todo_links', 'note');
       }
+      // 할 일: 출처가 모두 지워진 항목은 제목·이유·결과도 비운다(글자를 바꿔 쓴 요약이라 치환으로는 못 지운다)
+      res.scrubbed += todosOf(store).purge(poRows, tmRows);
       // 첨부: 다른 곳에서 안 쓰면 파일도 지운다
       for (const u of uploads) {
         const used = (store.db.prepare("SELECT (SELECT count(*) FROM po_chat WHERE body LIKE ?) + (SELECT count(*) FROM messages WHERE body LIKE ?) n").get(`%${u}%`, `%${u}%`) as { n: number }).n;

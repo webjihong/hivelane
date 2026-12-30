@@ -24,7 +24,7 @@ export default {
   '사람 확인이 필요합니다': 'Needs you',
   '채널에서 답하기': 'Answer in channel',
   '모두 읽음으로 표시했습니다': 'Marked all as read',
-  '지금 볼 것': 'Inbox',
+  '할 일': 'To-dos',
   '답·결정이 필요한 것 {n}': '{n} need an answer or decision',
   '답할 것 없음': 'Nothing to answer',
   '새 소식 {n}': '{n} new',

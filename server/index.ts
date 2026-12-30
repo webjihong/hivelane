@@ -1,3 +1,4 @@
+import { todosOf } from './todos.ts';
 import { initServerI18n } from './i18n.ts';
 import { randomBytes } from 'node:crypto';
 import { st } from './i18n.ts';
@@ -205,6 +206,7 @@ await initSuperSeal(store, process.env.HIVELANE_SECRETS === 'memory' ? memorySec
 
 const prs = new PrWatcher({ store, notifier });
 prList = () => prs.prs;
+todosOf(store).prs = () => prs.prs;
 if (!trial) void prs.refresh();
 const prTimer = setInterval(() => { if (!trial) void prs.refresh(); }, 120_000);
 prTimer.unref();

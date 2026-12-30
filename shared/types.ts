@@ -699,6 +699,8 @@ export interface StateSnapshot {
   /** 조직 목록(보관 제외) · 화면은 고른 조직의 것만 보여 준다 */
   orgs?: OrgView[];
   /** 조직별 안 읽은 총괄 답 · 일하는 중 여부 */
+  /** 할 일 수(조직마다). 목록은 /api/todos — rev 가 바뀌면 다시 받는다 */
+  todosByOrg?: Record<string, TodoCounts>;
   poByOrg?: Record<string, { unread: number; busy: boolean; /** 일하는 중이면 지금 상태 */ activity?: PoActivity | null; /** 총괄이 생각 중일 때 보낸 메시지 대기열(없으면 옛 서버) */ queue?: PoQueueView; /** 총괄 세션이 뒤에서 돌리는 작업 */ background?: BgTaskView[]; /** 엔진이 지켜보는 CI·배포·터미널 명령 */ watches?: WatchView[] }>;
   /** 조직별 팀 CPU(%)·메모리(MB) 합계 */
   orgUsage?: Record<string, { cpu: number; rss: number }>;
@@ -868,4 +870,48 @@ export interface BackupView {
   config: Omit<BackupConfig, 'targets'> & { targets: (BackupTarget & { hasSecret: boolean })[] };
   last: BackupRunResult | null; running: boolean; nextAt: string | null;
   items: BackupItem[]; listErrors: Record<string, string>;
+}
+
+/* ---------- 할 일 ---------- */
+/** order = 지시 · self = 총괄·팀이 스스로 정한 것 · defect = 찾은 결함 */
+export type TodoKind = 'order' | 'self' | 'defect';
+/** ready 보낼 것 · sent 보냄(팀이 계획에 아직 안 넣음) · doing 하는 중 · check 확인 중 · ask 답 필요 · done 끝남 · cancelled 취소 */
+export type TodoState = 'ready' | 'sent' | 'doing' | 'check' | 'ask' | 'done' | 'cancelled';
+/** 스스로 정한 것을 올리는 기준: 눈에 보이는 변화 · 지시와 다름 · 돈/데이터 · 계속 쓸 규칙 */
+export type TodoBasis = 'visible' | 'differs' | 'risk' | 'rule';
+export interface TodoView {
+  id: number; kind: TodoKind; basis: TodoBasis | null; title: string; how: string; why: string; area: string; options: string[];
+  team_id: string | null; team_name: string | null; state: TodoState; urgent: boolean;
+  /** 자동으로 보내지 않음(사람·총괄이 보낼 때만) */
+  hold: boolean;
+  /** 총괄이 기록을 빠뜨려 서버가 대신 만든 것 */
+  auto: boolean;
+  result: string;
+  /** 스스로 정한 것: 0 아직 · 1 확인함 · 2 바꾸라고 함 */
+  ack: number;
+  dev_at: string | null; prod_at: string | null; by: string;
+  /** 출처 메시지가 완전 삭제되어 내용을 비움 */
+  gone: boolean;
+  created_at: string; updated_at: string; sent_at: string | null; done_at: string | null;
+  /** 이 할 일이 나온 총괄 대화 메시지 */
+  chat_ids: number[];
+  prs: { url: string; label: string; state: string }[];
+  /** 승인을 기다리는 팀 제안 */
+  proposal: boolean;
+  /** 팀 계획에서 이 할 일에 이어진 단계 */
+  steps: { done: number; total: number; now: string | null } | null;
+}
+export interface TodoCounts { ask: number; self: number; ready: number; doing: number; rev: string; auto: boolean }
+export interface TodoList {
+  items: TodoView[];
+  /** 끝난 것·취소가 더 있음(찾기로 본다) */
+  more: boolean; done_total: number;
+  /** 할 일로 안 만든 내 메시지(최근 것부터) */
+  unmade: { n: number; items: { id: number; body: string; at: string }[] };
+}
+export interface TodoDetail {
+  item: TodoView;
+  sources: { src: 'chat' | 'team'; id: number; body: string; at: string; team_id: string | null }[];
+  log: { by: string; what: string; note: string; at: string }[];
+  steps: { text: string; done: boolean; now: boolean }[];
 }
