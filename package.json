@@ -21,6 +21,7 @@
     "start": "NODE_ENV=production tsx server/index.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
+    "db:slim": "tsx scripts/slim-vectors.ts",
     "service:install": "tsx scripts/service.ts install --tailscale",
     "service:uninstall": "tsx scripts/service.ts uninstall --tailscale",
     "service:status": "tsx scripts/service.ts status",
