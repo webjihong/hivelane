@@ -79,7 +79,7 @@ Longer jobs get a **progress bar**. Each plan step carries an estimate in AI min
 
 <img src="docs/images/en/now.png" alt="To-dos: questions that need an answer, teams at work" width="900" />
 
-**To-dos** follows every instruction until it's done, with **what needs your answer** at the top. You answer a team's question right there with option buttons. When answers or reports arrive, you're notified via macOS notifications, phone push notifications or Slack.
+**To-dos** follows every instruction until it's done, with **what needs your answer** at the top. When a team finishes, the next to-do is sent in the order you set (you can turn this off). You answer a team's question right there with option buttons. When answers or reports arrive, you're notified via macOS notifications, phone push notifications or Slack.
 
 <img src="docs/images/en/team-finish.png" alt="A task team that reported done, with an End task team button" width="900" />
 
@@ -101,7 +101,7 @@ For things you ask for often, like server checks or incident response, set up a 
   <img src="docs/images/en/mobile-team.png" alt="Phone: team channel" width="260" />
 </p>
 
-You connect only from your own phone through [Tailscale](https://tailscale.com) (nothing is exposed to the internet). Add it to your Home Screen to use it like an app and get push notifications. With the Mac app, the honeycomb icon in the menu bar tells you when teams are working and when something needs your attention.
+You connect only from your own phone through [Tailscale](https://tailscale.com) (nothing is exposed to the internet). Add it to your Home Screen to use it like an app and get push notifications. While you use the Mac, the phone only gets what you haven't seen after 3 minutes. From the phone you can also restart the server, log in to AI accounts again and turn on Super permission. With the Mac app, the honeycomb icon in the menu bar tells you when teams are working and when something needs your attention.
 
 ### 6. Keeping your Mac from struggling: the Lead engine
 

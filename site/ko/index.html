@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Hivelane — 내 맥 안의 AI 개발팀 관제실</title>
-  <meta name="description" content="총괄 AI에게 말로 맡기면 Claude Code·Codex 에이전트로 팀(PM·개발·QA)을 꾸려 내 맥에서 동시에 일합니다. 나는 결정이 필요할 때만 답합니다." />
+  <meta name="description" content="총괄 AI에게 말로 맡기면 Claude Code·Codex 에이전트로 팀을 꾸려 내 맥에서 동시에 일합니다. 나는 결정이 필요할 때만 답합니다." />
   <meta property="og:title" content="Hivelane — 내 맥 안의 AI 개발팀 관제실" />
   <meta property="og:image" content="../images/po-chat.png" />
   <link rel="icon" href="../icon.svg" type="image/svg+xml" />
@@ -25,7 +25,7 @@
   <main>
     <section class="hero">
       <h1>내 맥 안에 AI 개발팀을 두고,<br />메신저로 일을 맡기는 관제실</h1>
-      <p class="lead"><b>총괄</b> AI에게 말하면 Claude Code·Codex 에이전트로 팀(PM·개발·QA)을 꾸려 맡깁니다. 팀마다 따로 떨어진 git worktree에서 동시에 일하고, 나는 결정이 필요할 때만 답합니다.</p>
+      <p class="lead"><b>총괄</b> AI에게 말하면 Claude Code·Codex 에이전트로 일마다 팀을 꾸려 맡깁니다. 팀마다 따로 떨어진 git worktree에서 동시에 일하고, 나는 결정이 필요할 때만 답합니다.</p>
       <div class="cta">
         <a class="btn primary" href="https://github.com/webjihong/hivelane/releases/latest">맥 앱 받기</a>
         <a class="btn" href="#install">brew로 설치</a>
@@ -35,13 +35,13 @@
     </section>
 
     <section id="features" class="grid">
-      <article><h3>말로 맡기기</h3><p>총괄이 일에 맞는 팀을 꾸립니다 — 작은 수정은 개발 1명, 새 기능은 PM+개발+QA. 승인하면 바로 일을 시작합니다.</p></article>
+      <article><h3>말로 맡기기</h3><p>총괄이 일에 맞는 팀을 꾸립니다 — 기본은 개발 1명, 큰 수정·새 기능은 독립 검토를 더하고, 위험한 일에는 검증 역할이 들어갑니다. 승인하면 바로 일을 시작합니다.</p></article>
       <article><h3>팀은 동시에</h3><p>업무마다 브랜치·작업 폴더를 따로 만들고 기획 → 구현 → 검사 → 보고를 실시간으로 보여 줍니다.</p></article>
-      <article><h3>나는 결정만</h3><p>질문은 「지금 볼 것」에 모여 단추로 답하고, 끝난 업무 팀은 내가 종료합니다. 운영 DB·배포 명령은 꼭 사람 승인을 거칩니다.</p></article>
+      <article><h3>나는 결정만</h3><p>시킨 일은 「할 일」에서 끝까지 따라가고, 질문은 맨 위에서 단추로 답합니다. 팀이 일을 끝내면 정한 순서대로 다음 할 일을 보내고, 끝난 업무 팀은 내가 종료합니다. 운영 DB·배포 명령은 꼭 사람 승인을 거칩니다.</p></article>
       <article><h3>맥이 버거워하지 않게</h3><p>총괄 엔진이 CPU·메모리를 보고 팀을 멈추고 다시 돌리며, 무거운 빌드는 대기열로 돌립니다.</p></article>
-      <article><h3>역할마다 계정·모델</h3><p>Claude·Codex 계정을 역할마다 섞어 쓰고, 한도가 차면 다음 계정으로 바꿔 하던 대화를 이어 갑니다.</p></article>
+      <article><h3>역할마다 계정·모델</h3><p>Claude·Codex 계정을 역할마다 섞어 쓰고, 한도가 차면 다음 계정으로 바꿔 하던 대화를 이어 갑니다. 로그인이 끝나기 전에 알려 줍니다.</p></article>
       <article><h3>터미널·서버 내장</h3><p>계속 도는 프로젝트 터미널, 끌어서 나누는 탭, 키·터널·명령 조각이 있는 SSH 대시보드. 총괄이 서버를 점검하고, 허락하면 명령도 실행합니다.</p></article>
-      <article><h3>외부 연결·브라우저</h3><p>GitHub·Notion·Slack·Make·MCP 서버를 도구로 — 한 번 로그인, 토큰은 키체인에만. 조직마다 브라우저 하나, 보내기·저장·결제는 스크린샷과 함께 내 승인.</p></article>
+      <article><h3>외부 연결·브라우저</h3><p>GitHub·Notion·Slack·Make·MCP 서버를 도구로 — 한 번 로그인, 토큰은 키체인에만. 조직마다 브라우저 하나, 보내기·저장·결제는 스크린샷과 함께 내 승인, 또는 사이트 하나를 통째로 허락. 로그인이 필요하면 그 창이 뜹니다.</p></article>
       <article><h3>단축키·실행 패널</h3><p>명령 조각·스크립트를 키 하나로 실행하고 어느 화면에서든 실시간 출력·✓·✕(오류 줄)·다시 실행. 터미널은 다른 모니터에도 둘 수 있는 창으로 띄웁니다.</p></article>
       <article><h3>결정도 맡기기</h3><p>팀의 권한 요청을 총괄이 근거를 붙여 판단하게 하거나, 잠시 슈퍼 권한을 켭니다 — 돈과 비밀값은 그래도 사람에게.</p></article>
       <article><h3>대화가 따라옴</h3><p>답의 어느 부분이든 이어서 질문하고, 메시지는 완전히 지우고, 총괄이 생각하는 동안 무엇을·얼마나 남았는지 봅니다.</p></article>
@@ -50,13 +50,13 @@
       <article><h3>허락하면 총괄이 실행</h3><p>내 터미널 명령을 총괄이 허락받고 실행합니다 — 이번만, 이 작업 동안, 이 터미널 항상. 위험 명령과 운영 서버는 그래도 매번 묻습니다.</p></article>
       <article><h3>AI 기준 진행률</h3><p>계획에 AI 예상 분을 적고, 팀마다 진행률 바로 어디까지 했는지 보여 줍니다 — 사람 기다림 먼저.</p></article>
       <article><h3>조직</h3><p>일의 영역마다 총괄 하나 — 팀·프로젝트·기억·검색이 따로. ⌘1~9로 전환하고 조직마다 우선순위를 정합니다. 나누기 전 자동 백업, 되돌리기 가능.</p></article>
-      <article><h3>휴대폰에서도</h3><p>메신저형 화면과 푸시 알림. 내 Tailscale 네트워크 안에서만 열립니다.</p></article>
+      <article><h3>휴대폰에서도</h3><p>메신저형 화면과 푸시 알림(PC 를 쓰는 중에는 미룸). 서버 재시작·AI 계정 로그인·슈퍼 권한도 휴대폰에서. 내 Tailscale 네트워크 안에서만 열립니다.</p></article>
       <article><h3>내 맥 안에서</h3><p>코드와 기록은 내 맥에 있고, Hivelane 클라우드는 없습니다. SSH 키·비밀번호는 저장하지 않습니다. 비상업적 사용은 무료.</p></article>
     </section>
 
     <section class="shots">
       <figure><img src="../images/team-detail.png" alt="팀 채널과 팀 상세" /><figcaption>팀마다 채널: 단계·할 일·팀원별 현재 작업·비용.</figcaption></figure>
-      <figure class="phone"><img src="../images/mobile.png" alt="휴대폰의 지금 볼 것" /><figcaption>휴대폰으로 답하기.</figcaption></figure>
+      <figure class="phone"><img src="../images/mobile.png" alt="휴대폰의 할 일" /><figcaption>휴대폰으로 답하기.</figcaption></figure>
     </section>
 
     <section class="shots two">
@@ -78,7 +78,7 @@
         <thead><tr><th></th><th>Claude Code 그대로</th><th>병렬 세션 앱</th><th>클라우드 에이전트</th><th>Hivelane</th></tr></thead>
         <tbody>
           <tr><td>일을 나누는 사람</td><td>나</td><td>나(세션마다)</td><td>나(작업마다)</td><td><b>총괄 AI가 팀 구성 제안</b></td></tr>
-          <tr><td>한 작업 안의 역할</td><td>에이전트 하나</td><td>세션마다 하나</td><td>에이전트 하나</td><td><b>PM이 개발·QA·리뷰어에게 분배</b></td></tr>
+          <tr><td>한 작업 안의 역할</td><td>에이전트 하나</td><td>세션마다 하나</td><td>에이전트 하나</td><td><b>개발 1명 + 독립 검토, 또는 PM이 이끄는 팀</b></td></tr>
           <tr><td>맥 부하 관리</td><td>—</td><td>대체로 없음</td><td>해당 없음</td><td><b>CPU·메모리 보고 멈춤·재개</b></td></tr>
           <tr><td>사용 한도가 찼을 때</td><td>기다림</td><td>기다리거나 직접 바꿈</td><td>요금제에 따름</td><td><b>다음 계정으로 자동 전환, 대화 그대로</b></td></tr>
           <tr><td>코드·데이터</td><td>내 맥</td><td>내 맥</td><td>클라우드</td><td>내 맥</td></tr>

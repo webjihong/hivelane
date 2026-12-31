@@ -5,26 +5,46 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3). The middle number goes up only for big features; smaller features, improvements and fixes go up the last number.
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
-## Unreleased
+## 1.10.0 — 2026-12-31
+
+**If you use 1.9.0, please upgrade.** This version also tightens access checks: changes are accepted only from a screen a person is using.
 
 ### Upgrade notes
-- **Restart the server.** Until then the old Inbox stays. The first start adds three tables and one column to the database; existing data is unchanged.
+- **Back up first.** Settings › Backup › *Back up now*. The first start upgrades the database (small additions; existing teams, chats and settings are kept). There is no automatic downgrade: to go back to 1.9.0, restore that backup.
+- **Restart the server on your Mac after upgrading.** Until then the old Inbox stays, a yellow **Server restart needed** banner appears and most of the new parts stay off. From the next update on, you can restart from Hivelane itself, also from your phone.
+- **Scripts and `curl` can no longer make changes.** Changes, approvals and terminal input must come from the Hivelane app, your everyday browser or your own device over Tailscale. On the Mac use `http://127.0.0.1:4310`. If something is blocked, Hivelane says why and what to do.
+- **New teams start with one person.** The old default for large changes and new features (PM + developer + QA) is gone. Existing teams, and roles and templates you made, are unchanged.
+- **Two options start on:** *Hold phone notifications while you use the Mac* (Settings › Notifications) and *Auto-send* for to-dos (per organization). Both can be turned off.
 
 ### Added
 - **To-dos.** Replaces the Inbox. One list follows each instruction from To send to In progress to Done. Questions, approvals and proposals are still at the top.
   - Of the things the Lead or a team decided on its own, only the ones you should know about appear, with *OK* and *Change*.
   - Your messages in the Lead chat show a small "1 to-do · In progress" label.
   - If the Lead forgets to record an instruction, the server does it, and messages that never became a to-do are listed.
+  - A to-do missing from a team's plan is sent back once, then the Lead is told.
 - **Automatic sending.** When a team finishes its work, the next to-do is sent in the order you set. You can turn it off per organization.
-- **A to-do missing from a team's plan** is sent back once, then the Lead is told.
-
-### Fixed
-- On phones the Lead's *Thinking* card could hardly be folded: only a small line of text away from the card worked. Now the whole top row folds and unfolds it, the choice is remembered separately from the Mac, the open card takes at most a third of the screen, and it shrinks to one row while the keyboard is up. The background task card in team channels works the same way.
-- An instruction sent at the moment a team finished its report was not delivered.
+- **Restart the server from your Mac or phone.** Restart when idle, or now after seeing what will be interrupted. The new code is test-started with a copy of the database first. If the new server doesn't come up, a separate watcher brings back the previous build.
+- **AI accounts from your phone.** Log in again, choose the default and Lead accounts, and change the switching order.
+- **Login expiry.** You are told 7 days and 1 day before an AI account login ends. If a login is lost, teams on that account wait or switch, and the interrupted work continues after you log in again.
+- **Super permission from your phone:** on, off and duration, confirmed twice, with a notice on your other devices.
+- **Phone notifications wait while you use the Mac.** Only what you haven't seen after 3 minutes goes to the phone. Step away or lock the screen and it is sent at once.
+- **Allow a whole site in the browser.** Allow one site instead of answering a card for each action. Payments are a separate switch per site, and file uploads still ask. Scripts that only read a page no longer ask.
 
 ### Changed
-- **One person by default, plus one independent review.** Every kind of work now starts as a one-person team. Large changes and new features get one read-only review from a separate context before the final report. Risky areas still require a verifying role. The Lead must give a specific reason for a larger team. Existing teams and templates you made are unchanged.
+- **One person by default, plus one independent review.** Every kind of work now starts as a one-person team. Large changes and new features are asked to get one read-only review from a separate context before the final report. Risky areas still require a verifying role. The Lead must give a specific reason for a larger team.
+- **Fewer repeated tests.** Teams run only the tests for what they changed; the full suite runs once, in CI or at the end.
 - The Lead can compare time from instruction to report, merge and production by team make-up, before and after this change.
+- **"Hide the window" for the browser** now keeps the same window alive. When a sign-in or another step needs you, the page you need appears, and it hides again when you're done.
+
+### Fixed
+- **The browser window closed at the end of a turn**, so there was no time to sign in.
+- **Commands were stopped as "money" because of a word** in a file name, search or message. Only what the command or button does counts now, and the card shows what matched.
+- **Writes outside the work folder were judged by text.** Test code and patterns were blocked by mistake. Now only real write targets count, and an approved command runs once.
+- **Starting a login and not finishing it could erase the old one** (Codex accounts and external connections).
+- On phones the Lead's *Thinking* card could hardly be folded. Now the whole top row folds and unfolds it, the open card takes at most a third of the screen, and it shrinks to one row while the keyboard is up. The background task card in team channels works the same way.
+- An instruction sent at the moment a team finished its report was not delivered.
+- The number on *What the Lead has learned* counted every organization. It now counts the current one and shows shared notes separately.
+- AI account and organization settings overflowed on narrow phone screens.
 
 ## 1.9.0 — 2026-12-23
 

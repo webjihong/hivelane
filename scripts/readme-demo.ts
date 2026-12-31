@@ -13,6 +13,7 @@ import { SERVER_EN } from '../server/locales/en/index.ts';
 import { NullNotifier } from '../server/notify/index.ts';
 import { HeavySlots } from '../server/po/slots.ts';
 import { seedTemplates, Store } from '../server/store.ts';
+import { Todos } from '../server/todos.ts';
 import { Orchestrator, type TurnRunner } from '../server/teams/orchestrator.ts';
 
 /** HL_LANG=en 이면 영어 데모(영어 README 스크린샷용) */
@@ -90,6 +91,15 @@ store.addMessage({ team_id: coupon.id, from_label: 'PM', to_label: 'PO', kind: '
 store.addSummary({ team_id: coupon.id, stage: '최종', body: couponReport });
 store.updateTeam(coupon.id, { state: 'waiting_human', stage: 4, cost_usd: 0.92, started_at: ago(95), question: JSON.stringify({ text: L('업무를 끝냈다고 보고했습니다. 결과를 확인하고 「업무팀 작업종료」를 누르면 끝난 팀으로 갑니다. 더 할 일이 있으면 그대로 지시하세요.', 'The team reported the work as done. Check the result and press “End task team” to move it to finished teams. If there is more to do, just give the next instruction.'), options: [L('업무팀 작업종료', 'End task team')], asked_at: ago(3), kind: 'close' }) });
 store.addChat({ role: 'event', body: L(`「${coupon.name}」 업무 완료 보고 · 결과를 확인하고 종료하세요`, `“${coupon.name}” reported done · check the result and end it`), team_id: coupon.id, tone: 'good', links: [{ label: L('업무팀 작업종료', 'End task team'), href: `action:finish-team:${coupon.id}` }, { label: L('팀 채널 열기', 'Open team channel'), href: `#team-${coupon.id}` }] });
+
+// 할 일: 하는 중 · 보낼 것 · 스스로 정한 것 · 끝남
+const todos = new Todos(store);
+const todo = (ko: string, en: string, x: Partial<Parameters<Todos['add']>[1]> = {}) => todos.add('o-default', { title: L(ko, en), ...x }, L('총괄', 'Lead'));
+todo('결제 완료 후 주문 상태가 「대기」로 남는 버그 수정', 'Fix orders stuck in "Pending" after payment', { team_id: pay.id, state: 'doing', at: ago(23) });
+todo('환불 완료 메일에 환불 금액 표시', 'Show the refunded amount in the refund email', { team_id: pay.id, state: 'ready', at: ago(15) });
+todo('주문 상세에 결제 수단 표시', 'Show the payment method on the order page', { team_id: pay.id, state: 'ready', at: ago(12) });
+todo('재시도는 3번까지만 하기로 함', 'Limited retries to 3 attempts', { kind: 'self', basis: 'visible', team_id: pay.id, state: 'done', why: L('결제사가 응답하지 않을 때 끝없이 되풀이하지 않게', 'So it does not repeat forever when the payment provider is down'), at: ago(9) });
+todo('상품 목록 API 응답 속도 개선', 'Speed up the product list API', { team_id: done.id, state: 'done', at: ago(140) });
 
 // 6) 조직: 쇼핑몰(지금까지의 것) · 게임 · 마케팅 — 조직마다 총괄·팀·기억이 따로
 store.updateOrg('o-default', { name: L('쇼핑몰', 'Shop'), color: '#e8833a' });
