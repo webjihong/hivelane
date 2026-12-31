@@ -12,8 +12,9 @@ const log = logger('stall');
 const SLOT = 400; // 글 한 칸(바이트)
 const SLOTS = ['http', 'sql', 'duty'] as const;
 type Slot = (typeof SLOTS)[number];
-/** [박동, 칸마다 (길이, 하는 중인가)] · 시작 시각은 Float64 */
-const HEAD = 8 * (1 + SLOTS.length * 3);
+/** [박동, 칸마다 (길이, 하는 중인가, 시작 시각), 조회 수] */
+const COUNT = 1 + SLOTS.length * 3;
+const HEAD = 8 * (COUNT + 1);
 
 let shared: { i: Float64Array; text: Buffer } | null = null;
 
@@ -43,6 +44,7 @@ const flat = (sql: string): string => sql.replace(/\s+/g, ' ').trim().slice(0, 2
 export function watchDb(db: DB): void {
   const timed = <A extends unknown[], R>(sql: string, fn: (...a: A) => R) => (...a: A): R => {
     put('sql', sql);
+    if (shared) shared.i[COUNT]!++;
     const t = performance.now();
     try { return fn(...a); } finally {
       off('sql');
@@ -75,17 +77,18 @@ const doing = () => w.slots.map((s, n) => {
   if (s === 'duty' && !on) return null;
   const t = text.subarray(n * w.slot, n * w.slot + len).toString('utf8');
   return NAME[s] + (s === 'http' ? ' ' : on ? '(하는 중) ' : '(끝남) ') + t + ' · ' + Math.max(0, Math.round((Date.now() - at) / 1000)) + '초 전 시작';
-}).filter(Boolean).join(' | ') || '알 수 없음';
+}).filter(Boolean).concat('멈춘 동안 조회 ' + (i[w.count] - ran) + '건').join(' | ');
+let ran = 0;
 let beat = i[0], since = Date.now(), last = Date.now(), next = w.first, during = '';
 for (;;) {
   Atomics.wait(nap, 0, 0, w.every);
   const now = Date.now();
-  if (now - last > w.every + 3000) { since = now; next = w.first; } // 이 스레드도 못 돌았다(잠자기·맥 전체가 멈춤)
+  if (now - last > w.every + 3000) { since = now; next = w.first; ran = i[w.count]; } // 이 스레드도 못 돌았다(잠자기·맥 전체가 멈춤)
   last = now;
   if (i[0] === -1) break;
   if (i[0] !== beat) {
     if (next > w.first) say('본 스레드가 다시 움직임 · 약 ' + ((now - since) / 1000).toFixed(1) + '초 멈췄음 · ' + during);
-    beat = i[0]; since = now; next = w.first; continue;
+    beat = i[0]; since = now; next = w.first; ran = i[w.count]; continue;
   }
   if (now - since >= next) { during = doing(); say('본 스레드가 ' + Math.round((now - since) / 1000) + '초째 멈춤 · ' + during); next = next * 3; }
 }
@@ -99,7 +102,7 @@ export function startStallWatch(file: string | null, o: { firstMs?: number; ever
   const every = o.everyMs ?? 250;
   const beat = setInterval(() => { mine.i[0]!++; }, every);
   beat.unref();
-  const w = new Worker(WATCHER, { eval: true, workerData: { buf, head: HEAD, slot: SLOT, slots: SLOTS, file, every, first: o.firstMs ?? 2000 } });
+  const w = new Worker(WATCHER, { eval: true, workerData: { buf, head: HEAD, count: COUNT, slot: SLOT, slots: SLOTS, file, every, first: o.firstMs ?? 2000 } });
   w.on('error', (e) => log.warn('멈춤 감시가 꺼짐', e));
   w.unref();
   return () => { clearInterval(beat); mine.i[0] = -1; if (shared === mine) shared = null; };

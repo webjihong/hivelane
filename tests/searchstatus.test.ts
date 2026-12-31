@@ -4,6 +4,24 @@ import { testEnv } from './helpers.ts';
 
 const until = async (f: () => Promise<boolean>) => { for (let i = 0; i < 200 && !(await f()); i++) await new Promise((r) => setTimeout(r, 10)); };
 
+describe('조직으로 거른 벡터 검색', () => {
+  it('다른 조직 것은 빼고 자기 조직·공통만 · 한 건씩 읽을 때 목록 전체를 다시 만들지 않는다', async () => {
+    const { store } = testEnv(); const s = new Search(store);
+    store.saveSettings({ embedding: { provider: 'ollama', model: 'm', url: 'http://127.0.0.1:1' } });
+    if (!(await s.status()).vecReady) return;
+    s.embed = async (xs) => xs.map(() => [1, 0, 0]);
+    for (const x of ['a', 'b', 'c']) store.index('summary', x, `글 ${x}`, null);
+    const org = (id: string, o: string | null) => store.db.prepare('UPDATE fts_map SET org_id = ? WHERE source_id = ?').run(o, id);
+    org('a', 'o-1'); org('b', 'o-2'); org('c', null);
+    await new Promise((r) => setTimeout(r, 50)); await s.fillMissing();
+    const sql: string[] = []; const prep = store.db.prepare.bind(store.db); store.db.prepare = ((q: string) => { sql.push(q); return prep(q); }) as never;
+    const hits = await s.search('없는낱말', { orgId: 'o-1' });
+    expect(hits.map((h) => h.source_id).sort()).toEqual(['a', 'c']);
+    expect(hits.every((h) => h.via === 'vector')).toBe(true);
+    expect(sql.some((q) => q.includes('rowid = ?') && q.includes('IN (SELECT rowid FROM fts_map'))).toBe(false);
+  });
+});
+
 describe('검색 색인 상태', () => {
   it('다시 색인 진행·완료 기록 · 모델이 바뀌면 다시 색인 필요로 표시', async () => {
     const { store } = testEnv();

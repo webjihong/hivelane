@@ -41,7 +41,7 @@ describe('멈춤 기록', () => {
     const log = read();
     expect(log).toMatch(/멈춤 · 마지막 요청 GET \/api\/teams\/x .*일\(하는 중\) 색인 다시 만들기/);
     expect(log).toMatch(/다시 움직임 · 약 [\d.]+초 멈췄음/);
-    expect(log).toMatch(/멈춤 · 마지막 요청 POST \/api\/uploads .*조회\(하는 중\) WITH RECURSIVE/);
+    expect(log).toMatch(/멈춤 · 마지막 요청 POST \/api\/uploads .*조회\(하는 중\) WITH RECURSIVE.*멈춘 동안 조회 \d+건/);
     expect(log).not.toContain('비밀 값');
   }, 40_000);
 });

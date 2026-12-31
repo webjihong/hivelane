@@ -23,6 +23,9 @@ export const VEC_TYPES = "('chat','message','summary','knowledge')";
 const TARGETS = `SELECT rowid FROM fts_map WHERE source_type IN ${VEC_TYPES}`;
 
 /** 검색: FTS5(trigram) 기본 + 설정 시 벡터(sqlite-vec). */
+const IN_ORG = 'rowid IN (SELECT rowid FROM fts_map WHERE org_id = ? OR org_id IS NULL)';
+const ONE_ORG = 'EXISTS (SELECT 1 FROM fts_map m WHERE m.rowid = search_fts.rowid AND (m.org_id = ? OR m.org_id IS NULL))';
+
 export class Search {
   private vecReady = false;
   private dim = 0;
@@ -188,7 +191,7 @@ export class Search {
     const args: unknown[] = [];
     if (opts.projectId) { filters.push('project_id = ?'); args.push(opts.projectId); }
     if (opts.teamIds) { filters.push(`team_id IN (${opts.teamIds.map(() => '?').join(',') || "''"})`); args.push(...opts.teamIds); }
-    if (opts.orgId) { filters.push('rowid IN (SELECT rowid FROM fts_map WHERE org_id = ? OR org_id IS NULL)'); args.push(opts.orgId); }
+    if (opts.orgId) { filters.push(IN_ORG); args.push(opts.orgId); }
     const where = filters.length ? ' AND ' + filters.join(' AND ') : '';
     const hits: (Hit & { rowid?: number })[] = [];
     const db = offload(this.store.db); // 기록이 많으면 몇 초씩 걸린다 — 본 스레드 밖에서
@@ -210,8 +213,10 @@ export class Search {
         if (v && v.length === this.dim) {
           const near = await db.all<{ rowid: number; distance: number }>(`SELECT rowid, distance FROM search_vec WHERE embedding MATCH ? AND k = ? AND rowid IN (${TARGETS}) ORDER BY distance`, new Float32Array(v), limit * 2);
           const seen = new Set(hits.map((h) => `${h.source_type}:${h.source_id}`));
+          // 한 건씩 읽으므로 조직 거르기는 그 줄만 본다(IN 이면 건마다 목록 전체를 다시 만들어 몇 초씩 멈췄다)
+          const read = this.store.db.prepare(`SELECT rowid, * FROM search_fts WHERE rowid = ?${where.replace(IN_ORG, ONE_ORG)}`);
           for (const n of near) {
-            const r = this.store.db.prepare(`SELECT rowid, * FROM search_fts WHERE rowid = ?${where}`).get(n.rowid, ...args) as (Hit & { rowid: number }) | undefined;
+            const r = read.get(n.rowid, ...args) as (Hit & { rowid: number }) | undefined;
             if (!r || seen.has(`${r.source_type}:${r.source_id}`)) continue;
             seen.add(`${r.source_type}:${r.source_id}`);
             hits.push({ ...r, score: n.distance, via: 'vector' });

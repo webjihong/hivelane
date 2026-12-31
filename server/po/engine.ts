@@ -3,6 +3,7 @@ import { st } from '../i18n.ts';
 import { cpus } from 'node:os';
 import { bus, type ResourceSnapshot } from '../bus.ts';
 import { logger } from '../log.ts';
+import { duty } from '../stall.ts';
 import type { Store, TeamRow } from '../store.ts';
 import type { Orchestrator } from '../teams/orchestrator.ts';
 import { nowIso, runShell, truncate } from '../util.ts';
@@ -60,7 +61,7 @@ export class Engine {
   async tick(now = Date.now()): Promise<void> {
     if (this.ticking) return;
     this.ticking = true;
-    try { await this.tickInner(now); this.afterTick?.(this.last.zone, now); } catch (e) { log.error('엔진 틱 실패', e); } finally { this.ticking = false; }
+    try { await this.tickInner(now); duty('엔진: 할 일 자동 보내기', () => this.afterTick?.(this.last.zone, now)); } catch (e) { log.error('엔진 틱 실패', e); } finally { this.ticking = false; }
   }
 
   private async tickInner(now: number): Promise<void> {
@@ -84,7 +85,7 @@ export class Engine {
     const teams = store.listTeams("state IN ('queued','running','paused','waiting_human','idle','down','reviving')");
     const perTeam: Record<string, { cpu: number; rss: number }> = {};
     const orgs = new Map(store.listOrgs(true).map((o) => [o.id, o]));
-    const policyTeams: PolicyTeam[] = teams.map((t) => {
+    const policyTeams: PolicyTeam[] = duty('엔진: 팀별 부하 계산', () => teams.map((t) => {
       const o = orgs.get(t.org_id ?? '');
       const u = sumUsage(descendants(procs, orch.rootPids(t.id)));
       perTeam[t.id] = { cpu: Math.round(u.cpu), rss: Math.round(u.rss) };
@@ -93,7 +94,7 @@ export class Engine {
         pausePending: orch.isPausePending(t.id) && orch.isRunning(t.id), cpu: u.cpu, rss: u.rss, createdAt: Date.parse(t.created_at),
         org: t.org_id ?? undefined, weight: o?.weight ?? 100, urgentFirst: o?.urgent_first ?? true, guarantee: o?.guarantee ?? true,
       };
-    });
+    }));
 
     const actions = decide({ s, zone: z.zone, redFor: z.redFor, greenFor: z.greenFor, mem, cpu, now, lastPauseAt: this.lastPauseAt, lastResumeAt: this.lastResumeAt, teams: policyTeams,
       // 도는 팀의 프로세스를 잴 수 있을 때만 외부 부하를 판단한다
@@ -123,14 +124,16 @@ export class Engine {
     // 강한 멈춤 상태인데 멈춤 요청이 풀린 팀(사용자 재개 등)은 깨운다
     for (const t of teams) if (orch.isHardPaused(t.id) && !orch.isPausePending(t.id)) { signalTree(descendants(procs, orch.rootPids(t.id)), 'SIGCONT'); orch.markHardPaused(t.id, false, st('재개')); }
 
-    this.refreshWip(teams, now);
-    this.watchStalls(teams, s.stallMin, now);
-    this.heartbeat(teams, s.beatSec, now);
-    this.retryDown(teams, now);
-    this.runChecks(teams, now);
-    this.remindUnread(now);
-    flushFallbacks(this.deps.store, this.deps.notifier, now);
-    this.deps.orch.permitTimeouts(now);
+    // 멈추면 어디였는지 기록에 남게 이름을 붙인다(stall.ts)
+    duty('엔진: 멈춘 팀·점검', () => {
+      this.refreshWip(teams, now);
+      this.watchStalls(teams, s.stallMin, now);
+      this.heartbeat(teams, s.beatSec, now);
+      this.retryDown(teams, now);
+      this.runChecks(teams, now);
+    });
+    duty('엔진: 안 본 답 다시 알림', () => this.remindUnread(now));
+    duty('엔진: 밀린 알림·승인 시간', () => { flushFallbacks(this.deps.store, this.deps.notifier, now); this.deps.orch.permitTimeouts(now); });
     // 슈퍼 권한 만료·임박: 조용히 꺼져 팀이 멈추지 않게 사람에게도 알린다(총괄 사건은 superPerm 이 남김)
     for (const x of expireSupers(this.deps.store, now)) {
       if (!this.deps.notifier) continue;
