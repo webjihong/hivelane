@@ -156,7 +156,10 @@ export function splitSentences(line: string): string[] {
   return parts.length > 1 ? parts : [line];
 }
 
-type Block = { t: 'code'; lines: string[] } | { t: 'p'; lines: string[] } | { t: 'img'; src: string; alt: string } | { t: 'file'; src: string; name: string; ext: string } | { t: 'h'; text: string } | { t: 'ul'; items: string[] } | { t: 'ol'; items: string[] } | { t: 'table'; rows: string[][] };
+type Block = { t: 'code'; lines: string[] } | { t: 'p'; lines: string[] } | { t: 'img'; src: string; alt: string } | { t: 'file'; src: string; name: string; ext: string } | { t: 'h'; text: string } | { t: 'ul'; items: string[] } | { t: 'ol'; items: string[]; /** 글에 적힌 번호 */ nums: number[] } | { t: 'table'; rows: string[][] };
+
+/** 보일 번호: 글에 적힌 그대로. 모든 줄이 같은 번호(「1.」만 적은 목록)면 차례로 센다 */
+export const olNumbers = (nums: number[]): number[] => (nums.every((n) => n === nums[0]) ? nums.map((n, i) => n + i) : nums);
 
 /** 가벼운 마크다운: 제목·목록·표·굵게·코드. 첫 줄이 「결론」이면 강조한다. */
 export function RichText({ text }: { text: string }) {
@@ -175,7 +178,12 @@ export function RichText({ text }: { text: string }) {
     { const f = parseFileLine(line); if (f) { blocks.push({ t: 'file', ...f }); continue; } }
     if ((m = line.match(/^\s{0,3}#{1,4}\s+(.*)$/))) { blocks.push({ t: 'h', text: m[1]! }); continue; }
     if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) { const b = last(); if (b?.t === 'ul') b.items.push(m[1]!); else blocks.push({ t: 'ul', items: [m[1]!] }); continue; }
-    if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { const b = last(); if (b?.t === 'ol') b.items.push(m[1]!); else blocks.push({ t: 'ol', items: [m[1]!] }); continue; }
+    if ((m = line.match(/^\s*(\d{1,9})[.)]\s+(.*)$/))) {
+      // 빈 줄만 사이에 있으면 같은 목록이다
+      const b = blocks.findLast((x) => x.t !== 'p' || x.lines.length > 0);
+      if (b?.t === 'ol') { b.items.push(m[2]!); b.nums.push(Number(m[1])); } else blocks.push({ t: 'ol', items: [m[2]!], nums: [Number(m[1])] });
+      continue;
+    }
     if (/^\s*\|.*\|\s*$/.test(line)) {
       if (/^\s*\|[\s:|-]+\|\s*$/.test(line)) continue;
       const cells = line.trim().slice(1, -1).split('|').map((c) => c.trim());
@@ -187,6 +195,9 @@ export function RichText({ text }: { text: string }) {
     const b = last(); if (b?.t === 'p' && b.lines.length) b.lines.push(line); else blocks.push({ t: 'p', lines: [line] });
   }
   const shown = blocks.filter((b) => (b.t !== 'p' && b.t !== 'code') || b.lines.length);
+  // 두 자리부터는 번호가 왼쪽에서 잘리지 않게 자리를 넓힌다(한 글 안의 목록은 모두 같은 폭)
+  const digits = Math.max(1, ...shown.flatMap((b) => (b.t === 'ol' ? olNumbers(b.nums).map((n) => String(n).length) : [])));
+  const pad = digits > 1 ? { paddingLeft: `calc(${digits}ch + 14px)` } : undefined;
   return (
     <div className="rt">
       {shown.map((b, i) => {
@@ -195,7 +206,7 @@ export function RichText({ text }: { text: string }) {
         if (b.t === 'img') return <a key={i} href={b.src} target="_blank" rel="noreferrer"><img className="rt-img" src={b.src} alt={b.alt || t('첨부 이미지')} loading="lazy" /></a>;
         if (b.t === 'h') return <div key={i} className="rt-h">{inline(b.text)}</div>;
         if (b.t === 'ul') return <ul key={i}>{b.items.map((x, j) => <li key={j}>{inline(x)}</li>)}</ul>;
-        if (b.t === 'ol') return <ol key={i}>{b.items.map((x, j) => <li key={j}>{inline(x)}</li>)}</ol>;
+        if (b.t === 'ol') { const nums = olNumbers(b.nums); return <ol key={i} style={pad}>{b.items.map((x, j) => <li key={j} value={nums[j]}>{inline(x)}</li>)}</ol>; }
         if (b.t === 'table') return <div key={i} className="rt-table"><table><thead><tr>{b.rows[0]!.map((c, j) => <th key={j}>{inline(c)}</th>)}</tr></thead><tbody>{b.rows.slice(1).map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k}>{inline(c)}</td>)}</tr>)}</tbody></table></div>;
         const lead = i === 0 && /^\**\s*(결론|conclusion|bottom line|summary)/i.test(b.lines[0]!);
         const sentences = b.lines.length > 2 && b.lines.every((l) => l.length < 400) && b.lines.join(' ').length >= 180;

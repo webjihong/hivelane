@@ -37,3 +37,20 @@ describe('링크', () => {
     expect(html).not.toContain('javascript:');
   });
 });
+
+describe('번호 목록', () => {
+  const draw = (text: string) => renderToStaticMarkup(createElement(RichText, { text }));
+  const nums = (text: string) => [...draw(text).matchAll(/<li value="(\d+)"/g)].map((m) => Number(m[1]));
+  it('사이에 다른 것이 끼어도 적힌 번호대로 · 3부터면 3부터', () => {
+    for (const mid of ['```\nnpm run x\n```', '설명 문단', '- 글머리\n- 둘', '| 가 | 나 |\n|---|---|\n| 1 | 2 |', '', '\n\n']) expect(nums(`1. 하나\n${mid}\n2. 둘\n${mid}\n3. 셋`), mid).toEqual([1, 2, 3]);
+    expect(nums('3. 셋\n4. 넷')).toEqual([3, 4]); expect(nums('2) 둘\n5) 다섯')).toEqual([2, 5]);
+  });
+  it('모든 줄이 「1.」인 이어진 목록은 1, 2, 3 (빈 줄이 있어도 한 목록)', () => {
+    expect(nums('1. 가\n1. 나\n1. 다')).toEqual([1, 2, 3]);
+    expect(nums('1. 가\n\n1. 나')).toEqual([1, 2]); expect(draw('1. 가\n\n1. 나').match(/<ol/g)).toHaveLength(1);
+  });
+  it('두 자리 번호는 자리를 넓힌다 · 한 글 안의 목록은 같은 폭', () => {
+    expect(draw('9. 가\n```\nx\n```\n10. 나').match(/<ol style="padding-left:calc\(2ch \+ 14px\)">/g)).toHaveLength(2);
+    expect(draw(Array(10).fill('1. 가').join('\n'))).toContain('calc(2ch'); expect(draw('1. 가\n2. 나')).toContain('<ol><li');
+  });
+});
