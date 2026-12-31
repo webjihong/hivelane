@@ -6,7 +6,7 @@ import { api, box, currentOrg, useBox } from './store.ts';
 
 export const STATE_LABEL: Record<TodoState, string> = { ready: t('시작 전'), sent: t('만드는 중'), doing: t('만드는 중'), check: t('확인 중'), ask: t('답 필요'), done: t('끝남@할 일'), cancelled: t('취소@할 일') };
 /** 「확인 중」 가운데 운영 배포만 남은 것 */
-export const SHIP_LABEL = t('배포만 남음');
+export const SHIP_LABEL = t('배포 대기');
 const todos = box<{ org: string; rev: string; list: TodoList } | null>(null);
 let asked = '';
 

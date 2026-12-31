@@ -11,7 +11,7 @@ import { PrRow } from './Prs.tsx';
 import { quoteDomId } from './quotes.ts';
 import { act, api, currentOrg, go, refreshState, toast, useBox } from './store.ts';
 import { normTodos, nowText, SHIP_LABEL, STATE_LABEL, useTodos } from './todos.tsx';
-import { countsOf, loadOpen, saveOpen, STAGES, stageOf, topicsOf, type Stage, type Topic } from './topics.ts';
+import { countsOf, loadOpen, loadTab, saveOpen, saveTab, STAGES, stageOf, TAB_STAGES, tabOf, topicsOf, type Stage, type Tab, type Topic } from './topics.ts';
 import { UpdateBanner } from './Update.tsx';
 
 const AT_TEAM = ['doing', 'sent', 'check'];
@@ -39,8 +39,9 @@ const STAGE: Record<Stage, { name: string; what: string }> = {
   ready: { name: STATE_LABEL.ready, what: t('아직 팀에 보내지 않음. 보내는 순서대로 갑니다') },
   make: { name: STATE_LABEL.doing, what: t('팀에 보냈거나 팀이 만들고 있음') },
   check: { name: STATE_LABEL.check, what: t('팀이 끝냈다고 했고, 확인할 것이 남음') },
-  ship: { name: SHIP_LABEL, what: t('개발 확인까지 끝나고 운영 배포만 남음') },
+  ship: { name: SHIP_LABEL, what: t('개발 확인까지 끝나고 운영 배포를 기다림') },
 };
+const TABS: [Tab, string][] = [['work', t('대기·진행')], ['ship', SHIP_LABEL]];
 /** 4칸 단계 표시 */
 const Steps = ({ s, note }: { s: Stage; note?: string }) => <span className={`tq-st ${s}`}><span className="tq-cells" aria-hidden="true">{STAGES.map((k, i) => <i key={k} className={i <= STAGES.indexOf(s) ? 'on' : ''} />)}</span><b>{STAGE[s].name}{note && <span className="muted"> · {note}</span>}</b></span>;
 const Ck = ({ off }: { off: boolean }) => <span className={`tq-ck ${off ? 'off' : 'done'}`} role="img" aria-label={off ? STATE_LABEL.cancelled : STATE_LABEL.done}>{off ? '✕' : '✓'}</span>;
@@ -125,22 +126,30 @@ function Short<T>({ xs, n, row }: { xs: T[]; n: number; row: (x: T, i: number) =
   const cut = !all && xs.length > n + 1;
   return <>{(cut ? xs.slice(0, n) : xs).map(row)}{cut && <button type="button" className="tq-more" onClick={() => setAll(true)}>{t('{n}개 더 보기', { n: xs.length - n })}</button>}</>;
 }
-/** 주제 한 줄: 이름 · 정할 것 · 단계별 개수 막대 · 합계 */
-function TopicRow({ x, open, flip, children }: { x: Topic; open: boolean; flip: () => void; children: ReactNode }) {
+/** 주제 한 줄: 이름 · 정할 것 · 단계별 개수 막대(단계가 하나뿐인 탭에서는 없음) · 합계 */
+function TopicRow({ x, bar, open, flip, children }: { x: Topic; bar: boolean; open: boolean; flip: () => void; children: ReactNode }) {
   const parts = STAGES.filter((s) => x.n[s] > 0);
   return (
     <div className="tq-topic">
       <button type="button" className="tq-th" aria-expanded={open} onClick={flip}>
         <span className="tq-tn"><b>{x.key || t('그 밖')}</b>{x.asks > 0 && <span className="tq-tag ask">{t('정할 것 {n}', { n: x.asks })}</span>}</span>
-        <span className="tq-prog">
-          {parts.length > 0 && <span className="tq-bar" aria-hidden="true">{parts.map((s) => <i key={s} className={s} style={{ flexGrow: x.n[s] }} title={`${STAGE[s].name} ${x.n[s]}`}>{x.n[s]}</i>)}</span>}
-          <span className="tq-cap">{parts.map((s) => `${STAGE[s].name} ${x.n[s]}`).join(' · ') || t('정할 것만 있음')}</span>
-        </span>
-        <span className="tq-tot">{x.n.total > 0 && t('{n}개@할 일', { n: x.n.total })}<span aria-hidden="true">{open ? ' ▾' : ' ›'}</span></span>
+        {bar && <span className="tq-prog">
+          <span className="tq-bar" aria-hidden="true">{parts.map((s) => <i key={s} className={s} style={{ flexGrow: x.n[s] }} title={`${STAGE[s].name} ${x.n[s]}`}>{x.n[s]}</i>)}</span>
+          <span className="tq-cap">{parts.map((s) => `${STAGE[s].name} ${x.n[s]}`).join(' · ')}</span>
+        </span>}
+        <span className="tq-tot">{t('{n}개@할 일', { n: x.n.total })}<span aria-hidden="true">{open ? ' ▾' : ' ›'}</span></span>
       </button>
       {open && <div className="tq-tb">{children}</div>}
     </div>
   );
+}
+/** 대기·진행 / 배포 대기. ←→·Home·End 로도 고른다 */
+function Tabs({ tab, n, pick }: { tab: Tab; n: Record<Tab, number>; pick: (k: Tab) => void }) {
+  const key = (e: React.KeyboardEvent) => {
+    const k: Tab | null = e.key === 'ArrowLeft' || e.key === 'ArrowRight' ? (tab === 'work' ? 'ship' : 'work') : e.key === 'Home' ? 'work' : e.key === 'End' ? 'ship' : null;
+    if (k) { e.preventDefault(); pick(k); document.getElementById(`tq-tab-${k}`)?.focus(); }
+  };
+  return <div className="tq-tabs" role="tablist" aria-label={t('남은 일 나눠 보기')} onKeyDown={key}>{TABS.map(([k, name]) => <button key={k} id={`tq-tab-${k}`} type="button" role="tab" aria-selected={tab === k} aria-controls="tq-panel" tabIndex={tab === k ? 0 : -1} className={tab === k ? 'on' : ''} onClick={() => pick(k)}>{name} <b>{n[k]}</b></button>)}</div>;
 }
 function Fold({ head, right, open0 = false, children }: { head: ReactNode; right?: ReactNode; open0?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(open0);
@@ -165,7 +174,10 @@ export function TodoBody({ snap, focus, list }: { snap: StateSnapshot; focus: nu
   const [far, setFar] = useState<TodoView[]>([]);
   // 펼친 주제(이 기기에 남김). 거르거나 찾는 동안은 모두 펼치고, 접은 것만 따로 기억한다
   const org = currentOrg.get();
-  const [topics, setTopics] = useState<Set<string> | null>(() => { const v = loadOpen(org); return v ? new Set(v) : null; });
+  const [tab, setTab] = useState<Tab>(() => loadTab(org));
+  const [topicsBy, setTopicsBy] = useState<Record<Tab, Set<string> | null>>(() => { const of = (k: Tab) => { const v = loadOpen(org, k); return v ? new Set(v) : null; }; return { work: of('work'), ship: of('ship') ?? new Set() }; });
+  const topics = topicsBy[tab];
+  const setTopics = (k: Tab, f: (o: Set<string> | null) => Set<string>) => setTopicsBy((o) => ({ ...o, [k]: f(o[k]) }));
   const [shut, setShut] = useState<Set<string>>(new Set());
   const went = useRef('');
   const fkey = focus.join(',');
@@ -178,8 +190,9 @@ export function TodoBody({ snap, focus, list }: { snap: StateSnapshot; focus: nu
     if (!list || !fkey || went.current === fkey) return;
     went.current = fkey;
     setOpen((s) => new Set([...s, ...focus.flatMap((id) => [`${id}`, `me-${id}`])]));
-    const keys = list.items.filter((x) => focus.includes(x.id) && stageOf(x)).map((x) => x.area.trim());
-    if (keys.length) setTopics((o) => new Set([...(o ?? []), ...keys]));
+    const at = focus.map((id) => list.items.find((x) => x.id === id)).filter((x): x is TodoView => !!x && !!tabOf(x));
+    for (const x of at) setTopics(tabOf(x)!, (o) => new Set([...(o ?? []), x.area.trim()]));
+    if (at[0]) setTab(tabOf(at[0])!);
     const miss = focus.filter((id) => !list.items.some((x) => x.id === id));
     if (miss.length) void Promise.all(miss.map((id) => api<TodoDetail>(`/api/todos/${id}`).then((r) => r.item).catch(() => null))).then((xs) => { const ok = xs.filter((x): x is TodoView => !!x); setFar(ok); if (!ok.length) toast(t('없거나 다른 조직의 할 일입니다')); });
     setTimeout(() => (document.getElementById(`todo-${focus[0]}`) ?? document.getElementById(`todo-me-${focus[0]}`))?.scrollIntoView({ block: 'center' }), 80);
@@ -195,8 +208,11 @@ export function TodoBody({ snap, focus, list }: { snap: StateSnapshot; focus: nu
   const base = (q.trim() ? found?.list : list)?.items ?? NONE;
   const filtered = !!q.trim() || who !== 'all' || !!team;
   const items = useMemo(() => base.filter((x) => (who === 'all' || (who === 'self' ? x.kind === 'self' : x.kind !== 'self')) && (!team || x.team_id === team)), [base, who, team]);
-  const groupsBy = useMemo(() => topicsOf(items), [items]);
+  const groupsBy = useMemo(() => topicsOf(items, tab), [items, tab]);
   const left = useMemo(() => countsOf(items), [items]);
+  const inTab: Record<Tab, number> = { work: left.total - left.ship, ship: left.ship };
+  const other: Tab = tab === 'work' ? 'ship' : 'work';
+  const pick = (k: Tab) => { setTab(k); saveTab(org, k); };
   const every = list?.items ?? NONE;
   // 보내는 순서: 거르거나 찾아도 번호는 늘 전체에서 몇 번째인지(서버가 보내는 순서와 같음)
   const line0 = useMemo(() => every.filter((x) => x.state === 'ready').map((x) => x.id), [every]);
@@ -207,7 +223,7 @@ export function TodoBody({ snap, focus, list }: { snap: StateSnapshot; focus: nu
   const done = items.filter((x) => x.state === 'done' && !(x.kind === 'self' && !x.ack));
   const off = items.filter((x) => x.state === 'cancelled');
   const total = every.length;
-  useEffect(() => { setShut(new Set()); }, [q, who, team]);
+  useEffect(() => { setShut(new Set()); }, [q, who, team, tab]);
   const teamOf = (x: TodoView) => snap.teams.find((m) => m.id === x.team_id);
   const loose = filtered ? [] : d.working.filter((m) => !items.some((x) => (x.state === 'doing' || x.state === 'sent') && x.team_id === m.id));
   const mine = d.needs.length + d.proposals.length;
@@ -216,13 +232,13 @@ export function TodoBody({ snap, focus, list }: { snap: StateSnapshot; focus: nu
   const see = (id: string) => (document.getElementById(id) ?? document.getElementById('tq-topics'))?.scrollIntoView({ behavior: 'smooth' });
   const flip = (k: string) => setOpen((s) => { const n = new Set(s); if (!n.delete(k)) n.add(k); return n; });
   // 처음 쓰는 기기에서는 맨 위 주제 하나만 펼쳐 둔다
-  const first = groupsBy.find((g) => g.n.total > 0)?.key;
-  useEffect(() => { if (!topics && !filtered && first !== undefined) setTopics((o) => o ?? new Set([first])); }, [topics, filtered, first]);
+  const first = groupsBy[0]?.key;
+  useEffect(() => { if (!topics && !filtered && first !== undefined) setTopics(tab, (o) => o ?? new Set([first])); }, [topics, filtered, first]);
   const isOpen = (k: string) => (filtered ? !shut.has(k) : topics ? topics.has(k) : k === first);
   const flipTopic = (k: string) => {
     if (filtered) { setShut((s) => { const n = new Set(s); if (!n.delete(k)) n.add(k); return n; }); return; }
     const n = new Set(topics ?? (first === undefined ? [] : [first])); if (!n.delete(k)) n.add(k);
-    setTopics(n); saveOpen(org, n);
+    setTopics(tab, () => n); saveOpen(org, tab, n);
   };
   const reorder = (ids: number[]) => act(async () => { await api('/api/todos/order', 'PUT', { ids }); await refreshState(); });
   const move = (id: number, to: 'top' | 'up' | 'down') => {
@@ -301,29 +317,36 @@ export function TodoBody({ snap, focus, list }: { snap: StateSnapshot; focus: nu
           {asks.length + self.length > 0 && <div className="tq-list"><Short key={has([...asks, ...self]) ? 'f' : ''} xs={[...asks, ...self]} n={has([...asks, ...self]) ? 1000 : big && !filtered ? Math.max(3, asks.length) : 50} row={(x) => (x.state === 'ask' ? askRow(x) : selfRow(x))} /></div>}
         </section>
       )}
-      {groupsBy.length > 0 && (
-        <section id="tq-topics" className="tq-sec">
-          <h2>{t('주제별 진행')} <span className="n">{left.total}</span><span className="tq-why">{filtered ? t('거른 결과의 남은 일') : t('남은 일 전체')}</span></h2>
-          <div className="tq-key">{STAGES.map((k) => <span key={k}><i className={k} aria-hidden="true" />{STAGE[k].name} <b>{left[k]}</b></span>)}</div>
-          <div className="tq-list">
-            {groupsBy.map((g) => (
-              <TopicRow key={g.key} x={g} open={isOpen(g.key)} flip={() => flipTopic(g.key)}>
-                {g.asks > 0 && <button type="button" className="tq-more" onClick={() => see('nw-need')}>{t('정할 것 {n}개는 위에서 답하기 ↑', { n: g.asks })}</button>}
-                <Short key={has(g.items) ? 'f' : ''} xs={g.items} n={has(g.items) ? 1000 : filtered ? 20 : 5} row={workRow} />
-              </TopicRow>
-            ))}
+      {left.total > 0 && (
+        <div id="tq-topics" className="tq-tabbed">
+          <Tabs tab={tab} n={inTab} pick={pick} />
+          <div id="tq-panel" className="tq-panel" role="tabpanel" aria-labelledby={`tq-tab-${tab}`}>
+            {groupsBy.length > 0 ? (
+              <section className="tq-sec">
+                <h2>{t('주제별 진행')} <span className="tq-why">{[tab === 'ship' ? STAGE.ship.what : '', filtered ? t('거른 결과만') : ''].filter(Boolean).join(' · ')}</span></h2>
+                {tab === 'work' && <div className="tq-key">{TAB_STAGES.work.map((k) => <span key={k}><i className={k} aria-hidden="true" />{STAGE[k].name} <b>{left[k]}</b></span>)}</div>}
+                <div className="tq-list">
+                  {groupsBy.map((g) => (
+                    <TopicRow key={`${tab}:${g.key}`} x={g} bar={tab === 'work'} open={isOpen(g.key)} flip={() => flipTopic(g.key)}>
+                      {g.asks > 0 && <button type="button" className="tq-more" onClick={() => see('nw-need')}>{t('정할 것 {n}개는 위에서 답하기 ↑', { n: g.asks })}</button>}
+                      <Short key={has(g.items) ? 'f' : ''} xs={g.items} n={has(g.items) ? 1000 : filtered ? 20 : 5} row={workRow} />
+                    </TopicRow>
+                  ))}
+                </div>
+              </section>
+            ) : <div className="nw-empty">{filtered ? t('이 탭에는 맞는 할 일이 없습니다.') : t('이 탭에는 할 일이 없습니다.')} <button type="button" className="tq-link" onClick={() => { pick(other); document.getElementById(`tq-tab-${other}`)?.focus(); }}>{t('「{tab}」에 {n}개 있음 ›', { tab: TABS.find(([k]) => k === other)![1], n: inTab[other] })}</button></div>}
+          {tab === 'work' && !filtered && ready.length > 0 && (
+            <section id="tq-ready" className="tq-sec">
+              <div className="tq-list">
+                <Fold head={<b>{t('보내는 순서 {n}', { n: ready.length })}</b>} right={auto === undefined ? '' : auto ? t('자동 보내기 켬') : t('자동 보내기 끔')}>
+                  <div className="tq-note muted">{t('팀마다 위에서부터 갑니다. 그때 같은 주제는 3개까지 함께 갑니다. 주제 안의 「시작 전」 번호도 이 순서입니다.')}{auto !== undefined && <> <button type="button" className="tq-link" aria-pressed={auto} title={t('팀이 하던 일을 끝내면 다음 할 일을 순서대로 보냅니다')} onClick={() => void act(async () => { await api('/api/todos/auto', 'PUT', { on: !auto }); await refreshState(); }, auto ? t('이제 저절로 보내지 않습니다') : t('하던 일이 끝나면 저절로 보냅니다'))}>{auto ? t('자동 보내기 끄기') : t('자동 보내기 켜기')}</button></>}</div>
+                  <Short xs={ready} n={20} row={orderRow} />
+                </Fold>
+              </div>
+            </section>
+          )}
           </div>
-        </section>
-      )}
-      {!filtered && ready.length > 0 && (
-        <section id="tq-ready" className="tq-sec">
-          <div className="tq-list">
-            <Fold head={<b>{t('보내는 순서 {n}', { n: ready.length })}</b>} right={auto === undefined ? '' : auto ? t('자동 보내기 켬') : t('자동 보내기 끔')}>
-              <div className="tq-note muted">{t('팀마다 위에서부터 갑니다. 그때 같은 주제는 3개까지 함께 갑니다. 주제 안의 「시작 전」 번호도 이 순서입니다.')}{auto !== undefined && <> <button type="button" className="tq-link" aria-pressed={auto} title={t('팀이 하던 일을 끝내면 다음 할 일을 순서대로 보냅니다')} onClick={() => void act(async () => { await api('/api/todos/auto', 'PUT', { on: !auto }); await refreshState(); }, auto ? t('이제 저절로 보내지 않습니다') : t('하던 일이 끝나면 저절로 보냅니다'))}>{auto ? t('자동 보내기 끄기') : t('자동 보내기 켜기')}</button></>}</div>
-              <Short xs={ready} n={20} row={orderRow} />
-            </Fold>
-          </div>
-        </section>
+        </div>
       )}
       {loose.length > 0 && <section id="nw-work" className="tq-sec"><h2>{t('할 일 없이 일하는 팀')} <span className="n">{loose.length}</span></h2><div className="nw-rows">{loose.map((m) => <WorkRow key={m.id} tm={m} now={now} />)}</div></section>}
       {nothing && <div className="nw-empty">{filtered ? t('맞는 할 일이 없습니다.') : t('지금 할 일이 없습니다. 총괄에게 지시하면 여기에 모입니다.')}</div>}

@@ -30,8 +30,9 @@ One list that follows everything you asked for until it's done. It replaces the 
 | Section | What's in it |
 |---|---|
 | For you to decide | PM questions, command approvals, team proposals, failures, to-dos that need an answer, and things the Lead or a team **decided on its own** |
-| Progress by topic | What's left, one line per topic with the count at each stage and the total. Click a topic to see its to-dos. Topics waiting for your decision come first, then the ones with the most left. To-dos without a topic are under *Other* at the bottom |
-| Sending order | Items not sent to a team yet, in the order they will go. Folded |
+| Tabs: To do & in progress / Ready to deploy | What is left, split in two. The first has *Not started*, *Being built* and *Checking*; the second only what waits for the production deploy. The chosen tab stays after a refresh, and ←→ switches it |
+| Progress by topic | What's left, one line per topic with the count at each stage and the total. Click a topic to see its to-dos. Topics waiting for your decision come first, then the ones with the most left. To-dos without a topic are under *Other* at the bottom. Topics with nothing in the tab are hidden; the stage counts show only in *To do & in progress* |
+| Sending order | Only in *To do & in progress*. Items not sent to a team yet, in the order they will go. Folded |
 | News | New replies and new PRs |
 | Done | Folded by date. Cancelled items stay, with the reason |
 

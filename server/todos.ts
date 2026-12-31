@@ -534,7 +534,7 @@ export class Todos {
     if (free.length) out.push(`보낼 팀이 안 정해져 저절로 안 가는 할 일: ${free.slice(0, 10).map((t) => `#${t.id} 「${truncate(t.title, 40)}」`).join(' · ')} → todo_update(team_id)로 정하거나 새 팀을 제안한다. 미루려면 hold: true.`);
     // 예전부터 「확인 중」이던 것 가운데 운영 배포만 남은 것을 총괄이 한 번 가르게 한다
     const old = told.left ? [] : this.rows(org, "state = 'check' AND prod_left = 0 AND prod_at IS NULL AND dev_at IS NOT NULL ORDER BY id");
-    if (old.length) out.push(`「확인 중」이고 개발에 반영된 할 일 ${old.length}개: ${old.slice(0, 300).map((t) => `#${t.id}`).join(' ')} → 화면이 「배포만 남음」을 따로 센다. 개발 확인까지 끝나 운영 배포만 남은 것만 todo_update(id, also, prod_left: true)로 한 번에 표시한다. 개발 확인이 남았거나, 운영에 배포할 것이 없거나(문서·정리 등), 모르면 그대로 둔다.`);
+    if (old.length) out.push(`「확인 중」이고 개발에 반영된 할 일 ${old.length}개: ${old.slice(0, 300).map((t) => `#${t.id}`).join(' ')} → 화면이 「배포 대기」을 따로 센다. 개발 확인까지 끝나 운영 배포만 남은 것만 todo_update(id, also, prod_left: true)로 한 번에 표시한다. 개발 확인이 남았거나, 운영에 배포할 것이 없거나(문서·정리 등), 모르면 그대로 둔다.`);
     if (!told.hello) out.push('새 기능 「할 일」이 켜졌다(지시서의 「할 일」 절). 이 조직에서 사용자 지시를 따로 적어 온 장부 파일이 있고 사용자가 옮기기로 했으면, 그 파일을 읽어 지시와 스스로 정한 것만 todo_import 로 옮긴다(먼저 dry_run: true). 장부 파일은 지우지 않는다. 장부가 없으면 할 일은 없다.');
     if (!out.length) return null;
     return {
@@ -550,7 +550,7 @@ export class Todos {
     if (want) rows = rows.filter((r) => (want === 'open' ? OPEN.includes(r.state) || (r.kind === 'self' && !r.ack) : r.state === want));
     if (!rows.length) return '해당하는 할 일이 없다.';
     let n = 0;
-    return rows.slice(0, 120).map((r) => `#${r.id} [${STATE_KO[r.state]}${r.state === 'ready' ? ` ${++n}번째${r.hold ? '·자동 안 함' : ''}` : ''}]${r.urgent ? '[급함]' : ''}${r.kind === 'self' ? `[스스로 정함${r.ack === 1 ? '·확인함' : r.ack === 2 ? '·바꾸라고 함' : '·미확인'}]` : r.kind === 'defect' ? '[결함]' : ''}${r.auto ? '[자동 기록]' : ''} ${r.title}${r.team_name ? ` · 팀 ${r.team_name}(${r.team_id})` : ''}${r.area ? ` · 영역 ${r.area}` : ''}${r.why ? ` · 이유 ${truncate(r.why, 120)}` : ''}${r.steps ? ` · 단계 ${r.steps.done}/${r.steps.total}` : ''}${r.dev_at ? ' · 개발 반영' : ''}${r.prod_left ? ' · 운영 배포만 남음' : ''}${r.prod_at ? ' · 운영 반영' : ''}${r.result ? ` · 결과 ${truncate(r.result, 120)}` : ''}`).join('\n') + (rows.length > 120 ? `\n… 외 ${rows.length - 120}개(q 로 찾는다)` : '');
+    return rows.slice(0, 120).map((r) => `#${r.id} [${STATE_KO[r.state]}${r.state === 'ready' ? ` ${++n}번째${r.hold ? '·자동 안 함' : ''}` : ''}]${r.urgent ? '[급함]' : ''}${r.kind === 'self' ? `[스스로 정함${r.ack === 1 ? '·확인함' : r.ack === 2 ? '·바꾸라고 함' : '·미확인'}]` : r.kind === 'defect' ? '[결함]' : ''}${r.auto ? '[자동 기록]' : ''} ${r.title}${r.team_name ? ` · 팀 ${r.team_name}(${r.team_id})` : ''}${r.area ? ` · 영역 ${r.area}` : ''}${r.why ? ` · 이유 ${truncate(r.why, 120)}` : ''}${r.steps ? ` · 단계 ${r.steps.done}/${r.steps.total}` : ''}${r.dev_at ? ' · 개발 반영' : ''}${r.prod_left ? ' · 배포 대기' : ''}${r.prod_at ? ' · 운영 반영' : ''}${r.result ? ` · 결과 ${truncate(r.result, 120)}` : ''}`).join('\n') + (rows.length > 120 ? `\n… 외 ${rows.length - 120}개(q 로 찾는다)` : '');
   }
 
   /* ---------- 장부 옮기기(그 조직 총괄이 자기 장부로) ---------- */

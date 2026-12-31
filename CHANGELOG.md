@@ -9,6 +9,7 @@ The Mac app (DMG) for each version is published on [Releases](https://github.com
 
 ### Changed
 - **To-dos are grouped by topic.** Below *For you to decide*, each topic gets one line with the count at each stage and the total. Click it to see its to-dos with their current state and a four-step mark. The stages are *Not started · Being built · Checking · Ready to deploy* (before: *To send · Sent/In progress · Checking*). The second line shows the current state or result instead of the old reason for not sending. The Lead decides which items only need a production deploy; until then they stay in *Checking*.
+- **What is left is split into two tabs: *To do & in progress* and *Ready to deploy*.** Items waiting for a deploy no longer mix with work in progress. Each tab shows its count, and your choice stays after a refresh. If search results are only in the other tab, you are told, and a link to a to-do opens the tab it is in.
 - **One place for the sending order.** Drag in *Sending order*, or open a to-do and use ↑↓. *Not started* items inside a topic also show their place in the overall order.
 - **New folders with very many files are shown as one line.** When a new folder holds more than 200 files, *Changed files* lists the folder once with its file count. Team details show up to 500 changed files and the total.
 - **Changed-file entries are no longer added to meaning-based (vector) search.** They are only a path and line counts, yet could make up most of the vectors. Word search still finds them. Existing vectors are not deleted.

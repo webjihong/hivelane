@@ -1,4 +1,4 @@
-/** 「할 일」의 지금 상태: 둘째 줄 · 주제별 묶음과 개수 · 「배포만 남음」은 총괄이 정한 것만 */
+/** 「할 일」의 지금 상태: 둘째 줄 · 주제별 묶음과 개수 · 「배포 대기」는 총괄이 정한 것만 */
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -64,7 +64,7 @@ describe('운영 배포만 남음', () => {
     const w = world();
     const [a, b, c] = ['가', '나', '다'].map((n) => { const id = w.add(n, { state: 'check', result: '운영 배포만 남음' }); w.po.todoUpdate(id, { dev: true }); return id; }) as [number, number, number];
     expect([a, b, c].map((i) => w.view(i).prod_left)).toEqual([false, false, false]);
-    expect(w.po.todoUpdate(a, { prod_left: true, also: [b] })).toContain('운영 배포만 남음');
+    expect(w.po.todoUpdate(a, { prod_left: true, also: [b] })).toContain('배포 대기');
     expect([a, b, c].map((i) => w.view(i).prod_left)).toEqual([true, true, false]);
     w.po.todoUpdate(b, { prod_left: false });
     expect(w.view(b)).toMatchObject({ prod_left: false, state: 'check' });
@@ -135,33 +135,50 @@ it('주제마다 묶어 단계별 개수를 보이고, 정할 것은 위에 따�
   const snap = { teams: [], chat: [], proposals: [], prs: [], projects: [], orgs: [], settings: {}, reads: {}, api: 28, todosByOrg: { [DEFAULT_ORG]: w.td.counts(DEFAULT_ORG) } } as unknown as StateSnapshot;
   mem.set(`hl-topics:${DEFAULT_ORG}`, JSON.stringify(['상품 화면', '주문', '']));
   const html = renderToString(createElement(TodoBody, { snap, focus: [], list: T.normTodos(w.td.list(DEFAULT_ORG)) })).replace(/<!-- -->/g, '');
-  expect(html).toContain('주제별 진행 <span class="n">8</span>');
-  for (const [name, n] of [['시작 전', 2], ['만드는 중', 3], ['확인 중', 2], ['배포만 남음', 1]] as const) expect(html, name).toContain(`${name} <b>${n}</b>`);
-  expect(html).toContain('시작 전 1 · 만드는 중 2 · 확인 중 2 · 배포만 남음 1');
+  expect(html).toMatch(/aria-selected="true"[^>]*>대기·진행 <b>7<\/b>/); expect(html).toMatch(/aria-selected="false"[^>]*>배포 대기 <b>1<\/b>/);
+  for (const [name, n] of [['시작 전', 2], ['만드는 중', 3], ['확인 중', 2]] as const) expect(html, name).toContain(`${name} <b>${n}</b>`);
+  expect(html).toContain('시작 전 1 · 만드는 중 2 · 확인 중 2<'); expect(html).not.toContain('배포할 것');
   expect(html).toContain('내가 정할 것 <span class="n">1</span>'); expect(html).toContain('파랑'); expect(html).toContain('정할 것 1');
   const at = ['<b>주문</b>', '<b>상품 화면</b>', '<b>그 밖</b>'].map((x) => html.indexOf(x));
   expect(at.every((x) => x > 0) && at[0]! < at[1]! && at[1]! < at[2]!).toBe(true);
   expect(html).toContain('이것은 기다리는 이유');
   expect(html).toMatch(/나중 것[\s\S]*?시작 전<span class="muted"> · 2번째/);
   for (const old of ['하는 중 <', '보낼 것', '운영 배포 대기']) expect(html).not.toContain(old);
+  // 「배포 대기」 탭: 그 주제만 · 막대와 보내는 순서는 없고, 정할 것은 그대로 위에
+  mem.set(`hl-todo-tab:${DEFAULT_ORG}`, 'ship'); mem.set(`hl-topics:${DEFAULT_ORG}:ship`, JSON.stringify(['상품 화면']));
+  const body = (items: unknown) => renderToString(createElement(TodoBody, { snap, focus: [], list: T.normTodos(items) })).replace(/<!-- -->/g, '');
+  const ship = body(w.td.list(DEFAULT_ORG));
+  expect(ship).toMatch(/aria-selected="true"[^>]*>배포 대기 <b>1<\/b>/); expect(ship).toContain('배포할 것'); expect(ship).toContain('파랑');
+  for (const no of ['<b>주문</b>', '<b>그 밖</b>', 'tq-bar', 'tq-key', '보내는 순서', '만드는 것', '정할 것 1']) expect(ship, no).not.toContain(no);
+  expect(body({ items: [{ id: 1, state: 'ready', title: '하나' }] })).toContain('「대기·진행」에 1개 있음');
+  mem.delete(`hl-todo-tab:${DEFAULT_ORG}`);
   // 만드는 중인 할 일이 없는 팀이 다른 일을 하고 있어도 어디엔가 보인다
   const only = renderToString(createElement(TodoBody, { snap: { ...snap, teams: [busy] } as never, focus: [], list: T.normTodos({ items: [{ id: 1, state: 'check', title: '확인', team_id: w.team.id }] }) }));
   expect(only).toContain('할 일 없이 일하는 팀');
   const legend = renderToString(createElement(Legend));
-  for (const a of ['시작 전', '만드는 중', '확인 중', '배포만 남음', '끝남', '취소']) expect(legend).toContain(`<b>${a}</b>`);
+  for (const a of ['시작 전', '만드는 중', '확인 중', '배포 대기', '끝남', '취소']) expect(legend).toContain(`<b>${a}</b>`);
 });
 
 describe('주제별 묶음', () => {
-  it('단계 합 = 주제 합 = 남은 일 전체, 정할 것·끝난 것은 합계에 넣지 않는다 · 순서와 이름', async () => {
-    const { countsOf, topicsOf, stageOf } = await import('../web/src/topics.ts');
+  it('두 탭의 합 = 남은 일 전체, 주제별 합 = 탭 개수, 정할 것·끝난 것은 합계에 넣지 않는다 · 순서와 이름', async () => {
+    const { countsOf, topicsOf, stageOf, tabOf, TAB_STAGES } = await import('../web/src/topics.ts');
     const states = ['ready', 'sent', 'doing', 'check', 'ask', 'done', 'cancelled'] as const; const areas = ['상품', '상품 화면', ' 주문 ', '', '설정'];
     const xs = Array.from({ length: 700 }, (_, i) => ({ id: i, state: states[(i * i + (i >> 3)) % 7]!, area: areas[(i * 3 + (i >> 4)) % 5]!, prod_left: i % 3 === 0 }) as TodoView).filter((x) => x.state !== 'ask' || x.area === '설정');
     const left = xs.filter((x) => !['ask', 'done', 'cancelled'].includes(x.state)).length;
-    const all = countsOf(xs); const g = topicsOf(xs);
+    const all = countsOf(xs); const g = topicsOf(xs, 'work'); const s = topicsOf(xs, 'ship');
     expect(all.total).toBe(left);
     expect(all.ready + all.make + all.check + all.ship).toBe(left);
-    for (const k of ['ready', 'make', 'check', 'ship', 'total'] as const) expect(g.reduce((n, t) => n + t.n[k], 0), k).toBe(all[k]);
-    for (const t of g) expect(t.items).toHaveLength(t.n.total);
+    const sum = (x: typeof g) => x.reduce((n, t) => n + t.n.total, 0);
+    expect(sum(g) + sum(s)).toBe(left); expect(sum(g)).toBe(all.ready + all.make + all.check); expect(sum(s)).toBe(all.ship); expect(all.ship).toBeGreaterThan(0);
+    for (const [tab, x] of [['work', g], ['ship', s]] as const) {
+      expect(sum(x)).toBe(xs.filter((i) => tabOf(i) === tab).length);
+      for (const k of ['ready', 'make', 'check', 'ship'] as const) expect(x.reduce((n, t) => n + t.n[k], 0), k).toBe(TAB_STAGES[tab].includes(k) ? all[k] : 0);
+    }
+    expect(s.every((t) => t.asks === 0 && t.n.total > 0)).toBe(true);
+    const by = s.filter((t) => t.key).map((t) => t.n.total); expect(by).toEqual([...by].sort((a, b) => b - a));
+    // 그 탭에 일이 없는 주제는 숨긴다(정할 것만 있어도)
+    expect(topicsOf([{ id: 1, state: 'ask', area: '가' }, { id: 2, state: 'check', prod_left: true, area: '나' }] as TodoView[], 'work')).toEqual([]);
+    for (const t of [...g, ...s]) expect(t.items).toHaveLength(t.n.total);
     expect(g.reduce((n, t) => n + t.asks, 0)).toBe(xs.filter((x) => x.state === 'ask').length);
     expect(g.map((t) => t.key).sort()).toEqual(['', '상품', '상품 화면', '설정', '주문'].sort());
     expect(g[0]!.key).toBe('설정'); expect(g.at(-1)!.key).toBe('');
