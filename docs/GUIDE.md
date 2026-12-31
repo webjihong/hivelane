@@ -29,25 +29,25 @@ One list that follows everything you asked for until it's done. It replaces the 
 
 | Section | What's in it |
 |---|---|
-| For you to look at | PM questions, command approvals, team proposals, failures, to-dos that need an answer, and things the Lead or a team **decided on its own** |
-| In progress | Sent but not in the team's plan yet (Sent), in the team's plan (In progress) |
-| Checking | The team says it's done and something is left to check |
-| Ready to deploy | Checked on dev, with only the production deploy left. Only items the Lead has marked this way; if it isn't known, the item stays in Checking |
-| To send | Not sent to a team yet, with the reason it's waiting |
+| For you to decide | PM questions, command approvals, team proposals, failures, to-dos that need an answer, and things the Lead or a team **decided on its own** |
+| Progress by topic | What's left, one line per topic with the count at each stage and the total. Click a topic to see its to-dos. Topics waiting for your decision come first, then the ones with the most left. To-dos without a topic are under *Other* at the bottom |
+| Sending order | Items not sent to a team yet, in the order they will go. Folded |
 | News | New replies and new PRs |
 | Done | Folded by date. Cancelled items stay, with the reason |
 
-- Click a row to see your original message, how it's handled, the team's steps and the history. Edit title, Mark done and Cancel are there too.
+- There are four stages: **Not started** (not sent yet) → **Being built** (sent to a team or in its hands) → **Checking** (the team says it's done and something is left to check) → **Ready to deploy** (checked on dev, only the production deploy left). Only items the Lead has marked are *Ready to deploy*; if it isn't known, the item stays in *Checking*.
+- To-dos that need your answer aren't in the total; the topic shows them as "N to decide". Opened topics stay open after a refresh.
+- Click a to-do to see your original message, how it's handled, the team's steps and the history. Edit title, Mark done and Cancel are there too.
 - **Decided on its own** lists only visible changes, departures from your instruction, anything touching money or data, and rules that will keep applying. *OK* only marks it as read; work continues either way. What you type in *Change* goes to the Lead as a new instruction.
-- Drag **To send** items to reorder them (on a phone, open the row and use ↑↓), or press *Send now*.
-- **Auto-send**: when a team reports done or is idle, its *To send* items go out in order, up to 3 from the same area at a time. While a team is working, only urgent items are sent. Nothing is sent while the team has an open question, failed its last job, is paused or is waiting for another team, outside operating hours, or while a server restart is scheduled. Turn it off per organization next to *To send* or in Settings › Organizations.
-- The second line shows the **current state**: a deploy or restart in progress, why the team is held up, then the latest result in one line. *To send* and *Needs answer* show why they're waiting. The original reason for not sending right away is in the opened row.
-- Tap **What the marks mean** at the top to see what each round mark stands for (on a phone too).
+- To change the order, open **Sending order** and drag, or open a to-do and use ↑↓. There is one order across all topics; "Not started · #3 in line" inside a topic is that number. *Send now* sends an item right away.
+- **Auto-send**: when a team reports done or is idle, its *Not started* items go out in order, up to 3 from the same area at a time. While a team is working, only urgent items are sent. Nothing is sent while the team has an open question, failed its last job, is paused or is waiting for another team, outside operating hours, or while a server restart is scheduled. Turn it off per organization inside *Sending order* or in Settings › Organizations.
+- The second line shows the **current state**: a deploy or restart in progress, why the team is held up, then the latest result in one line. *Not started* and *Needs answer* show why they're waiting. The original reason for not sending right away is in the opened row.
+- Tap **What the marks mean** at the top to see what each mark stands for (on a phone too).
 - If *Ready to deploy* is wrong, tell the Lead and it will fix it (for example, "#12 still needs checking on dev").
 - **On dev** means the PR was merged or the change reached the dev server. **Live** means a watched production deploy succeeded, so it appears only when the Lead set up a watch for that deploy.
 - If a team leaves a to-do out of its plan, the plan is sent back once. If it's still missing, the Lead is told.
 - Work handed to another organization updates here when that organization replies. Only the result of what you asked for (done, failed or cancelled) comes back; the team's other work is announced by its own Lead.
-- In the Lead chat, the small "1 to-do · In progress" label under your message jumps to that item.
+- In the Lead chat, the small "1 to-do · Being built" label under your message jumps to that item.
 - *Messages not turned into to-dos* at the bottom helps you catch an instruction that was missed.
 - Permanently deleting a chat message also deletes the text of the to-dos that came from it.
 

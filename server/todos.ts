@@ -127,12 +127,13 @@ export class Todos {
   view(org: string, id: number): TodoView | null { const r = this.get(org, id); return r ? this.views([r])[0]! : null; }
 
   list(org: string, o: { q?: string; doneLimit?: number } = {}): TodoList {
-    const order = "CASE state WHEN 'ready' THEN pos ELSE 0 END, coalesce(done_at, updated_at) DESC, id DESC";
+    // 「시작 전」은 보내는 순서(ready())와 똑같이: 순서값이 같으면 번호순
+    const order = "CASE state WHEN 'ready' THEN pos ELSE 0 END, CASE state WHEN 'ready' THEN id ELSE 0 END, coalesce(done_at, updated_at) DESC, id DESC";
     const lim = o.doneLimit ?? 200;
     const q = o.q?.trim();
     const like = `%${(q ?? '').replace(/^#/, '').replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-    const match = q ? "AND (title LIKE ? ESCAPE '\\' OR how LIKE ? ESCAPE '\\' OR why LIKE ? ESCAPE '\\' OR result LIKE ? ESCAPE '\\' OR CAST(id AS TEXT) = ? OR team_id IN (SELECT id FROM teams WHERE name LIKE ? ESCAPE '\\'))" : '';
-    const args = q ? [like, like, like, like, q.replace(/^#/, ''), like] : [];
+    const match = q ? "AND (title LIKE ? ESCAPE '\\' OR area LIKE ? ESCAPE '\\' OR how LIKE ? ESCAPE '\\' OR why LIKE ? ESCAPE '\\' OR result LIKE ? ESCAPE '\\' OR CAST(id AS TEXT) = ? OR team_id IN (SELECT id FROM teams WHERE name LIKE ? ESCAPE '\\'))" : '';
+    const args = q ? [like, like, like, like, like, q.replace(/^#/, ''), like] : [];
     const open = this.rows(org, `state NOT IN ('done','cancelled') ${match} ORDER BY ${order} LIMIT 1000`, ...args);
     // 확인 안 한 「스스로 정한 것」은 끝났어도 늘 보낸다
     const self = q ? [] : this.rows(org, "state = 'done' AND kind = 'self' AND ack = 0 ORDER BY id DESC LIMIT 200");
@@ -533,7 +534,7 @@ export class Todos {
     if (free.length) out.push(`보낼 팀이 안 정해져 저절로 안 가는 할 일: ${free.slice(0, 10).map((t) => `#${t.id} 「${truncate(t.title, 40)}」`).join(' · ')} → todo_update(team_id)로 정하거나 새 팀을 제안한다. 미루려면 hold: true.`);
     // 예전부터 「확인 중」이던 것 가운데 운영 배포만 남은 것을 총괄이 한 번 가르게 한다
     const old = told.left ? [] : this.rows(org, "state = 'check' AND prod_left = 0 AND prod_at IS NULL AND dev_at IS NOT NULL ORDER BY id");
-    if (old.length) out.push(`「확인 중」이고 개발에 반영된 할 일 ${old.length}개: ${old.slice(0, 300).map((t) => `#${t.id}`).join(' ')} → 화면이 「운영 배포 대기」를 따로 묶는다. 개발 확인까지 끝나 운영 배포만 남은 것만 todo_update(id, also, prod_left: true)로 한 번에 표시한다. 개발 확인이 남았거나, 운영에 배포할 것이 없거나(문서·정리 등), 모르면 그대로 둔다.`);
+    if (old.length) out.push(`「확인 중」이고 개발에 반영된 할 일 ${old.length}개: ${old.slice(0, 300).map((t) => `#${t.id}`).join(' ')} → 화면이 「배포만 남음」을 따로 센다. 개발 확인까지 끝나 운영 배포만 남은 것만 todo_update(id, also, prod_left: true)로 한 번에 표시한다. 개발 확인이 남았거나, 운영에 배포할 것이 없거나(문서·정리 등), 모르면 그대로 둔다.`);
     if (!told.hello) out.push('새 기능 「할 일」이 켜졌다(지시서의 「할 일」 절). 이 조직에서 사용자 지시를 따로 적어 온 장부 파일이 있고 사용자가 옮기기로 했으면, 그 파일을 읽어 지시와 스스로 정한 것만 todo_import 로 옮긴다(먼저 dry_run: true). 장부 파일은 지우지 않는다. 장부가 없으면 할 일은 없다.');
     if (!out.length) return null;
     return {

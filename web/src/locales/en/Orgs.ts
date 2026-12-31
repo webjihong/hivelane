@@ -1,7 +1,7 @@
 /** 조직(워크스페이스) — Orgs.tsx · App.tsx · Knowledge.tsx */
 export default {
   '다음 할 일 자동으로 보내기': 'Send the next to-do automatically',
-  '팀이 완료를 보고하거나 쉬면 「보낼 것」을 정한 순서대로 보냅니다(같은 영역끼리 최대 3개) · 끄면 직접 누르거나 총괄이 보낼 때만': 'When a team reports done or is idle, items in To send go out in order (up to 3 from the same area) · Off: only when you or the Lead sends them',
+  '팀이 완료를 보고하거나 쉬면 「시작 전」을 정한 순서대로 보냅니다(같은 영역끼리 최대 3개) · 끄면 직접 누르거나 총괄이 보낼 때만': 'When a team reports done or is idle, items in Not started go out in order (up to 3 from the same area) · Off: only when you or the Lead sends them',
   '조직': 'Organization',
   '옮겼습니다': 'Moved',
   '공통': 'Shared',
