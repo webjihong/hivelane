@@ -31,6 +31,9 @@ export default {
   'VOYAGE_API_KEY 환경 변수가 없습니다': 'VOYAGE_API_KEY environment variable is not set',
   'Voyage 임베딩 실패 {status}': 'Voyage embedding failed {status}',
   '임베딩이 꺼져 있습니다': 'Embedding is turned off',
+  '색인하는 동안 임베딩 모델이 바뀌어 멈췄습니다. 다시 색인해 주세요': 'Stopped because the embedding model changed while indexing. Please reindex.',
+  '임베딩 결과가 올바르지 않습니다': 'The embedding result is not valid',
+  '벡터 크기가 달라졌습니다. 다시 색인해 주세요': 'The vector size has changed. Please reindex.',
   // search/ollama.ts
   'Homebrew 가 없습니다. 먼저 Homebrew 를 설치하세요': 'Homebrew is not installed. Install Homebrew first',
   'brew install 실패(종료 코드 {code}) · logs/ollama-setup.log': 'brew install failed (exit code {code}) · logs/ollama-setup.log',

@@ -13,6 +13,8 @@ export interface Hit { source_type: string; source_id: string; project_id: strin
 /** 벡터 색인 기록(kv vec_meta) */
 interface VecMeta { dim: number; provider?: string; model?: string; lastFullAt?: string; lastFullCount?: number; lastAddAt?: string; lastError?: string | null; lastErrorAt?: string }
 
+type Embedding = ReturnType<Store['getSettings']>['embedding'];
+
 interface IndexedEvent { sourceType: string; sourceId: string; text: string; teamId: string | null; projectId: string | null }
 
 /**
@@ -60,12 +62,29 @@ export class Search {
     throw new Error(st('임베딩이 꺼져 있습니다'));
   }
 
-  private ensureVecTable(dim: number): void {
-    if (this.dim === dim) return;
-    if (this.dim && this.dim !== dim) this.store.db.exec('DROP TABLE IF EXISTS search_vec');
-    this.store.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS search_vec USING vec0(embedding float[${dim}])`);
+  /**
+   * 벡터 한 묶음을 넣는다(있으면 값만 바꾼다). 묶음마다 한 트랜잭션이라 중간에 실패하거나 꺼져도 있던 벡터는 그대로 남는다.
+   * vec0 표는 INSERT OR REPLACE 를 받지 않는다. used: 이 벡터를 만든 설정 — 그사이 모델이 바뀌었으면 섞이지 않게 넣지 않는다.
+   */
+  private putVectors(rowids: (number | undefined)[], vecs: number[][], used: Embedding, reset = false): void {
+    const now = this.store.getSettings().embedding;
+    if (now.model !== used.model || now.provider !== used.provider) throw new Error(st('색인하는 동안 임베딩 모델이 바뀌어 멈췄습니다. 다시 색인해 주세요'));
+    const dim = vecs[0]?.length ?? 0;
+    if (!dim || vecs.length !== rowids.length || vecs.some((v) => v.length !== dim)) throw new Error(st('임베딩 결과가 올바르지 않습니다'));
+    if (this.dim && this.dim !== dim && !reset) throw new Error(st('벡터 크기가 달라졌습니다. 다시 색인해 주세요'));
+    const { db } = this.store;
+    db.transaction(() => {
+      if (reset) db.exec('DROP TABLE IF EXISTS search_vec');
+      if (reset || !this.dim) {
+        db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS search_vec USING vec0(embedding float[${dim}])`);
+        this.patchMeta({ dim, provider: used.provider, model: used.model }); // 새 표에는 이 모델의 벡터만 있다 → 중간에 꺼져도 나머지는 「빠진 것 채우기」가 잇는다
+      }
+      const has = db.prepare('SELECT 1 FROM search_vec_rowids WHERE rowid = ?');
+      const upd = db.prepare('UPDATE search_vec SET embedding = ? WHERE rowid = ?');
+      const ins = db.prepare('INSERT INTO search_vec(embedding, rowid) VALUES (?, ?)');
+      vecs.forEach((v, k) => { const id = rowids[k]; if (id !== undefined) (has.get(id) ? upd : ins).run(new Float32Array(v), BigInt(id)); });
+    })();
     this.dim = dim;
-    this.patchMeta({ dim });
   }
 
   private meta(): VecMeta { return this.store.getKv<VecMeta>('vec_meta', { dim: 0 }); }
@@ -106,10 +125,7 @@ export class Search {
       for (let i = 0; i < rows.length; i += 32) {
         const batch = rows.slice(i, i + 32);
         const vecs = await this.embed(batch.map((r) => r.text.slice(0, 4000)));
-        if (!vecs[0]) continue;
-        this.ensureVecTable(vecs[0].length);
-        const ins = this.store.db.prepare('INSERT OR REPLACE INTO search_vec(rowid, embedding) VALUES (?, ?)');
-        vecs.forEach((v, j) => ins.run(BigInt(batch[j]!.rowid), new Float32Array(v)));
+        this.putVectors(batch.map((r) => r.rowid), vecs, e);
         n += batch.length;
       }
     } catch (err) {
@@ -135,12 +151,11 @@ export class Search {
     try {
       while (this.queue.length && this.enabled()) {
         const batch = this.queue.splice(0, 16);
+        const e = this.store.getSettings().embedding; const m = this.meta();
+        if (this.dim && m.model && (m.model !== e.model || m.provider !== e.provider)) continue; // 예전 모델의 벡터와 섞지 않는다(다시 색인할 때 들어간다)
         const rows = batch.map((b) => this.store.db.prepare('SELECT rowid FROM fts_map WHERE source_type = ? AND source_id = ? ORDER BY rowid DESC LIMIT 1').get(b.sourceType, b.sourceId) as { rowid: number } | undefined);
         const vecs = await this.embed(batch.map((b) => b.text.slice(0, 4000)));
-        if (!vecs[0]) continue;
-        this.ensureVecTable(vecs[0].length);
-        const ins = this.store.db.prepare('INSERT OR REPLACE INTO search_vec(rowid, embedding) VALUES (?, ?)');
-        vecs.forEach((v, i) => { const r = rows[i]; if (r) ins.run(BigInt(r.rowid), new Float32Array(v)); });
+        this.putVectors(rows.map((r) => r?.rowid), vecs, e);
         this.patchMeta({ lastAddAt: new Date().toISOString(), lastError: null });
       }
     } catch (e) {
@@ -156,8 +171,8 @@ export class Search {
     const ids = (await offload(this.store.db).all<{ rowid: number }>(`${TARGETS} ORDER BY rowid`)).map((r) => r.rowid);
     const e = this.store.getSettings().embedding;
     const m = this.meta();
-    // 모델이 바뀌었으면 예전 벡터와 섞이지 않게 비우고 시작(차원이 같아도 뜻 공간이 다르다)
-    if (this.dim && (m.model !== e.model || m.provider !== e.provider)) { this.store.db.exec('DROP TABLE IF EXISTS search_vec'); this.dim = 0; }
+    // 모델이 바뀌었으면 예전 벡터와 섞이지 않게 비우고 시작(차원이 같아도 뜻 공간이 다르다). 새 모델의 첫 묶음이 나온 뒤에 비운다 — 새 모델이 안 되면 예전 것이 남는다
+    let reset = !!this.dim && (m.model !== e.model || m.provider !== e.provider);
     if (this.job) this.job.total = ids.length;
     let n = 0;
     try {
@@ -166,10 +181,9 @@ export class Search {
         const batch = ids.slice(i, i + 32).flatMap((id) => (read.get(id) as { rowid: number; text: string } | undefined) ?? []);
         if (!batch.length) continue;
         const vecs = await this.embed(batch.map((r) => r.text.slice(0, 4000)));
-        if (!vecs[0]) continue;
-        this.ensureVecTable(vecs[0].length);
-        const ins = this.store.db.prepare('INSERT OR REPLACE INTO search_vec(rowid, embedding) VALUES (?, ?)');
-        vecs.forEach((v, j) => ins.run(BigInt(batch[j]!.rowid), new Float32Array(v)));
+        // 이름은 같은데 벡터 크기가 달라진 모델이면 첫 묶음에서 새 표로
+        this.putVectors(batch.map((r) => r.rowid), vecs, e, reset || (n === 0 && !!this.dim && vecs[0]?.length !== this.dim));
+        reset = false;
         n += batch.length;
         if (this.job) this.job.done = n;
       }
@@ -177,6 +191,7 @@ export class Search {
       this.patchMeta({ lastError: err instanceof Error ? err.message : String(err), lastErrorAt: new Date().toISOString() });
       throw err;
     }
+    if (reset) { this.store.db.exec('DROP TABLE IF EXISTS search_vec'); this.dim = 0; this.patchMeta({ dim: 0 }); } // 넣을 기록이 없었다
     this.patchMeta({ provider: e.provider, model: e.model, lastFullAt: new Date().toISOString(), lastFullCount: n, lastError: null });
     if (this.job) this.job = { ...this.job, running: false, done: n };
     return n;

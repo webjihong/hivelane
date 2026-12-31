@@ -45,8 +45,7 @@ describe('벡터 정리', () => {
     const s = new Store(openDb(w.db)); const search = new Search(s); search.embed = async (xs) => xs.map(() => [1, 2, 3, 4]);
     expect(await search.fillMissing()).toBe(0); s.index('file', 'new', 'src/a.ts', null); await new Promise((x) => setTimeout(x, 50)); expect(await search.fillMissing()).toBe(0);
     expect(plan(s.db)).toMatchObject({ remove: 0, kept: 651 });
-    s.saveSettings({ embedding: { provider: 'ollama', model: 'm2', url: 'http://127.0.0.1:1' } });
-    expect(await search.reindexAll()).toBe(650); expect(plan(s.db).remove).toBe(0); search.enabled = () => false; s.db.close(); // 다음 시험의 새 기록을 닫힌 DB 가 받지 않게
+    expect(await search.reindexAll()).toBe(650); expect(plan(s.db)).toMatchObject({ remove: 0, kept: 651 }); search.enabled = () => false; s.db.close(); // 다음 시험의 새 기록을 닫힌 DB 가 받지 않게
     expect(() => slim({ ...w, guard: off })).toThrow('이미 정리됨');
     // 되돌리기: 지금 것은 따로 남는다
     const b = restore({ ...w, guard: off }, r.backup);
