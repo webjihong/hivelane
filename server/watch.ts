@@ -67,6 +67,7 @@ export class Watcher {
     if (!w) return false;
     clearTimeout(this.timers.get(id)); this.timers.delete(id);
     this.patch(id, { status: 'cancelled', finished_at: nowIso(), summary: '사용자가 감시를 취소함' });
+    try { this.onDone?.(id, 'cancelled'); } catch { /* 표시는 덤 */ }
     return true;
   }
   stop(): void { for (const t of this.timers.values()) clearTimeout(t); this.timers.clear(); }

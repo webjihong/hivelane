@@ -10,7 +10,7 @@ import { ago, NeedCards, NewsRows, useNow, WorkRow } from './Now.tsx';
 import { PrRow } from './Prs.tsx';
 import { quoteDomId } from './quotes.ts';
 import { act, api, go, refreshState, toast } from './store.ts';
-import { normTodos, STATE_LABEL, useTodos } from './todos.tsx';
+import { normTodos, nowText, STATE_LABEL, useTodos } from './todos.tsx';
 import { UpdateBanner } from './Update.tsx';
 
 const AT_TEAM = ['doing', 'sent', 'check'];
@@ -19,7 +19,7 @@ const WHO: Record<string, string> = { 사용자: t('나'), 총괄: t('총괄'), 
 const WHAT: Record<string, string> = {
   만듦: t('만듦@할 일'), '자동 기록': t('자동 기록'), '팀에 보냄': t('팀에 보냄'), '추가 지시': t('추가 지시'), 고침: t('고침@할 일'), '내용 고침': t('내용 고침'), '순서 바꿈': t('순서 바꿈'), '지금 보내라고 함': t('지금 보내라고 함'), '바꾸라고 함': t('바꾸라고 함'), 답함: t('답함'),
   확인함: t('확인함'), 합침: t('합침'), '팀 제안 거절': t('팀 제안 거절'), '실패 보고': t('실패 보고'), '팀 완료 보고': t('팀 완료 보고'), '보낼 것으로 되돌림': t('보낼 것으로 되돌림'), '장부에서 옮김': t('장부에서 옮김'), '다른 조직에 전달': t('다른 조직에 전달'), '회신 받음': t('회신 받음'), '실패 회신': t('실패 회신'),
-  '자동으로 보내지 않음': t('자동으로 보내지 않음'), '자동으로 보냄': t('자동으로 보냄'), '팀이 받음': t('팀이 받음'), '계획에 안 넣음': t('팀이 계획에 안 넣음'), '개발 반영': t('개발 반영'), '운영 반영': t('운영 반영'),
+  '자동으로 보내지 않음': t('자동으로 보내지 않음'), '자동으로 보냄': t('자동으로 보냄'), '팀이 받음': t('팀이 받음'), '계획에 안 넣음': t('팀이 계획에 안 넣음'), '지난 결과': t('지난 결과'), '개발 반영': t('개발 반영'), '운영 반영': t('운영 반영'),
   '보낼 것': STATE_LABEL.ready, 보냄: STATE_LABEL.sent, '하는 중': STATE_LABEL.doing, '확인 중': STATE_LABEL.check, '답 필요': STATE_LABEL.ask, 끝남: STATE_LABEL.done, 취소: STATE_LABEL.cancelled,
 };
 
@@ -34,24 +34,36 @@ function toChat(id: number): void {
   setTimeout(look, 60);
 }
 
+type Look = 'sent' | 'doing' | 'check' | 'ship' | 'done' | 'cancelled';
+const LOOK: Record<Look, { cls: string; ch?: string; name: string; what: string }> = {
+  sent: { cls: 'next', name: STATE_LABEL.sent, what: t('팀에 보냈고, 팀이 아직 시작하지 않음') },
+  doing: { cls: 'run', name: STATE_LABEL.doing, what: t('만드는 중. 찬 만큼 진행됨') },
+  check: { cls: 'check', ch: '⋯', name: STATE_LABEL.check, what: t('팀이 끝냈다고 했고, 확인할 것이 남음') },
+  ship: { cls: 'ship', ch: '↑', name: t('운영 배포 대기'), what: t('개발 확인까지 끝나고 운영 배포만 남음') },
+  done: { cls: 'done', ch: '✓', name: STATE_LABEL.done, what: t('모두 끝남@할 일') },
+  cancelled: { cls: 'off', ch: '✕', name: STATE_LABEL.cancelled, what: t('하지 않기로 함') },
+};
+const Dot = ({ k, pct }: { k: Look; pct?: number }) => <span className={`tq-ck ${LOOK[k].cls}`} style={pct === undefined ? undefined : { ['--p' as string]: `${pct}%` }} aria-hidden="true">{LOOK[k].ch}</span>;
 function Check({ x, pct }: { x: TodoView; pct: number }) {
-  if (x.state === 'done') return <span className="tq-ck done" aria-hidden="true">✓</span>;
-  if (x.state === 'cancelled') return <span className="tq-ck off" aria-hidden="true">✕</span>;
-  if (x.state === 'check') return <span className="tq-ck check" aria-hidden="true">⋯</span>;
-  if (x.state === 'doing') return <span className="tq-ck run" style={{ ['--p' as string]: `${pct}%` }} aria-hidden="true" />;
-  return <span className="tq-ck next" aria-hidden="true" />;
+  const k: Look = x.state === 'check' ? (x.prod_left ? 'ship' : 'check') : x.state === 'ready' || x.state === 'ask' ? 'sent' : x.state;
+  return <span role="img" aria-label={LOOK[k].name} title={`${LOOK[k].name} — ${LOOK[k].what}`}><Dot k={k} pct={k === 'doing' ? pct : undefined} /></span>;
+}
+/** 표시가 무엇을 뜻하는지(누르면 펼침 — 휴대폰에서도 보이게) */
+export function Legend() {
+  return (
+    <dl id="tq-legend" className="tq-legend">
+      {(Object.keys(LOOK) as Look[]).map((k) => <div key={k}><dt><Dot k={k} pct={k === 'doing' ? 40 : undefined} /><b>{LOOK[k].name}</b></dt><dd>{LOOK[k].what}</dd></div>)}
+      <div><dt><span className="tq-tag dev">{t('개발@할 일')}</span></dt><dd>{t('PR 이 병합됐거나 개발 서버에 올라감')}</dd></div>
+      <div><dt><span className="tq-tag prod">{t('운영')}</span></dt><dd>{t('운영에 올라감')}</dd></div>
+    </dl>
+  );
 }
 const Marks = ({ x }: { x: TodoView }) => <>{x.urgent && <span className="tq-tag urgent">{t('급함')}</span>}{x.kind === 'defect' && <span className="tq-tag self">{t('결함')}</span>}{x.prod_at ? <span className="tq-tag prod">{t('운영')}</span> : x.dev_at ? <span className="tq-tag dev">{t('개발@할 일')}</span> : null}</>;
 
-/** 그 팀이 지금 무엇을 하나(기다림·멈춤 이유 포함) */
-function teamNote(x: TodoView, tm: TeamView | undefined): string {
-  if (x.state === 'check') return x.why || t('확인 중');
-  if (!tm) return x.how || STATE_LABEL[x.state];
-  if (onWait(tm)) return t('다른 팀 기다림: {what}', { what: waitText(tm) });
-  if (tm.state === 'paused') return tm.paused_reason ?? t('멈춤');
-  if (tm.state === 'queued') return t('대기열');
-  if (x.state === 'sent') return t('보냄');
-  return x.steps?.now ?? tm.busy_note ?? t('진행 중');
+/** 그 팀이 멈춘 이유(기다림·멈춤·대기열)와 하는 일 */
+function teamNow(tm: TeamView | undefined): { held: string | null; busy: string | null } | null {
+  if (!tm) return null;
+  return { held: onWait(tm) ? t('다른 팀 기다림: {what}', { what: waitText(tm) }) : tm.state === 'paused' ? tm.paused_reason ?? t('멈춤') : tm.state === 'queued' ? t('대기열') : null, busy: tm.busy_note ?? null };
 }
 
 /** 적어서 보내는 칸(바꾸기·답하기·제목 고치기) */
@@ -119,10 +131,10 @@ function Fold({ head, right, open0 = false, children }: { head: ReactNode; right
   return <><button type="button" className="tq-fold" aria-expanded={open} onClick={() => setOpen(!open)}>{head}<span className="muted">{right}{open ? ' ▾' : ' ›'}</span></button>{open && children}</>;
 }
 
-export function Todo({ snap, focus }: { snap: StateSnapshot; focus: number[] }) {
+export function Todo(p: { snap: StateSnapshot; focus: number[] }) { return <TodoBody {...p} list={useTodos(p.snap)} />; }
+export function TodoBody({ snap, focus, list }: { snap: StateSnapshot; focus: number[]; list: TodoList | null }) {
   const d = useNow(snap);
   const { now } = d;
-  const list = useTodos(snap);
   const [open, setOpen] = useState<Set<number>>(new Set(focus));
   const [q, setQ] = useState('');
   const [found, setFound] = useState<{ q: string; list: TodoList } | null>(null);
@@ -130,6 +142,7 @@ export function Todo({ snap, focus }: { snap: StateSnapshot; focus: number[] }) 
   const [team, setTeam] = useState('');
   const [write, setWrite] = useState<number | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
+  const [help, setHelp] = useState(false);
   const [far, setFar] = useState<TodoView[]>([]);
   const went = useRef('');
   const fkey = focus.join(',');
@@ -160,13 +173,15 @@ export function Todo({ snap, focus }: { snap: StateSnapshot; focus: number[] }) 
   const filtered = !!q.trim() || who !== 'all' || !!team;
   const asks = items.filter((x) => x.state === 'ask');
   const self = items.filter((x) => x.kind === 'self' && !x.ack && x.state !== 'cancelled' && x.state !== 'ask');
-  const run = AT_TEAM.flatMap((s) => items.filter((x) => x.state === s));
+  const run = ['doing', 'sent'].flatMap((s) => items.filter((x) => x.state === s));
+  const check = items.filter((x) => x.state === 'check' && !x.prod_left);
+  const ship = items.filter((x) => x.state === 'check' && x.prod_left);
   const ready = items.filter((x) => x.state === 'ready');
   const done = items.filter((x) => x.state === 'done' && !(x.kind === 'self' && !x.ack));
   const off = items.filter((x) => x.state === 'cancelled');
   // 맨 위 숫자는 거르거나 찾아도 늘 전체
   const every = list?.items ?? [];
-  const all = { me: every.filter((x) => x.state === 'ask' || (x.kind === 'self' && !x.ack && x.state !== 'cancelled')).length, run: every.filter((x) => AT_TEAM.includes(x.state)).length, ready: every.filter((x) => x.state === 'ready').length };
+  const all = { me: every.filter((x) => x.state === 'ask' || (x.kind === 'self' && !x.ack && x.state !== 'cancelled')).length, run: every.filter((x) => x.state === 'doing' || x.state === 'sent').length, check: every.filter((x) => x.state === 'check' && !x.prod_left).length, ship: every.filter((x) => x.state === 'check' && x.prod_left).length, ready: every.filter((x) => x.state === 'ready').length };
   const total = every.length;
   const teamOf = (x: TodoView) => snap.teams.find((m) => m.id === x.team_id);
   const loose = filtered ? [] : d.working.filter((m) => !run.some((x) => x.team_id === m.id));
@@ -199,7 +214,7 @@ export function Todo({ snap, focus }: { snap: StateSnapshot; focus: number[] }) 
   const src = (x: TodoView) => (x.kind === 'self' ? ` · ${t('스스로 정함')}` : x.auto ? ` · ${t('자동 기록')}` : '');
   const askRow = (x: TodoView) => line(x, { wrap: true, meta: <><span className="tq-tag ask">{t('답 필요')}</span> {[x.team_name, x.why, ago(x.updated_at, now)].filter(Boolean).join(' · ')}</>, right: <span className="tq-acts">{x.options.map((o, i) => <button key={o} type="button" className={`btn${i === 0 ? ' primary' : ''}`} onClick={() => void post(x.id, 'answer', { text: o }, t('답을 보냈습니다'))}>{o}</button>)}<button type="button" className="btn" onClick={() => setWrite(x.id)}>{t('직접 답하기')}</button></span> });
   const selfRow = (x: TodoView) => line(x, { wrap: true, meta: <><span className="tq-tag self">{x.by === '총괄' ? t('총괄이 정함') : t('팀이 정함')}</span> {[x.why, x.team_name].filter(Boolean).join(' · ')}</>, right: <span className="tq-acts"><button type="button" className="btn primary" onClick={() => void act(async () => { await api('/api/todos/ack', 'POST', { ids: [x.id] }); await refreshState(); })}>{t('확인')}</button><button type="button" className="btn" onClick={() => setWrite(x.id)}>{t('바꾸기')}</button></span> });
-  const runRow = (x: TodoView) => { const tm = teamOf(x); const left = x.state === 'doing' ? tm?.progress?.remaining_min : null; return line(x, { lead: <Check x={x} pct={x.steps ? Math.round((x.steps.done / x.steps.total) * 100) : tm?.progress?.pct ?? 30} />, meta: `${[x.team_name, teamNote(x, tm)].filter(Boolean).join(' · ')}${src(x)}`, right: left != null ? <span className="tq-when">{t('약 {n}분 남음', { n: left })}</span> : null }); };
+  const runRow = (x: TodoView) => { const tm = teamOf(x); const left = x.state === 'doing' ? tm?.progress?.remaining_min : null; return line(x, { lead: <Check x={x} pct={x.steps ? Math.round((x.steps.done / x.steps.total) * 100) : tm?.progress?.pct ?? 30} />, meta: `${[nowText(x, teamNow(tm)), x.team_name].filter(Boolean).join(' · ')}${src(x)}`, right: left != null ? <span className="tq-when">{t('약 {n}분 남음', { n: left })}</span> : null }); };
   const readyRow = (x: TodoView, i: number) => line(x, { ready: true, lead: <><span className="tq-grip" title={t('끌어서 순서 바꾸기')} aria-hidden="true">⋮⋮</span><span className="tq-num">{i + 1}</span></>, meta: `${[x.team_name, x.proposal ? t('팀 제안 승인 기다림') : x.why, x.hold ? t('자동으로 안 보냄') : auto && x.team_id && !x.why ? t('하던 일이 끝나면 보냄') : ''].filter(Boolean).join(' · ') || t('총괄이 팀을 정함')}${src(x)}`, right: x.proposal ? <a className="btn" href="#po">{t('승인하러 가기')}</a> : <button type="button" className="btn tq-send" onClick={() => void post(x.id, 'send').then((r) => { if (r) toast(r.to === 'team' ? t('팀에 보냈습니다') : t('총괄에게 보냈습니다'), 'good'); })}><span className="full">{t('지금 보내기')}</span><span className="brief">{t('보내기')}</span></button> });
   const doneRow = (x: TodoView) => line(x, { lead: <Check x={x} pct={100} />, meta: `${[x.team_name, x.state === 'cancelled' ? x.why : x.result].filter(Boolean).join(' · ')}${src(x)}`, right: <span className="tq-when">{ago(x.done_at, now)}</span> });
 
@@ -216,10 +231,12 @@ export function Todo({ snap, focus }: { snap: StateSnapshot; focus: number[] }) 
       <header className="tq-h">
         <h1>{t('할 일')}</h1>
         <span className="tq-sum">
-          <button type="button" onClick={() => see('nw-need')}>{t('볼 것')} <b>{mine + all.me}</b></button><button type="button" onClick={() => see('nw-work')}>{t('하는 중')} <b>{all.run}</b></button><button type="button" onClick={() => see('tq-ready')}>{t('보낼 것')} <b>{all.ready}</b></button>
+          <button type="button" onClick={() => see('nw-need')}>{t('볼 것')} <b>{mine + all.me}</b></button><button type="button" onClick={() => see('nw-work')}>{t('하는 중')} <b>{all.run}</b></button>{all.check > 0 && <button type="button" onClick={() => see('tq-check')}>{t('확인 중')} <b>{all.check}</b></button>}{all.ship > 0 && <button type="button" onClick={() => see('tq-ship')}>{t('운영 배포 대기')} <b>{all.ship}</b></button>}<button type="button" onClick={() => see('tq-ready')}>{t('보낼 것')} <b>{all.ready}</b></button>
           <button type="button" onClick={() => see('nw-work')}>{t('일하는 팀')} <b>{running}</b></button><button type="button" onClick={() => go('prs')}>{t('열린 PR')} <b>{d.openPrs.length}</b></button>{d.news > 0 && <button type="button" onClick={() => see('nw-news')}>{t('새 소식')} <b>{d.news}</b></button>}
         </span>
+        {total > 0 && <button type="button" className="tq-link tq-help" aria-expanded={help} aria-controls="tq-legend" onClick={() => setHelp(!help)}>{t('표시 뜻')} {help ? '▾' : '›'}</button>}
       </header>
+      {help && <Legend />}
       <UpdateBanner snap={snap} />
       {(big || filtered) && (
         <div className="tq-tools">
@@ -245,6 +262,12 @@ export function Todo({ snap, focus }: { snap: StateSnapshot; focus: number[] }) 
           {loose.length > 0 && <><h3 className="tq-sub">{t('할 일 없이 일하는 팀')}</h3><div className="nw-rows">{loose.map((m) => <WorkRow key={m.id} tm={m} now={now} />)}</div></>}
         </section>
       )}
+      {([['tq-check', t('확인 중'), check, null], ['tq-ship', t('운영 배포 대기'), ship, t('개발은 끝났고 운영 배포만 남았습니다')]] as const).map(([id, name, xs, note]) => xs.length > 0 && (
+        <section key={id} id={id} className="tq-sec">
+          <h2><span className="nm">{name}</span> <span className="n">{xs.length}</span>{note && <span className="tq-why">{note}</span>}</h2>
+          <div className="tq-list"><Short xs={xs} n={big && !filtered && !has(xs) ? 5 : 200} row={runRow} /></div>
+        </section>
+      ))}
       {ready.length > 0 && (
         <section id="tq-ready" className="tq-sec">
           <h2>{t('보낼 것')} <span className="n">{ready.length}</span>{auto !== undefined && <button type="button" className="tq-link r" aria-pressed={auto} title={t('팀이 하던 일을 끝내면 다음 할 일을 순서대로 보냅니다')} onClick={() => void act(async () => { await api('/api/todos/auto', 'PUT', { on: !auto }); await refreshState(); }, auto ? t('이제 저절로 보내지 않습니다') : t('하던 일이 끝나면 저절로 보냅니다'))}>{auto ? t('자동 보내기 켬') : t('자동 보내기 끔')}</button>}</h2>

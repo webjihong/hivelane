@@ -113,7 +113,7 @@ export type TodoAddItem = Omit<TodoInput, 'at' | 'ext_key' | 'auto' | 'evidence'
 /** 총괄이 고치는 것. 끝냄에는 근거가 필요하다(팀 보고·병합된 PR·감시 성공은 서버가 확인, 사용자 확인은 quote 로) */
 export interface TodoEdit {
   title?: string; how?: string; why?: string; state?: TodoState; team_id?: string | null; result?: string; area?: string; urgent?: boolean; hold?: boolean; brief?: string; basis?: TodoBasis; kind?: TodoKind; options?: string[];
-  messages?: number[]; pr?: string; watch?: string; dev?: boolean; prod?: boolean; quote?: string; merge_into?: number; request?: number;
+  messages?: number[]; pr?: string; watch?: string; dev?: boolean; prod?: boolean; quote?: string; merge_into?: number; request?: number; prod_left?: boolean; also?: number[];
 }
 
 export class PoAgent {
@@ -1275,6 +1275,16 @@ ${chat}
         const t = this.todos.get(org, id);
         if (!t) return `할 일 #${id} 이(가) 없다.`;
         if (p.team_id && !this.own(p.team_id)) return store.getTeam(p.team_id) ? OTHER : '없는 팀이다.';
+        if (p.also?.length) {
+          if (p.prod_left === undefined || Object.keys(p).some((k) => !['also', 'prod_left'].includes(k) && p[k as keyof TodoEdit] !== undefined)) return '고치지 않았다: also 는 prod_left 만 여러 개에 함께 정할 때 쓴다.';
+          return [...new Set([id, ...p.also])].map((i) => this.tools().todoUpdate(i, { prod_left: p.prod_left })).join('\n');
+        }
+        if (p.prod_left) {
+          const state = p.state ?? t.state;
+          if (!['sent', 'doing', 'check'].includes(state)) return `고치지 않았다: #${id} 은(는) 「${STATE_KO[state]}」 이다. prod_left 는 개발 확인까지 끝나 「확인 중」인 것에만 쓴다.`;
+          if (p.prod || (t.prod_at && p.prod !== false)) return `고치지 않았다: #${id} 은(는) 이미 운영에 반영됐다.`;
+          p = { ...p, state: 'check' };
+        }
         if (p.request !== undefined) {
           const r = this.requestOf(p.request, t.kind, t.title);
           if ('error' in r) return `고치지 않았다: ${r.error}`;
@@ -1304,9 +1314,11 @@ ${chat}
           // 총괄이 직접 「확인 중」으로 두면 결과를 전해도 저절로 끝나지 않는다
           evidence: p.state === 'check' ? null : p.state ? ev : undefined,
           options: p.options ? JSON.stringify(p.options.slice(0, 5)) : undefined, urgent: p.urgent === undefined ? undefined : p.urgent ? 1 : 0, hold: p.hold === undefined ? undefined : p.hold ? 1 : 0,
-          auto: 0, dev_at: p.dev === undefined ? undefined : p.dev ? t.dev_at ?? at : null, prod_at: p.prod === undefined ? undefined : p.prod ? t.prod_at ?? at : null,
+          auto: 0, dev_at: p.dev === undefined ? undefined : p.dev ? t.dev_at ?? at : null, prod_at: p.prod === undefined ? undefined : p.prod ? t.prod_at ?? at : null, 
+          // 다시 「확인 중」으로 두거나 개발 반영을 풀면 배포만 남은 것이 아니다(남았으면 prod_left 를 함께 준다)
+          prod_left: p.prod_left !== undefined ? (p.prod_left ? 1 : 0) : p.state === 'check' || p.dev === false ? 0 : undefined,
         }, '총괄', p.state && p.state !== t.state ? undefined : '고침', p.why ?? p.result ?? '');
-        return `#${id} [${STATE_KO[next.state]}] ${next.title}`;
+        return `#${id} [${STATE_KO[next.state]}${next.prod_left ? ' · 운영 배포만 남음' : ''}] ${next.title}`;
       },
       todoList: (o) => this.todos.text(org, o),
       todoOrder: (ids) => { const n = this.todos.order(org, ids, '총괄'); return n ? `「보낼 것」 순서를 바꿨다.\n${this.todos.text(org, { state: 'ready' })}` : '바꿀 「보낼 것」이 없다.'; },
@@ -1485,8 +1497,9 @@ function poMcpServer(impl: PoTools, opts: { split?: boolean } = {}) {
     }, async (a) => text(impl.todoAdd(a.items))),
     T('todo_update', '할 일을 고친다. 끝냄(done)은 근거가 있어야 한다: 팀 완료 보고·병합된 PR(pr)·감시 성공(watch)은 서버가 확인하고, 사용자 확인은 quote 로 넣는다. 팀 결과를 사용자에게 전하면 저절로 끝남이 되니, 개발 서버 확인 등이 남았으면 같은 턴에 state: "check" 로 둔다', {
       id: z.number().int().positive(), title: z.string().min(2).max(200).optional(), state: z.enum(['ready', 'ask', 'check', 'done', 'cancelled']).optional(), why: z.string().max(500).optional(), how: z.string().max(500).optional(),
-      result: z.string().max(1000).optional(), team_id: z.string().nullable().optional(), area: z.string().max(80).optional(), brief: z.string().max(20000).optional(), kind: todoKind.optional(), basis: todoBasis.optional(), options: z.array(z.string().max(80)).max(5).optional(),
+      result: z.string().max(1000).optional().describe('지금 상태·결과 한 줄. 보냈거나 확인 중인 할 일의 둘째 줄에 그대로 보이니 짧게 쓰고, 상태가 바뀌면 고친다'), team_id: z.string().nullable().optional(), area: z.string().max(80).optional(), brief: z.string().max(20000).optional(), kind: todoKind.optional(), basis: todoBasis.optional(), options: z.array(z.string().max(80)).max(5).optional(),
       urgent: z.boolean().optional(), hold: z.boolean().optional().describe('true = 자동으로 보내지 않음'), messages: z.array(z.number().int()).max(20).optional().describe('출처 메시지 더하기'), pr: z.string().url().max(300).optional().describe('이어진 PR 주소'), watch: z.string().optional().describe('이어진 감시 id'),
+      prod_left: z.boolean().optional().describe('true = 개발 서버 확인까지 끝나 운영 배포만 남음(「확인 중」이 되고 화면에서 「운영 배포 대기」로 따로 묶인다). 개발 확인이 남았거나, 운영에 배포할 것이 없거나(문서·정리 등), 모르면 쓰지 않는다. 잘못 정했으면 false. state: "check" 를 다시 주면 풀리니 그대로 두려면 함께 준다'), also: z.array(z.number().int().positive()).max(300).optional().describe('prod_left 를 함께 정할 다른 번호들'),
       dev: z.boolean().optional().describe('개발 서버에 반영됨'), prod: z.boolean().optional().describe('운영에 반영됨'), quote: z.string().max(500).optional(), merge_into: z.number().int().optional().describe('같은 일이면 이 번호에 합친다'), request: todoReq,
     }, async (a) => { const { id, ...p } = a; return text(impl.todoUpdate(id, p)); }),
     T('todo_list', '할 일 목록. 기본은 안 끝난 것 전부(보낼 것은 순서대로)와 사용자가 아직 확인 안 한 「스스로 정한 것」. 「지금 뭐 남았어?」에는 먼저 이것', {
@@ -1522,7 +1535,7 @@ function poMcpServer(impl: PoTools, opts: { split?: boolean } = {}) {
     T('watch', 'CI·배포를 엔진이 대신 지켜보게 등록한다. 끝나면 「감시 끝」 사건으로 결과 요약(성공·실패·실패 잡/단계·로그 끝부분)이 온다. 등록 뒤 직접 기다리거나 폴링하지 말고 턴을 끝낸다 → 그동안 사용자 지시를 바로 받는다. kind: gh_run(repo·run_id) · gh_pr(repo·pr 검사) · ecs(cluster·service·region·profile 서비스 안정)', {
       kind: z.enum(['gh_run', 'gh_pr', 'ecs']), label: z.string().max(120), repo: z.string().optional(), run_id: z.string().optional(), pr: z.string().optional(),
       cluster: z.string().optional(), service: z.string().optional(), region: z.string().optional(), profile: z.string().optional(), timeout_min: z.number().int().min(1).max(720).optional(),
-      todo_ids: z.array(z.number().int()).max(20).optional().describe('이 배포에 들어간 할 일 번호'), env: z.enum(['dev', 'prod']).optional().describe('배포 감시면 어디에 반영되나 — 성공하면 그 할 일에 개발·운영 표시가 붙는다(검사만 하는 CI 면 비움)'),
+      todo_ids: z.array(z.number().int()).max(100).optional().describe('이 배포에 들어간 할 일 번호'), env: z.enum(['dev', 'prod']).optional().describe('배포 감시면 어디에 반영되나 — 성공하면 그 할 일에 개발·운영 표시가 붙는다(검사만 하는 CI 면 비움)'),
     }, async (a) => text(impl.watch(a))),
     T('watch_cancel', '등록한 감시를 취소한다', { id: z.string() }, async (a) => text(impl.watchCancel(a.id))),
   ];

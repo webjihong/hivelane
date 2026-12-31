@@ -759,4 +759,12 @@ CREATE INDEX idx_todo_log_todo ON todo_log(todo_id, id);
 ALTER TABLE checklist ADD COLUMN todo_ids TEXT;
 `,
   },
+  {
+    // 개발 확인까지 끝나 운영 배포만 남은 할 일(총괄이 정한다 · dev_at 만으로는 알 수 없다)
+    id: 24,
+    name: 'todo_prod_left',
+    sql: `
+ALTER TABLE todos ADD COLUMN prod_left INTEGER NOT NULL DEFAULT 0;
+`,
+  },
 ];

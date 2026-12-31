@@ -30,5 +30,6 @@
  * 25 = 배운 것 수를 조직마다(StateSnapshot.knowledge · 전체 합 knowledgeCount 없앰)
  * 26 = 할 일(StateSnapshot.todosByOrg · GET /api/todos)
  * 27 = 큰 일(대폭 수정·새 기능)은 1인 + 끝에 독립 검토 1회(제안 카드 표시 · 데이터 모양은 그대로)
+ * 28 = 할 일의 지금 상태(TodoView.prod_left · now)
  */
-export const API_VERSION = 27;
+export const API_VERSION = 28;

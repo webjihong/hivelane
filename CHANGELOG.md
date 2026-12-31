@@ -7,6 +7,9 @@ The Mac app (DMG) for each version is published on [Releases](https://github.com
 
 ## Unreleased
 
+### Changed
+- **To-dos show where things stand now.** The second line of sent and checking items shows the current state or result instead of the old reason for not sending. *Checking* and *Ready to deploy* are now separate from *In progress*, with their own counts at the top. Tap *What the marks mean* to see what each round mark stands for. The Lead decides which items only need a production deploy; until then they stay in *Checking*.
+
 ### Fixed
 - **Only the results you asked another organization for come back.** Once a team took on a request, all its later reports also went to the requesting organization, and its own lead stayed silent about them. Replies now follow the to-do number, not the team: the report that finishes the requested to-do is sent back once, and everything else is announced by the team's own lead. If one report covers both, both sides hear about it. Links left by older versions are cleaned up on first start.
 

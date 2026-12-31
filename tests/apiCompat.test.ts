@@ -33,7 +33,7 @@ describe('새 화면 × 옛 서버 데이터', () => {
     expect(renderToString(createElement(N.Now, { snap: snap({}), focus: [] }))).not.toContain('tq-h');
     for (const todosByOrg of [undefined, null, {}, { x: null }]) expect(renderToString(createElement(N.Now, { snap: snap({ api: 26, todosByOrg }), focus: [3] }))).toContain('tq-h');
     for (const v of [...WEIRD, { items: 'x' }, { items: [null, 1, { id: 'a' }, { id: 1, state: '없는 상태' }], unmade: 5 }]) expect(T.normTodos(v).items).toEqual([]);
-    expect(T.normTodos({ items: [{ id: 1, state: 'ready' }] }).items[0]).toMatchObject({ title: '', options: [], prs: [], chat_ids: [], steps: null });
+    expect(T.normTodos({ items: [{ id: 1, state: 'ready' }] }).items[0]).toMatchObject({ title: '', options: [], prs: [], chat_ids: [], steps: null, result: '', prod_left: false, now: null }); // 27 까지는 result 말고 지금 상태가 없었다
     expect(renderToString(createElement(T.TodoMark, { id: 1 }))).toBe('');
   });
   it('「생각 중」 카드: 옛 서버 모양(steps 없음·recent)·엉뚱한 값에도 던지지 않는다', () => {

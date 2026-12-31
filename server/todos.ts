@@ -14,7 +14,7 @@ import { nowIso, parseJson, truncate } from './util.ts';
 export interface TodoRow {
   id: number; org_id: string; kind: TodoKind; basis: TodoBasis | null; title: string; how: string; why: string; brief: string; area: string; options: string | null;
   team_id: string | null; state: TodoState; pos: number; urgent: number; hold: number; auto: number; result: string; evidence: string | null; ack: number;
-  dev_at: string | null; prod_at: string | null; by: string; gone: number; ext_key: string | null; asked: number;
+  dev_at: string | null; prod_at: string | null; prod_left: number; by: string; gone: number; ext_key: string | null; asked: number;
   created_at: string; updated_at: string; sent_at: string | null; started_at: string | null; done_at: string | null;
 }
 /** chat·msg = 출처(총괄 대화·팀 채널) · sent = 팀에 보낸 메시지 · report = 팀 보고 · pr · watch · proposal · xorg */
@@ -29,7 +29,7 @@ export interface TodoArg { ids?: number[]; add?: { title: string; why?: string; 
 export interface OrgRequest { from: string; from_name: string; asked: string; at: string; todo?: number[]; req?: number }
 /** 할 일에 붙은 요청 표시. own = 이 조직이 원래 하려던 일이기도 함 · replied = 결과를 회신한 시각 */
 export type OrgOrigin = OrgRequest & { own?: boolean; replied?: string };
-type Patch = Partial<Pick<TodoRow, 'kind' | 'basis' | 'title' | 'how' | 'why' | 'brief' | 'area' | 'options' | 'team_id' | 'state' | 'pos' | 'urgent' | 'hold' | 'auto' | 'result' | 'evidence' | 'ack' | 'dev_at' | 'prod_at' | 'asked' | 'sent_at' | 'started_at' | 'done_at'>>;
+type Patch = Partial<Pick<TodoRow, 'kind' | 'basis' | 'title' | 'how' | 'why' | 'brief' | 'area' | 'options' | 'team_id' | 'state' | 'pos' | 'urgent' | 'hold' | 'auto' | 'result' | 'evidence' | 'ack' | 'dev_at' | 'prod_at' | 'prod_left' | 'asked' | 'sent_at' | 'started_at' | 'done_at'>>;
 
 export const TODO_GONE = '(삭제된 지시)';
 export const STATE_KO: Record<TodoState, string> = { ready: '보낼 것', sent: '보냄', doing: '하는 중', check: '확인 중', ask: '답 필요', done: '끝남', cancelled: '취소' };
@@ -90,6 +90,12 @@ export class Todos {
     return all.map((x, i) => ({ text: x.text, done: !!x.done, now: i === now, mine: parseJson<number[]>(x.todo_ids, []).includes(t.id) })).filter((x) => x.mine).map(({ mine: _m, ...x }) => x);
   }
 
+  /** 결과가 마지막으로 보낸 뒤에 적힌 것이 아니다(1.10.0 까지는 다시 보내도 지난 결과를 비우지 않았다) */
+  private oldResult(id: number): boolean {
+    const last = (what: string) => (this.db.prepare(`SELECT max(id) n FROM todo_log WHERE todo_id = ? AND what IN (${what})`).get(id) as { n: number | null }).n ?? 0;
+    return last("'팀에 보냄', '다른 조직에 전달'") > last("'고침', '팀 완료 보고', '회신 받음'");
+  }
+
   private views(rows: TodoRow[]): TodoView[] {
     if (!rows.length) return [];
     const by = new Map<number, { kind: LinkKind; ref: string; note: string }[]>();
@@ -99,12 +105,18 @@ export class Todos {
     }
     const names = new Map<string, string | null>();
     const name = (id: string | null) => { if (!id) return null; if (!names.has(id)) names.set(id, this.store.getTeam(id)?.name ?? null); return names.get(id)!; };
+    // 취소됐거나 사라진 감시는 「배포 중」으로 보지 않는다
+    const live = new Set(this.store.getKv<{ id: string; status: string }[]>('watches', []).filter((w) => w.status === 'running').map((w) => w.id));
     return rows.map((r) => {
       const ls = by.get(r.id) ?? [];
       const steps = this.stepsOf(r);
+      const watching = (env: string) => ['sent', 'doing', 'check'].includes(r.state) && ls.some((l) => l.kind === 'watch' && live.has(l.ref) && l.note === `running|${env}`);
       return {
         id: r.id, kind: r.kind, basis: r.basis, title: r.title, how: r.how, why: r.why, area: r.area, options: parseJson<string[]>(r.options, []), team_id: r.team_id, team_name: name(r.team_id), state: r.state, urgent: !!r.urgent,
-        hold: !!r.hold, auto: !!r.auto, result: r.result, ack: r.ack, dev_at: r.dev_at, prod_at: r.prod_at, by: r.by, gone: !!r.gone, created_at: r.created_at, updated_at: r.updated_at, sent_at: r.sent_at, done_at: r.done_at,
+        hold: !!r.hold, auto: !!r.auto, result: r.result, ack: r.ack, dev_at: r.dev_at, prod_at: r.prod_at, prod_left: r.state === 'check' && !!r.prod_left, by: r.by,
+        old_result: ['sent', 'doing'].includes(r.state) && !!r.result && this.oldResult(r.id),
+        now: r.state === 'check' && r.evidence === 'restart' ? 'restart' : watching('prod') ? 'prod_deploy' : watching('dev') ? 'dev_deploy' : null,
+        gone: !!r.gone, created_at: r.created_at, updated_at: r.updated_at, sent_at: r.sent_at, done_at: r.done_at,
         chat_ids: ls.filter((l) => l.kind === 'chat').map((l) => Number(l.ref)),
         prs: ls.filter((l) => l.kind === 'pr').map((l) => { const p = this.prs().find((x) => x.url === l.ref); return { url: l.ref, label: `#${l.ref.split('/').pop()}`, state: p?.state ?? l.note }; }),
         proposal: r.state === 'ready' && ls.some((l) => l.kind === 'proposal' && this.store.getProposal(l.ref)?.status === 'pending'),
@@ -202,6 +214,10 @@ export class Todos {
     }
     // 취소했다고 알린 요청을 되살리면 결과를 다시 회신한다
     if (t.state === 'cancelled' && p.state && p.state !== 'cancelled') { const o = this.originOf(t.id); if (o?.replied) this.fromOrg(t.id, o, { own: o.own }); }
+    // 「운영 배포만 남음」은 확인 중일 때만 뜻이 있다
+    if (t.prod_left && p.prod_left === undefined && ((p.state && p.state !== 'check') || p.prod_at)) v.prod_left = 0;
+    // 다시 맡기면 지난 결과는 지금 상태가 아니다(기록에는 남긴다)
+    if (p.state === 'sent' && !['sent', 'doing'].includes(t.state) && t.result && p.result === undefined) { v.result = ''; this.log(t.id, by, '지난 결과', t.result); }
     const keys = Object.keys(v).filter((k) => v[k] !== undefined);
     if (keys.length) this.db.prepare(`UPDATE todos SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => v[k]), nowIso(), t.id);
     if (what || (p.state && p.state !== t.state)) this.log(t.id, by, what ?? STATE_KO[p.state!], note);
@@ -474,6 +490,8 @@ export class Todos {
       this.db.prepare('DELETE FROM todo_links WHERE todo_id = ?').run(from.id);
       if (!['sent', 'doing', 'check'].includes(to.state) && ['sent', 'doing', 'check'].includes(from.state)) this.set(to, { state: from.state, team_id: from.team_id, evidence: from.evidence, sent_at: from.sent_at }, by, '합침', `#${from.id}`);
       else this.log(to.id, by, '합침', `#${from.id}`);
+      // 아직 만드는 일을 합쳤으면 「운영 배포만 남음」이 아니다
+      if (to.prod_left && !from.prod_left && !['done', 'cancelled'].includes(from.state)) this.set(to, { prod_left: 0 }, by);
       if (keep) this.fromOrg(to.id, keep, { own: keep.own || !a || !b });
       this.set(from, { state: 'cancelled', why: `#${to.id} 에 합침`, auto: 0 }, by, '취소', `#${to.id} 에 합침`);
     })();
@@ -501,7 +519,7 @@ export class Todos {
   /* ---------- 총괄에게 알리는 줄(턴을 새로 만들지 않고 다음 턴에 붙는다) ---------- */
   poNote(org: string): { text: string; commit: () => void } | null {
     const key = `todos:told:${org}`;
-    const told = this.store.getKv<{ msg: number; log: number; hello?: boolean; free?: number }>(key, { msg: 0, log: 0 });
+    const told = this.store.getKv<{ msg: number; log: number; hello?: boolean; free?: number; left?: boolean }>(key, { msg: 0, log: 0 });
     const out: string[] = [];
     const fresh = this.unmade(org, 200).items.filter((m) => m.id > told.msg).reverse();
     if (fresh.length) out.push(`할 일로 안 만든 사용자 메시지 ${fresh.length}개: ${fresh.slice(-8).map((m) => `메시지 ${m.id} 「${truncate(titleOf(m.body), 50)}」`).join(' · ')} → 지시였으면 todo_add(messages 에 번호)로 만든다. 질문·잡담이면 그대로 둔다.`);
@@ -513,11 +531,14 @@ export class Todos {
     if (autoSent.length) out.push(`서버가 하던 일을 끝낸 팀에 보낸 것(다시 보내지 마라): ${autoSent.slice(-10).map((a) => `#${a.todo_id} 「${truncate(a.title, 40)}」 → ${a.note}`).join(' · ')}`);
     const free = this.ready(org).filter((t) => !t.team_id && !t.hold && t.id > (told.free ?? 0) && !this.proposed(t));
     if (free.length) out.push(`보낼 팀이 안 정해져 저절로 안 가는 할 일: ${free.slice(0, 10).map((t) => `#${t.id} 「${truncate(t.title, 40)}」`).join(' · ')} → todo_update(team_id)로 정하거나 새 팀을 제안한다. 미루려면 hold: true.`);
+    // 예전부터 「확인 중」이던 것 가운데 운영 배포만 남은 것을 총괄이 한 번 가르게 한다
+    const old = told.left ? [] : this.rows(org, "state = 'check' AND prod_left = 0 AND prod_at IS NULL AND dev_at IS NOT NULL ORDER BY id");
+    if (old.length) out.push(`「확인 중」이고 개발에 반영된 할 일 ${old.length}개: ${old.slice(0, 300).map((t) => `#${t.id}`).join(' ')} → 화면이 「운영 배포 대기」를 따로 묶는다. 개발 확인까지 끝나 운영 배포만 남은 것만 todo_update(id, also, prod_left: true)로 한 번에 표시한다. 개발 확인이 남았거나, 운영에 배포할 것이 없거나(문서·정리 등), 모르면 그대로 둔다.`);
     if (!told.hello) out.push('새 기능 「할 일」이 켜졌다(지시서의 「할 일」 절). 이 조직에서 사용자 지시를 따로 적어 온 장부 파일이 있고 사용자가 옮기기로 했으면, 그 파일을 읽어 지시와 스스로 정한 것만 todo_import 로 옮긴다(먼저 dry_run: true). 장부 파일은 지우지 않는다. 장부가 없으면 할 일은 없다.');
     if (!out.length) return null;
     return {
       text: `[할 일]\n${out.map((x) => `- ${x}`).join('\n')}`,
-      commit: () => this.store.setKv(key, { msg: Math.max(told.msg, ...fresh.map((m) => m.id)), log: Math.max(told.log, ...acts.map((a) => a.id), ...autoSent.map((a) => a.id)), free: Math.max(told.free ?? 0, ...free.map((t) => t.id)), hello: true }),
+      commit: () => this.store.setKv(key, { msg: Math.max(told.msg, ...fresh.map((m) => m.id)), log: Math.max(told.log, ...acts.map((a) => a.id), ...autoSent.map((a) => a.id)), free: Math.max(told.free ?? 0, ...free.map((t) => t.id)), hello: true, left: told.left || old.length > 0 }),
     };
   }
   /** 총괄 도구 todo_list 글 */
@@ -528,7 +549,7 @@ export class Todos {
     if (want) rows = rows.filter((r) => (want === 'open' ? OPEN.includes(r.state) || (r.kind === 'self' && !r.ack) : r.state === want));
     if (!rows.length) return '해당하는 할 일이 없다.';
     let n = 0;
-    return rows.slice(0, 120).map((r) => `#${r.id} [${STATE_KO[r.state]}${r.state === 'ready' ? ` ${++n}번째${r.hold ? '·자동 안 함' : ''}` : ''}]${r.urgent ? '[급함]' : ''}${r.kind === 'self' ? `[스스로 정함${r.ack === 1 ? '·확인함' : r.ack === 2 ? '·바꾸라고 함' : '·미확인'}]` : r.kind === 'defect' ? '[결함]' : ''}${r.auto ? '[자동 기록]' : ''} ${r.title}${r.team_name ? ` · 팀 ${r.team_name}(${r.team_id})` : ''}${r.area ? ` · 영역 ${r.area}` : ''}${r.why ? ` · 이유 ${truncate(r.why, 120)}` : ''}${r.steps ? ` · 단계 ${r.steps.done}/${r.steps.total}` : ''}${r.dev_at ? ' · 개발 반영' : ''}${r.prod_at ? ' · 운영 반영' : ''}${r.result ? ` · 결과 ${truncate(r.result, 120)}` : ''}`).join('\n') + (rows.length > 120 ? `\n… 외 ${rows.length - 120}개(q 로 찾는다)` : '');
+    return rows.slice(0, 120).map((r) => `#${r.id} [${STATE_KO[r.state]}${r.state === 'ready' ? ` ${++n}번째${r.hold ? '·자동 안 함' : ''}` : ''}]${r.urgent ? '[급함]' : ''}${r.kind === 'self' ? `[스스로 정함${r.ack === 1 ? '·확인함' : r.ack === 2 ? '·바꾸라고 함' : '·미확인'}]` : r.kind === 'defect' ? '[결함]' : ''}${r.auto ? '[자동 기록]' : ''} ${r.title}${r.team_name ? ` · 팀 ${r.team_name}(${r.team_id})` : ''}${r.area ? ` · 영역 ${r.area}` : ''}${r.why ? ` · 이유 ${truncate(r.why, 120)}` : ''}${r.steps ? ` · 단계 ${r.steps.done}/${r.steps.total}` : ''}${r.dev_at ? ' · 개발 반영' : ''}${r.prod_left ? ' · 운영 배포만 남음' : ''}${r.prod_at ? ' · 운영 반영' : ''}${r.result ? ` · 결과 ${truncate(r.result, 120)}` : ''}`).join('\n') + (rows.length > 120 ? `\n… 외 ${rows.length - 120}개(q 로 찾는다)` : '');
   }
 
   /* ---------- 장부 옮기기(그 조직 총괄이 자기 장부로) ---------- */

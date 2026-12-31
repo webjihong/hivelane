@@ -890,6 +890,12 @@ export interface TodoView {
   /** 스스로 정한 것: 0 아직 · 1 확인함 · 2 바꾸라고 함 */
   ack: number;
   dev_at: string | null; prod_at: string | null; by: string;
+  /** 개발 확인까지 끝나 운영 배포만 남음(총괄이 정한 것만 · 모르면 false) */
+  prod_left: boolean;
+  /** result 가 다시 맡기기 전의 것(지금 상태가 아님) */
+  old_result: boolean;
+  /** 서버가 확실히 아는 지금: 배포를 지켜보는 중 · 서버 재시작 기다림 */
+  now: 'dev_deploy' | 'prod_deploy' | 'restart' | null;
   /** 출처 메시지가 완전 삭제되어 내용을 비움 */
   gone: boolean;
   created_at: string; updated_at: string; sent_at: string | null; done_at: string | null;

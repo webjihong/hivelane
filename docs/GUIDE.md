@@ -30,7 +30,9 @@ One list that follows everything you asked for until it's done. It replaces the 
 | Section | What's in it |
 |---|---|
 | For you to look at | PM questions, command approvals, team proposals, failures, to-dos that need an answer, and things the Lead or a team **decided on its own** |
-| In progress | Sent but not in the team's plan yet (Sent), in the team's plan (In progress), built and being checked (Checking) |
+| In progress | Sent but not in the team's plan yet (Sent), in the team's plan (In progress) |
+| Checking | The team says it's done and something is left to check |
+| Ready to deploy | Checked on dev, with only the production deploy left. Only items the Lead has marked this way; if it isn't known, the item stays in Checking |
 | To send | Not sent to a team yet, with the reason it's waiting |
 | News | New replies and new PRs |
 | Done | Folded by date. Cancelled items stay, with the reason |
@@ -39,6 +41,9 @@ One list that follows everything you asked for until it's done. It replaces the 
 - **Decided on its own** lists only visible changes, departures from your instruction, anything touching money or data, and rules that will keep applying. *OK* only marks it as read; work continues either way. What you type in *Change* goes to the Lead as a new instruction.
 - Drag **To send** items to reorder them (on a phone, open the row and use ↑↓), or press *Send now*.
 - **Auto-send**: when a team reports done or is idle, its *To send* items go out in order, up to 3 from the same area at a time. While a team is working, only urgent items are sent. Nothing is sent while the team has an open question, failed its last job, is paused or is waiting for another team, outside operating hours, or while a server restart is scheduled. Turn it off per organization next to *To send* or in Settings › Organizations.
+- The second line shows the **current state**: a deploy or restart in progress, why the team is held up, then the latest result in one line. *To send* and *Needs answer* show why they're waiting. The original reason for not sending right away is in the opened row.
+- Tap **What the marks mean** at the top to see what each round mark stands for (on a phone too).
+- If *Ready to deploy* is wrong, tell the Lead and it will fix it (for example, "#12 still needs checking on dev").
 - **On dev** means the PR was merged or the change reached the dev server. **Live** means a watched production deploy succeeded, so it appears only when the Lead set up a watch for that deploy.
 - If a team leaves a to-do out of its plan, the plan is sent back once. If it's still missing, the Lead is told.
 - Work handed to another organization updates here when that organization replies. Only the result of what you asked for (done, failed or cancelled) comes back; the team's other work is announced by its own Lead.
