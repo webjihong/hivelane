@@ -24,7 +24,11 @@ export interface TodoInput {
   state?: TodoState; urgent?: boolean; hold?: boolean; auto?: boolean; result?: string; evidence?: string | null; messages?: number[]; ext_key?: string | null; at?: string;
 }
 /** 팀에 보내는 도구가 함께 받는 것: 기존 번호 · 새 항목 · 해당 없음 */
-export interface TodoArg { ids?: number[]; add?: { title: string; why?: string; kind?: TodoKind; basis?: TodoBasis; area?: string; messages?: number[] }[]; none?: string }
+export interface TodoArg { ids?: number[]; add?: { title: string; why?: string; kind?: TodoKind; basis?: TodoBasis; area?: string; messages?: number[]; request?: number }[]; none?: string; request?: number }
+/** 다른 조직이 맡긴 요청 하나. req = 전달 사건 번호(요청 번호) · todo = 요청한 조직의 할 일 번호 */
+export interface OrgRequest { from: string; from_name: string; asked: string; at: string; todo?: number[]; req?: number }
+/** 할 일에 붙은 요청 표시. own = 이 조직이 원래 하려던 일이기도 함 · replied = 결과를 회신한 시각 */
+export type OrgOrigin = OrgRequest & { own?: boolean; replied?: string };
 type Patch = Partial<Pick<TodoRow, 'kind' | 'basis' | 'title' | 'how' | 'why' | 'brief' | 'area' | 'options' | 'team_id' | 'state' | 'pos' | 'urgent' | 'hold' | 'auto' | 'result' | 'evidence' | 'ack' | 'dev_at' | 'prod_at' | 'asked' | 'sent_at' | 'started_at' | 'done_at'>>;
 
 export const TODO_GONE = '(삭제된 지시)';
@@ -42,6 +46,8 @@ export function titleOf(text: string): string {
   const body = lines.filter((l) => !/^(?:인용|Quote)\(#/.test(l));
   return clean((body[0] ?? lines[0] ?? '').replace(/^\[?총괄 지시:?\s*/, '').replace(/^\[+/, ''), 90) || st('제목 없음');
 }
+/** 전달받은 요청의 제목(앞의 「[사용자 지시]」 같은 꼬리표를 떼고) */
+export const askTitle = (text: string) => titleOf(text.replace(/^\s*\[[^\]\n]{1,30}\]\s*/, '') || text);
 /** 보고 글의 결론 한 줄 */
 export const resultOf = (text: string) => clean(titleOf(text).replace(/^결론\s*[:：]\s*/, ''), 300);
 /** 두 글이 얼마나 겹치나(두 글자 조각) — 여러 메시지 가운데 어느 것에서 나온 할 일인지 고를 때 */
@@ -194,6 +200,8 @@ export class Todos {
       if (p.state === 'doing' && !t.started_at) v.started_at = nowIso();
       if (p.state === 'ready' && p.pos === undefined) v.pos = (this.db.prepare("SELECT coalesce(max(pos), 0) + 1 n FROM todos WHERE org_id = ? AND state = 'ready'").get(t.org_id) as { n: number }).n;
     }
+    // 취소했다고 알린 요청을 되살리면 결과를 다시 회신한다
+    if (t.state === 'cancelled' && p.state && p.state !== 'cancelled') { const o = this.originOf(t.id); if (o?.replied) this.fromOrg(t.id, o, { own: o.own }); }
     const keys = Object.keys(v).filter((k) => v[k] !== undefined);
     if (keys.length) this.db.prepare(`UPDATE todos SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => v[k]), nowIso(), t.id);
     if (what || (p.state && p.state !== t.state)) this.log(t.id, by, what ?? STATE_KO[p.state!], note);
@@ -228,7 +236,7 @@ export class Todos {
     const off = (arg?.ids ?? []).filter((i) => this.get(org, i)!.state === 'cancelled');
     if (off.length) return { error: `할 일 ${off.map((i) => `#${i}`).join(', ')} 은(는) 취소됐다. 다시 하려면 todo_update(state: "ready")로 되살린 뒤 보낸다.` };
     const ids = [...new Set(arg?.ids ?? [])];
-    for (const a of arg?.add ?? []) ids.push(this.add(org, { ...a, team_id: o.team ?? null, messages: a.messages?.length ? a.messages : this.pick(org, o.msgs, `${a.title} ${o.text}`) }, o.by).id);
+    for (const { request: _r, ...a } of arg?.add ?? []) ids.push(this.add(org, { ...a, team_id: o.team ?? null, messages: a.messages?.length ? a.messages : this.pick(org, o.msgs, `${a.title} ${o.text}`) }, o.by).id);
     if (ids.length) return { ids, note: '' };
     if (arg?.none?.trim() || o.auto === false) return { ids: [], note: '' };
     const t = this.add(org, { title: titleOf(o.text), team_id: o.team ?? null, auto: true, messages: this.pick(org, o.msgs, o.text) }, '엔진');
@@ -314,6 +322,8 @@ export class Todos {
     if (!t) return { error: `#${id} 은(는) 이 팀이 하는 중인 할 일이 아니다.` };
     this.link(id, 'report', `${teamId}:${nowIso()}`);
     this.set(t, { state: 'check', result: resultOf(result), evidence: 'report' }, '팀', '팀 완료 보고', resultOf(result));
+    // 마지막 보고 때 이것도 이번에 끝낸 일로 센다(요청한 조직에 회신·자기 총괄에게 알림)
+    this.store.setKv(`todos:one:${teamId}`, [...this.store.getKv<number[]>(`todos:one:${teamId}`, []), id]);
     return { left: this.ofTeam(teamId, ['sent', 'doing']).length };
   }
   /** 승인을 기다리는 팀 제안에 걸려 있나 */
@@ -361,20 +371,28 @@ export class Todos {
   approved(proposalId: string, teamId: string): void { for (const t of this.linked('proposal', proposalId)) if (t.state === 'ready') this.sent(t.org_id, [t.id], teamId, '엔진'); }
   rejected(proposalId: string): void { for (const t of this.linked('proposal', proposalId)) if (t.state === 'ready') this.set(t, { hold: 1, why: st('팀 제안이 거절됨') }, '사용자', '팀 제안 거절'); }
 
-  /** 팀 완료·실패 보고 → 받아 간 할 일의 상태 */
-  reported(teamId: string, status: 'done' | 'failed', summary: string, direct: boolean, waiting = ''): void {
+  /** 팀 완료·실패 보고 → 받아 간 할 일의 상태. 이번 보고로 끝난 것(먼저 하나씩 끝낸 것 포함)과 실패한 것을 돌려준다 */
+  reported(teamId: string, status: 'done' | 'failed', summary: string, direct: boolean, waiting = ''): { done: number[]; failed: number[] } {
+    const done = this.store.getKv<number[]>(`todos:one:${teamId}`, []);
+    const failed: number[] = [];
+    if (done.length) this.store.setKv(`todos:one:${teamId}`, []);
     const linkedPlan = this.planHas(teamId);
     const left: TodoRow[] = [];
-    for (const t of this.ofTeam(teamId, ['sent', 'doing'])) {
+    const mine = this.ofTeam(teamId, ['sent', 'doing']);
+    const named = (id: number) => new RegExp(`#${id}\\b`).test(summary);
+    // 여러 일을 받았는데 이것을 했다는 표시(계획·보고 속 번호)가 없다: 요청받은 일이면 남의 결과를 회신하지 않게 총괄이 판단한다
+    const unclear = (t: TodoRow) => mine.length > 1 && !named(t.id) && (!!this.owed(t.id) || mine.some((x) => named(x.id)));
+    for (const t of mine) {
       if (new RegExp(`#${t.id}\\b`).test(waiting)) continue; // 아직 팀에 전해지지 않은 지시
       const line = resultOf(summary);
-      if (status === 'failed') { this.set(t, { state: 'ready', hold: 1, why: st('팀이 실패로 보고함: {line}', { line: truncate(line, 200) }) }, '팀', '실패 보고', line); continue; }
+      if (status === 'failed') { this.set(t, { state: 'ready', hold: 1, why: st('팀이 실패로 보고함: {line}', { line: truncate(line, 200) }) }, '팀', '실패 보고', line); failed.push(t.id); continue; }
       this.link(t.id, 'report', `${teamId}:${nowIso()}`);
       // 계획에 다른 할 일만 있고 이것은 받았다는 표시가 없으면 끝났다고 보지 않는다(총괄이 판단)
-      if (t.state === 'sent' && linkedPlan) { left.push(t); continue; }
+      if (t.state === 'sent' && (linkedPlan || unclear(t))) { left.push(t); continue; }
       for (const u of new Set(summary.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g) ?? [])) this.link(t.id, 'pr', u, this.prs().find((p) => p.url === u)?.state ?? '');
       // 사용자가 팀에 직접 시킨 일은 사용자가 보고를 바로 받았다
       this.set(t, { state: direct ? 'done' : 'check', result: line, evidence: 'report' }, '팀', direct ? '끝남' : '팀 완료 보고', line);
+      done.push(t.id);
     }
     this.store.setKv(`todos:failed:${teamId}`, status === 'failed');
     // 하나씩 끝냈다고 한 것도 사용자가 이 보고로 받았다
@@ -382,24 +400,43 @@ export class Todos {
     const tell = left.filter((t) => t.asked < 2);
     for (const t of tell) this.set(t, { asked: 2 }, '엔진');
     if (tell.length) this.miss(teamId, tell, null);
+    return { done: [...new Set(done)].filter((id) => !failed.includes(id)), failed };
   }
   /** 총괄이 팀 보고를 사용자에게 전함 → 끝남(총괄이 「확인 중」으로 직접 둔 것은 그대로) */
   relayed(teamIds: (string | null)[]): void { for (const id of new Set(teamIds)) if (id) for (const t of this.ofTeam(id, ['check'])) if (t.evidence === 'report') this.set(t, { state: 'done' }, '엔진', '끝남', '총괄이 결과를 전함'); }
   /* ---------- 다른 조직에 맡긴 것 ---------- */
-  /** 다른 조직이 맡긴 일(받은 쪽 할 일): 나중에 보내도 결과가 그 조직으로 돌아가게 적어 둔다 */
-  fromOrg(id: number, l: { from: string; from_name: string; at: string; todo?: number[] }): void {
-    this.link(id, 'xorg', `from:${l.from}`, JSON.stringify({ at: l.at, todo: (l.todo ?? []).slice(0, 10) }));
+  /** 다른 조직이 맡긴 일(받은 쪽 할 일): 언제 어느 팀에 보내도 결과가 그 조직으로 돌아가게 적어 둔다 */
+  fromOrg(id: number, l: OrgRequest, o: { own?: boolean; replied?: string } = {}): void {
+    this.clearOrigin(id);
+    this.link(id, 'xorg', `from:${l.from}`, JSON.stringify({ at: l.at, todo: (l.todo ?? []).slice(0, 10), ...(l.req ? { req: l.req } : {}), ...(o.own ? { own: true } : {}), ...(o.replied ? { replied: o.replied } : {}) }));
     const t = this.db.prepare('SELECT * FROM todos WHERE id = ?').get(id) as TodoRow;
     if (!t.how) this.set(t, { how: st('「{org}」 조직이 맡긴 일', { org: l.from_name }) }, '엔진');
   }
-  originOf(id: number): { from: string; from_name: string; asked: string; at: string; todo?: number[] } | null {
+  /** 요청 표시를 뗀다(다른 조직과 상관없는 이 조직 일) */
+  clearOrigin(id: number): void {
+    const cur = this.originOf(id);
+    if (!cur) return;
+    this.db.prepare("DELETE FROM todo_links WHERE todo_id = ? AND kind = 'xorg' AND ref LIKE 'from:%'").run(id);
+    const t = this.db.prepare('SELECT * FROM todos WHERE id = ?').get(id) as TodoRow;
+    if (/^「[^」]*」 조직이 맡긴 일$|^Requested by "[^"]*"$/.test(t.how)) this.set(t, { how: '' }, '엔진');
+  }
+  originOf(id: number): OrgOrigin | null {
     const l = this.links(id, 'xorg').find((x) => x.ref.startsWith('from:'));
     if (!l) return null;
     const from = l.ref.slice(5);
-    const v = parseJson<{ at?: string; todo?: number[] }>(l.note, {});
+    const v = parseJson<{ at?: string; todo?: number[]; req?: number; own?: boolean; replied?: string }>(l.note, {});
     const t = this.db.prepare('SELECT title, created_at FROM todos WHERE id = ?').get(id) as { title: string; created_at: string };
-    return { from, from_name: this.store.getOrg(from)?.name ?? '', asked: t.title, at: v.at ?? t.created_at, ...(v.todo?.length ? { todo: v.todo } : {}) };
+    const ev = v.req ? (this.db.prepare("SELECT payload FROM po_events WHERE id = ? AND type = 'forward'").get(v.req) as { payload: string } | undefined) : undefined;
+    return {
+      from, from_name: this.store.getOrg(from)?.name ?? '', asked: parseJson<{ message?: string }>(ev?.payload, {}).message ?? t.title, at: v.at ?? t.created_at,
+      ...(v.todo?.length ? { todo: v.todo } : {}), ...(v.req ? { req: v.req } : {}), ...(v.own ? { own: true } : {}), ...(v.replied ? { replied: v.replied } : {}),
+    };
   }
+  /** 아직 결과를 회신하지 않은 요청이면 그 요청 */
+  owed(id: number): OrgOrigin | null { const o = this.originOf(id); return o && !o.replied ? o : null; }
+  replied(ids: number[]): void { for (const id of ids) { const o = this.originOf(id); if (o) this.fromOrg(id, o, { own: o.own, replied: nowIso() }); } }
+  /** 끝나거나 취소됐는데 아직 회신하지 않은 요청(총괄·사용자가 직접 정리한 것) */
+  owedDone(): TodoRow[] { return (this.db.prepare("SELECT t.* FROM todos t JOIN todo_links l ON l.todo_id = t.id WHERE l.kind = 'xorg' AND l.ref LIKE 'from:%' AND l.note NOT LIKE '%\"replied\"%' AND t.state IN ('done','cancelled') AND t.gone = 0").all() as TodoRow[]); }
   forwarded(org: string, ids: number[], to: { id: string; name: string }): void {
     for (const id of ids) {
       const t = this.get(org, id);
@@ -412,7 +449,9 @@ export class Todos {
   xorgReply(org: string, ids: number[], status: 'done' | 'failed', summary: string, pending: boolean): void {
     for (const id of ids) {
       const t = this.get(org, id);
-      if (!t || !['sent', 'doing', 'check'].includes(t.state)) continue;
+      // 실패로 회신받아 「보낼 것」에 돌아온 것도, 맡은 조직이 다시 해서 끝내면 그 결과를 받는다
+      const again = t?.state === 'ready' && status === 'done' && this.links(id, 'xorg').some((l) => !l.ref.startsWith('from:'));
+      if (!t || !(again || ['sent', 'doing', 'check'].includes(t.state))) continue;
       const line = resultOf(summary);
       if (status === 'failed') { this.set(t, { state: 'ready', hold: 1, why: st('맡긴 조직이 실패로 회신함: {line}', { line: truncate(line, 200) }) }, '엔진', '실패 회신', line); continue; }
       this.link(id, 'report', `xorg:${nowIso()}`);
@@ -427,11 +466,15 @@ export class Todos {
 
   /** 같은 일이면 한 항목으로: 출처·링크를 옮기고 하나는 취소로 */
   mergeInto(from: TodoRow, to: TodoRow, by: string): void {
+    // 요청받은 일과 이 조직 일을 합치면 결과를 양쪽에 알린다
+    const [a, b] = [this.owed(from.id), this.owed(to.id)];
+    const keep = b ?? a;
     this.db.transaction(() => {
       for (const l of this.links(from.id)) this.link(to.id, l.kind, l.ref, l.note);
       this.db.prepare('DELETE FROM todo_links WHERE todo_id = ?').run(from.id);
       if (!['sent', 'doing', 'check'].includes(to.state) && ['sent', 'doing', 'check'].includes(from.state)) this.set(to, { state: from.state, team_id: from.team_id, evidence: from.evidence, sent_at: from.sent_at }, by, '합침', `#${from.id}`);
       else this.log(to.id, by, '합침', `#${from.id}`);
+      if (keep) this.fromOrg(to.id, keep, { own: keep.own || !a || !b });
       this.set(from, { state: 'cancelled', why: `#${to.id} 에 합침`, auto: 0 }, by, '취소', `#${to.id} 에 합침`);
     })();
   }

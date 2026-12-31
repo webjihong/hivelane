@@ -41,7 +41,7 @@ One list that follows everything you asked for until it's done. It replaces the 
 - **Auto-send**: when a team reports done or is idle, its *To send* items go out in order, up to 3 from the same area at a time. While a team is working, only urgent items are sent. Nothing is sent while the team has an open question, failed its last job, is paused or is waiting for another team, outside operating hours, or while a server restart is scheduled. Turn it off per organization next to *To send* or in Settings › Organizations.
 - **On dev** means the PR was merged or the change reached the dev server. **Live** means a watched production deploy succeeded, so it appears only when the Lead set up a watch for that deploy.
 - If a team leaves a to-do out of its plan, the plan is sent back once. If it's still missing, the Lead is told.
-- Work handed to another organization updates here when that organization replies.
+- Work handed to another organization updates here when that organization replies. Only the result of what you asked for (done, failed or cancelled) comes back; the team's other work is announced by its own Lead.
 - In the Lead chat, the small "1 to-do · In progress" label under your message jumps to that item.
 - *Messages not turned into to-dos* at the bottom helps you catch an instruction that was missed.
 - Permanently deleting a chat message also deletes the text of the to-dos that came from it.

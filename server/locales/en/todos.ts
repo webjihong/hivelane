@@ -1,6 +1,9 @@
 /** 할 일(할 일 화면·총괄·팀이 남기는 글) */
 export default {
   '「{org}」 조직이 맡긴 일': 'Requested by "{org}"',
+  '이 보고에는 다른 일도 들어 있습니다. 요청한 일: {what}': 'This report also covers other work. What you asked for: {what}',
+  '끝냈습니다: {title}': 'Done: {title}',
+  '하지 않기로 했습니다(취소): {title}{why}': 'Decided not to do it (cancelled): {title}{why}',
   '없거나 이미 처리된 할 일입니다': 'This to-do is gone or already handled',
   '없는 할 일입니다': 'No such to-do',
   '이미 할 일로 만들었거나 없는 메시지입니다': 'This message is gone or already a to-do',

@@ -36,7 +36,7 @@ import { Orchestrator } from './teams/orchestrator.ts';
 import { createApp } from './http/app.ts';
 import { applyPendingRestore, BackupManager } from './backup/index.ts';
 import { installKind, UpdateChecker } from './updates.ts';
-import { flushPendingDeploys, headOf } from './xorg.ts';
+import { flushPendingDeploys, migrateLinks, headOf } from './xorg.ts';
 import { restartClocks } from './progress.ts';
 import { claudeDirs, flushRotations } from './purge.ts';
 import { McpApprovals, McpRegistry } from './mcp/index.ts';
@@ -320,6 +320,8 @@ function restartBusy(): RestartBusy[] {
 
 /** 일을 시작한다: 하던 팀 이어 가기 · 자원 엔진. 재시작으로 뜬 서버는 정상 확인을 받은 뒤에 부른다 */
 async function wake(): Promise<void> {
+  // 예전 버전이 팀에 남긴 조직 간 연결을 한 번 정리한다(엔진·총괄이 보고를 다루기 전에)
+  try { migrateLinks(store); } catch (e) { log.warn('조직 간 연결 정리 실패', e); }
   // 재시작을 기다리던 조직 간 회신에 「반영됨」 보내기
   try { flushPendingDeploys(store, runningSha); } catch (e) { log.warn('반영됨 회신 실패', e); }
   // 지난 서버가 뒤에서 돌리던 작업: 남은 프로세스를 정리하고 꺼진 것을 알린다(팀이 이어서 일하기 전에)

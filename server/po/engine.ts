@@ -78,6 +78,7 @@ export class Engine {
     // 끝나거나 없어진 팀에 남은 할 일을 되돌린다
     todosOf(store).sweep();
     todosOf(store).marks();
+    orch.flushReplies();
     // 다시 로그인된 계정을 기다리던 팀을 푼다
     orch.releaseLogins(z.zone);
     const teams = store.listTeams("state IN ('queued','running','paused','waiting_human','idle','down','reviving')");

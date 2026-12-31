@@ -5,6 +5,11 @@
 Versions follow [Semantic Versioning](https://semver.org/): **major.feature.fix** (e.g. 1.2.3). The middle number goes up only for big features; smaller features, improvements and fixes go up the last number.
 The Mac app (DMG) for each version is published on [Releases](https://github.com/webjihong/hivelane/releases).
 
+## Unreleased
+
+### Fixed
+- **Only the results you asked another organization for come back.** Once a team took on a request, all its later reports also went to the requesting organization, and its own lead stayed silent about them. Replies now follow the to-do number, not the team: the report that finishes the requested to-do is sent back once, and everything else is announced by the team's own lead. If one report covers both, both sides hear about it. Links left by older versions are cleaned up on first start.
+
 ## 1.10.0 — 2026-12-31
 
 **If you use 1.9.0, please upgrade.** This version also tightens access checks: changes are accepted only from a screen a person is using.

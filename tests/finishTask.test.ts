@@ -157,7 +157,7 @@ describe('PM 질문 대기 중 총괄 지시·재개', () => {
 });
 
 describe('총괄이 끝난 업무 팀 다시 살리기(reopen_team · send_to_team as:reopen)', () => {
-  it('작업종료된 팀 → reopen_team(지시 포함) → 같은 PM 세션·작업 폴더로 이어서 일함 · 종료 조건·회신 연결 초기화 · 대화 한 줄', async () => {
+  it('작업종료된 팀 → reopen_team(지시 포함) → 같은 PM 세션·작업 폴더로 이어서 일함 · 종료 조건 초기화 · 대화 한 줄', async () => {
     const prompts: { prompt: string; resume: string | null }[] = [];
     const env = setup(async (spec) => {
       prompts.push({ prompt: spec.prompt, resume: spec.resume ?? null });
@@ -170,7 +170,6 @@ describe('총괄이 끝난 업무 팀 다시 살리기(reopen_team · send_to_te
     env.orch.finalizeTask(team.id);
     const wt = env.store.getTeam(team.id)!.worktree_path!;
     env.store.setKv(`finishcond:${team.id}`, { text: '예전 조건', quote: 'x', at: '' });
-    env.store.setKv(`xorg:team:${team.id}`, { from: 'o-other' });
     // 기본 send_to_team 은 거부하되 안내
     const refused = await env.po.tools().sendToTeam(team.id, '하나 더');
     expect(refused).toContain('reopen_team');
@@ -187,7 +186,6 @@ describe('총괄이 끝난 업무 팀 다시 살리기(reopen_team · send_to_te
     expect(readFileSync(join(wt, 'app', 'index.js'), 'utf8')).toContain('fixed');
     expect(JSON.parse(t.question!).kind).toBe('close'); // 끝나면 다시 종료 확인
     expect(env.store.getKv(`finishcond:${team.id}`, null)).toBeNull();
-    expect(env.store.getKv(`xorg:team:${team.id}`, null)).toBeNull();
     expect(env.store.chat(50).some((c) => c.body.includes('업무팀 복귀(총괄)'))).toBe(true);
     expect(env.store.teamDetail(team.id)!.decisions.some((d) => d.action === 'reopen' && d.actor === 'agent')).toBe(true);
     // 진행률·실측은 새 일로 다시 시작(지난 일과 섞이지 않음)

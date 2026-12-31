@@ -30,7 +30,7 @@ import type { HeavySlots } from '../po/slots.ts';
 import { expandGrant, IMAGE_TOOL_NAME, imageMcpServer, teamMcpServer, teamToolNames, type TeamTools } from './tools.ts';
 import { resultText, type ImageGen } from '../imagegen.ts';
 import { todosOf } from '../todos.ts';
-import { moveProposalLink, replyToRequester, type SelfRepo } from '../xorg.ts';
+import { flushReplies, replyToRequesters, type SelfRepo } from '../xorg.ts';
 import type { AccountManager } from '../accounts.ts';
 import { isSolo, type MemberPick, type Priority, type Project, type TemplateRole, type ToolPreset, type Zone } from '../../shared/types.ts';
 import { bigWork, compositionLabel, picksExact, wantsReview, planChanges, planMembers, roleOf, type MemberPlan } from '../../shared/roles.ts';
@@ -194,11 +194,10 @@ export class Orchestrator {
     const team = store.insertTeam({ org_id: p.org_id ?? null, task_id: task.id, project_id: projectId, name: p.title, managed_by: 'po', lifetime: 'task', state: 'queued', priority, budget_usd: budget });
     this.createAgents(team, roles, store.getProject(projectId), false, '');
     store.updateProposal(proposalId, { status: 'approved', task_id: task.id, roles, priority, project_id: projectId, budget_usd: budget });
-    todosOf(store).approved(proposalId, team.id); // 이 제안에 걸린 할 일은 그 팀에 보낸 것이 된다
-    moveProposalLink(store, proposalId, team.id); // 다른 조직 요청으로 만든 제안이면 그 팀에 「요청 원 조직」을 잇는다
     const split = settleSplit(store, p.split, roles);
     if (p.reason || p.size || p.work_type || split) store.setKv(`compose:${team.id}`, { reason: p.reason ?? null, size: p.size ?? null, work_type: p.work_type ?? null, ...(split ? { split } : {}), ...(bigWork(p.work_type) ? { review: true } : {}) });
     store.addMessage({ team_id: team.id, from_label: 'PO', to_label: 'PM', kind: 'instruction', body: p.brief });
+    todosOf(store).approved(proposalId, team.id); // 이 제안에 걸린 할 일은 그 팀에 보낸 것이 된다
     store.addDecision(team.id, 'user', 'approve', st('팀 구성 승인 · {roles}', { roles: roles.map((r) => `${r.name}(${r.model}${r.mode === 'session' && r.key !== 'pm' ? st('·독립') : ''})`).join(', ') }));
     // 제안에 적힌 선행 조건: 그것이 풀릴 때까지 시작하지 않는다
     for (const w of p.after ?? []) {
@@ -874,9 +873,9 @@ export class Orchestrator {
         if (res.text.trim()) {
           const asker = this.askerOf(teamId);
           store.addMessage({ team_id: teamId, from_label: 'PM', to_label: asker.from === 'PO' ? 'PO' : '사용자', kind: 'report', body: res.text.trim() });
-          if (asker.from === 'PO') store.addPoEvent('team_reply', teamId, { status: 'done', asked: truncate(asker.body, 300), answer: truncate(res.text.trim(), 2500) });
-          try { todosOf(store).reported(teamId, 'done', res.text, asker.from !== 'PO'); } catch (e) { log.warn('할 일 상태 바꾸기 실패', e); }
-          this.teamDone(after, asker.from, false, { title: st('{name} 답변', { name: after.name }), body: truncate(res.text.trim(), 300), level: 'good', url: `/#team-${teamId}`, tag: `ans-${teamId}`, scope: `team:${teamId}` });
+          const { only, xo } = this.settleTodos(after, { status: 'done', summary: res.text.trim() }, asker);
+          if (asker.from === 'PO') store.addPoEvent('team_reply', teamId, { status: 'done', asked: truncate(asker.body, 300), answer: truncate(res.text.trim(), 2500), ...xo });
+          this.teamDone(after, asker.from, only, { title: st('{name} 답변', { name: after.name }), body: truncate(res.text.trim(), 300), level: 'good', url: `/#team-${teamId}`, tag: `ans-${teamId}`, scope: `team:${teamId}` });
         }
         store.addSummary({ team_id: teamId, agent_id: pm.id, stage: '보고', body: truncate(res.text.trim() || st('(내용 없음)'), 4000) });
         setLanes(store, teamId, null);
@@ -1173,6 +1172,24 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     const m = this.deps.store.db.prepare(ASKER_SQL.replace('SELECT from_label', 'SELECT from_label, body')).get(teamId) as { from_label: string; body: string } | undefined;
     return { from: m?.from_label ?? '', body: m?.body ?? '' };
   }
+  /** 보고로 끝난 할 일을 정리하고, 그 가운데 다른 조직이 맡긴 일의 결과만 그 조직 총괄에게 회신한다(사용자 승인 없음) */
+  private settleTodos(team: TeamRow, r: { status: 'done' | 'failed'; summary: string }, asker: { from: string }): { only: boolean; xo: Record<string, unknown> } {
+    const { store } = this.deps;
+    const td = todosOf(store);
+    let ended: { done: number[]; failed: number[] } = { done: [], failed: [] };
+    try { ended = td.reported(team.id, r.status, r.summary, asker.from === '사용자', this.L(team.id).pending.join('\n')); } catch (e) { log.warn('할 일 상태 바꾸기 실패', e); }
+    try {
+      // 지난 보고 뒤에 받은 지시 가운데 할 일 번호가 없는 것(사용자의 짧은 말 등)이 있으면 이 조직 일도 섞인 보고다
+      const loose = store.db.prepare(`SELECT 1 FROM messages m WHERE m.team_id = @team AND m.kind = 'instruction' AND m.to_label = 'PM' AND m.from_label IN ('사용자', 'PO')
+        AND m.id > coalesce((SELECT max(id) FROM messages WHERE team_id = @team AND kind = 'report' AND id < (SELECT max(id) FROM messages WHERE team_id = @team AND kind = 'report')), 0)
+        AND NOT EXISTS (SELECT 1 FROM todo_links l WHERE l.kind IN ('sent', 'msg') AND l.ref = CAST(m.id AS TEXT)) LIMIT 1`).get({ team: team.id });
+      const ownAsk = asker.from === '사용자' || !!loose;
+      const x = replyToRequesters(store, team, r, ended, { ownAsk, self: this.deps.selfRepo });
+      return { only: x.only, xo: x.only ? { xorg: true } : x.replied.length ? { replied: x.replied } : {} };
+    } catch (e) { log.warn('조직 간 회신 실패', e); return { only: false, xo: {} }; }
+  }
+  /** 팀 보고 없이 끝난 요청도 요청한 조직에 알린다(엔진 주기) */
+  flushReplies(): void { try { flushReplies(this.deps.store, this.deps.selfRepo); } catch (e) { log.warn('조직 간 회신 실패', e); } }
 
   private finish(teamId: string, r: { status: 'done' | 'failed'; summary: string }, o: { confirmed?: boolean } = {}): void {
     this.finishInner(teamId, r, o);
@@ -1193,12 +1210,8 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     // 보고 받는 쪽: 이번 일을 시킨 쪽(사용자가 직접 지시했으면 사용자, 아니면 총괄)
     const asker = this.askerOf(teamId);
     store.addMessage({ team_id: teamId, from_label: 'PM', to_label: asker.from === '사용자' ? '사용자' : 'PO', kind: 'report', body: r.summary });
-    // 다른 조직에서 온 요청이었다면 결과를 그 조직 총괄에게 자동 회신(사용자 승인 없음)
-    let xorg = false;
-    try { xorg = replyToRequester(store, store.getTeam(teamId)!, r, this.deps.selfRepo); } catch (e) { log.warn('조직 간 회신 실패', e); }
-    // 다른 조직 요청의 결과는 요청 원 조직 총괄만 알린다(이 조직 총괄·팀 알림 없음)
-    const xo = xorg ? { xorg: true } : {};
-    try { todosOf(store).reported(teamId, r.status, r.summary, asker.from === '사용자', this.L(teamId).pending.join('\n')); } catch (e) { log.warn('할 일 상태 바꾸기 실패', e); }
+    // 요청받은 일만 끝났으면(only) 요청한 조직 총괄만 알린다(이 조직 총괄·팀 알림 없음)
+    const { only: xorg, xo } = this.settleTodos(store.getTeam(teamId)!, r, asker);
     if (team.lifetime === 'standing') {
       store.updateTeam(teamId, { state: 'idle' });
       // 총괄이 맡긴 일의 답은 총괄에게 사건으로 넘겨 사용자에게 전하게 한다
