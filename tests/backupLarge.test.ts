@@ -78,20 +78,20 @@ describe('백업 큰 파일 · 옵션', () => {
     expect(existsSync(huge)).toBe(true); // 원본 패치는 지우지 않는다
   }, 60_000);
 
-  it('의미 검색 색인 빼기: 스냅숏의 벡터를 비우고 표 정의는 남긴다(복구 뒤 다시 채움)', () => {
+  it('의미 검색 색인 빼기: 스냅숏의 벡터를 비우고 표 정의는 남긴다(복구 뒤 다시 채움)', async () => {
     const f = join(tmp('hl-vec-'), 'a.db');
     const db = new Database(f); sqliteVec.load(db);
     db.exec('CREATE VIRTUAL TABLE search_vec USING vec0(embedding float[4])');
     const ins = db.prepare('INSERT INTO search_vec(rowid, embedding) VALUES (?, ?)');
     for (let i = 1; i <= 500; i++) ins.run(BigInt(i), new Float32Array([i, 1, 2, 3]));
     db.close();
-    expect(stripVectors(f)).toBe('skipped');
+    expect(await stripVectors(f)).toBe('skipped');
     const d2 = new Database(f); sqliteVec.load(d2);
     expect((d2.prepare('SELECT count(*) n FROM search_vec').get() as { n: number }).n).toBe(0);
     d2.prepare('INSERT INTO search_vec(rowid, embedding) VALUES (?, ?)').run(1n, new Float32Array([1, 2, 3, 4])); // 같은 차원으로 다시 채울 수 있다
     d2.close();
     const empty = join(tmp('hl-vec-'), 'b.db'); new Database(empty).close();
-    expect(stripVectors(empty)).toBe('none');
+    expect(await stripVectors(empty)).toBe('none');
   });
 
   it('작업 폴더 정리 패치: 바이너리·데이터 폴더·큰 파일은 넣지 않고 제외 목록만', async () => {
@@ -113,7 +113,7 @@ describe('백업 큰 파일 · 옵션', () => {
     expect(r!.excluded).toBe(4);
   });
 
-  it('패치 거르기·스테이징 단위', () => {
+  it('패치 거르기·스테이징 단위', async () => {
     const t = filterPatchText('diff --git a/x.ts b/x.ts\n+1\ndiff --git a/node_modules/y.js b/node_modules/y.js\n+2\n', DEFAULT_PATCH_RULES);
     expect(t.kept).toContain('x.ts'); expect(t.excluded).toEqual([{ path: 'node_modules/y.js', reason: 'dir:node_modules' }]);
     const src = tmp('hl-a-'); const dst = join(tmp('hl-b-'), 'archive');

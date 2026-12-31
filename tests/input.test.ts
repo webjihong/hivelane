@@ -13,13 +13,13 @@ const until = async (f: () => boolean, ms = 6000) => { const t = Date.now(); whi
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex').toString('base64');
 
 describe('이미지 첨부', () => {
-  it('저장·읽기·종류 제한·에이전트용 경로 변환', () => {
+  it('저장·읽기·종류 제한·에이전트용 경로 변환', async () => {
     const { cfg } = testEnv();
-    const id = saveUpload(cfg, 'image/png', PNG);
+    const id = await saveUpload(cfg, 'image/png', PNG);
     expect(id).toMatch(/^u-[a-z0-9]{12}\.png$/);
     expect(readUpload(cfg, id)!.type).toBe('image/png');
     expect(readUpload(cfg, '../hivelane.db')).toBeNull();
-    expect(() => saveUpload(cfg, 'text/html', PNG)).toThrow(/이미지/);
+    await expect(saveUpload(cfg, 'text/html', PNG)).rejects.toThrow(/이미지/);
     const t = forAgent(cfg, `이거 봐\n\n![캡처](/api/uploads/${id})`);
     expect(t).toContain(`${cfg.uploadsDir}/${id}`);
     expect(t).toContain('Read 도구');
@@ -46,7 +46,7 @@ function setup(block = true) {
 describe('진행 중 취소', () => {
   it('직속 팀: 진행 취소하면 대기로, 쌓인 지시는 버림 · 이미지 경로가 PM 에 전달', async () => {
     const env = setup();
-    const id = saveUpload(env.cfg, 'image/png', PNG);
+    const id = await saveUpload(env.cfg, 'image/png', PNG);
     const st = env.orch.createStanding({ name: '점검', project_id: null, template_id: 'tpl-ops', brief: 'b' });
     env.orch.message(st.id, `이 화면 봐 ![s](/api/uploads/${id})`, 'user');
     await until(() => env.prompts.length > 0);

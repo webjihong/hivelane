@@ -9,8 +9,15 @@ The Mac app (DMG) for each version is published on [Releases](https://github.com
 
 ### Changed
 - **To-dos show where things stand now.** The second line of sent and checking items shows the current state or result instead of the old reason for not sending. *Checking* and *Ready to deploy* are now separate from *In progress*, with their own counts at the top. Tap *What the marks mean* to see what each round mark stands for. The Lead decides which items only need a production deploy; until then they stay in *Checking*.
+- **New folders with very many files are shown as one line.** When a new folder holds more than 200 files, *Changed files* lists the folder once with its file count. Team details show up to 500 changed files and the total.
+- **Changed-file entries are no longer added to meaning-based (vector) search.** They are only a path and line counts, yet could make up most of the vectors. Word search still finds them. Existing vectors are not deleted.
 
 ### Fixed
+- **The server no longer freezes for moments, leaving Send and uploads unresponsive.** At the end of every team turn it read all new files and rewrote the whole list; with tens of thousands of files that could stop the entire server for over 10 seconds. Now only the differences are written, in small steps. Search, search index status, the *Storage* calculation and removing vectors from backups run on another thread.
+- **Messages don't get lost or sent twice.** If there is no answer for 20 seconds, your text and attachments stay and *Send again* appears. A resend is handled only once even if the first one did arrive. After 2 seconds you can cancel sending, and each attachment can be cancelled or retried. Text you add while waiting is kept.
+- **You are told when the server isn't answering.** A bar at the top shows for how long and disappears when it answers.
+- **Your requests are no longer refused because the Mac is busy.** If the access check can't finish in time, nothing is processed and the screen sends it again by itself. Unchecked requests are still never accepted.
+- **The reason for a freeze is logged.** If the server stops for more than 2 seconds, the last request, query and job are written to `server.log` as `[stall]`. Queries over 1 second are logged too (without values).
 - **Only the results you asked another organization for come back.** Once a team took on a request, all its later reports also went to the requesting organization, and its own lead stayed silent about them. Replies now follow the to-do number, not the team: the report that finishes the requested to-do is sent back once, and everything else is announced by the team's own lead. If one report covers both, both sides hear about it. Links left by older versions are cleaned up on first start.
 
 ## 1.10.0 — 2026-12-31

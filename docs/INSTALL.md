@@ -130,6 +130,7 @@ Database schema changes (migrations) are applied automatically when the server s
 | Symptom | What to check |
 | --- | --- |
 | The UI doesn't load | `npm run service:status`, `~/.hivelane/logs/server.log`, `~/.hivelane/logs/launchd.err.log` |
+| "The server hasn't answered for N s" | The Mac is busy or the server froze. Your text stays. If it repeats, look for `[stall]` in `~/.hivelane/logs/server.log`: it names the last request, query and job |
 | Teams fail immediately · login errors | If "Auth" in the sidebar is red, click **Re-authenticate**. Or run `claude auth login` in a terminal |
 | The Tokens line doesn't appear | Logins that aren't subscriptions (API key, Bedrock, etc.) have no plan usage |
 | The PR list is empty | `gh auth status` · whether the repository has a GitHub remote |

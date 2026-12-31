@@ -291,4 +291,6 @@ export default {
   '어느 기기에서 온 요청인지 확인하지 못함': 'could not tell which device it came from',
   '이 맥의 Tailscale 주소를 확인하지 못함': "could not read this Mac's Tailscale address",
   '이 맥에서 원격 주소로 보낸 요청': 'sent from this Mac to the remote address',
+  '맥이 바빠 확인하지 못함': 'your Mac was too busy to check',
+  '맥이 바빠 어디서 온 요청인지 확인하지 못했습니다. 잠시 뒤 다시 하세요.': 'Your Mac is busy and the source of this request could not be checked. Try again in a moment.',
 } as Record<string, string>;

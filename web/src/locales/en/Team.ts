@@ -135,4 +135,6 @@ export default {
   '기존 기능 대폭 수정': 'Major rework of an existing feature',
   '새 기능': 'New feature',
   '로그인하기': 'Log in',
+  '새 파일 {n}개': '{n} new files',
+  '… 외 {n}개': '… {n} more',
 } as Record<string, string>;

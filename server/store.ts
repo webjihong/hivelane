@@ -5,6 +5,7 @@ import { leadOwned } from './notify/route.ts';
 import { jobSpent, progressView } from './progress.ts';
 import { riskAreas, seedRoles } from './teams/roles.ts';
 import type { DB } from './db/index.ts';
+import { offload } from './db/offload.ts';
 import { bus, type AgentEventRow, type ChatRow } from './bus.ts';
 import { newId, nowIso, parseJson } from './util.ts';
 import { costStep } from './costRecalc.ts';
@@ -97,6 +98,10 @@ export const isApprovable = (p: string): boolean => p === GH_RELEASE_APPROVAL ||
 export function splitApproval(blocked: string[]): { hard: string[]; approval: string[] } {
   return { hard: blocked.filter((p) => !isApprovable(p)), approval: blocked.filter((p) => isApprovable(p)) };
 }
+
+export interface FileRow { path: string; change_type: string; lines_added: number; lines_removed: number }
+/** 팀 상세에 담는 바뀐 파일 수(수만 개면 화면을 열 때마다 십수 MB 를 보냈다) */
+const FILES_SHOWN = 500;
 
 /** 팀이 실제로 쓰는 막을 명령 */
 export function effectiveBlocked(p: Project | null): string[] {
@@ -482,23 +487,50 @@ export class Store {
   }
 
   /* ---------- file changes / summaries ---------- */
-  replaceFileChanges(teamId: string, rows: { path: string; change_type: string; lines_added: number; lines_removed: number }[]): void {
+  private filing = new Map<string, Promise<void>>();
+  /**
+   * 팀의 「바뀐 파일」을 새 목록에 맞춘다. 달라진 것만 고치고, 많으면 나눠서 하며 사이사이 다른 요청을 받는다.
+   * (예전엔 하나만 바뀌어도 전부 지우고 다시 넣어, 수만 개인 팀은 턴이 끝날 때마다 몇 초씩 서버가 멈췄다)
+   */
+  replaceFileChanges(teamId: string, rows: FileRow[]): Promise<void> {
+    const before = this.filing.get(teamId);
+    const p = before ? before.then(() => this.fileChanges(teamId, rows)) : this.fileChanges(teamId, rows);
+    const done = p.catch(() => undefined).finally(() => { if (this.filing.get(teamId) === done) this.filing.delete(teamId); });
+    this.filing.set(teamId, done);
+    return p;
+  }
+  private async fileChanges(teamId: string, rows: FileRow[]): Promise<void> {
     const team = this.getTeam(teamId);
     const ts = nowIso();
-    const key = (r: { path: string; change_type: string; lines_added: number; lines_removed: number }) => `${r.path}|${r.change_type}|${r.lines_added}|${r.lines_removed}`;
-    const old = new Map(this.teamFiles(teamId).map((r) => [r.path, key(r)]));
-    const next = new Map(rows.map((r) => [r.path, key(r)]));
-    const changed = rows.filter((r) => old.get(r.path) !== key(r));
-    const gone = [...old.keys()].filter((p) => old.get(p) !== next.get(p));
+    const key = (r: FileRow) => `${r.path}|${r.change_type}|${r.lines_added}|${r.lines_removed}`;
+    const cur = this.db.prepare('SELECT id, path, change_type, lines_added, lines_removed FROM file_changes WHERE team_id = ?').all(teamId) as (FileRow & { id: number })[];
+    const old = new Map(cur.map((r) => [r.path, key(r)]));
+    const next = new Map(rows.map((r) => [r.path, r]));
+    const changed = [...next.values()].filter((r) => old.get(r.path) !== key(r));
+    // 같은 경로가 두 번 들어 있던 옛 기록도 하나로 줄인다
+    const kept = new Set<string>();
+    const gone = cur.filter((r) => { const n = next.get(r.path); if (n && key(n) === key(r) && !kept.has(r.path)) { kept.add(r.path); return false; } return true; });
     if (!changed.length && !gone.length) return;
-    this.db.transaction(() => {
-      this.db.prepare('DELETE FROM file_changes WHERE team_id = ?').run(teamId);
-      const ins = this.db.prepare('INSERT INTO file_changes (project_id, task_id, team_id, path, change_type, lines_added, lines_removed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-      for (const r of rows) ins.run(team?.project_id ?? null, team?.task_id ?? null, teamId, r.path, r.change_type, r.lines_added, r.lines_removed, ts);
-      for (const p of gone) this.unindex('file', `${teamId}:${p}`);
-    })();
-    for (const r of changed) this.index('file', `${teamId}:${r.path}`, `${r.path} (${r.change_type} +${r.lines_added} -${r.lines_removed})`, team);
+    // 폴더 한 줄로 접힌 것의 옛 색인은 그대로 둔다: 수만 건이라 지우는 것은 따로 정한 때 한꺼번에
+    const folds = rows.filter((r) => r.path.endsWith('/')).map((r) => r.path);
+    const folded = (p: string) => folds.some((f) => p.startsWith(f));
+    const del = this.db.prepare('DELETE FROM file_changes WHERE id = ?');
+    await this.chunks(gone, (r) => { del.run(r.id); if (!folded(r.path)) this.unindex('file', `${teamId}:${r.path}`); });
+    const ins = this.db.prepare('INSERT INTO file_changes (project_id, task_id, team_id, path, change_type, lines_added, lines_removed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    await this.chunks(changed, (r) => {
+      ins.run(team?.project_id ?? null, team?.task_id ?? null, teamId, r.path, r.change_type, r.lines_added, r.lines_removed, ts);
+      this.unindex('file', `${teamId}:${r.path}`); // 접혔다 풀린 폴더는 옛 색인이 남아 있다
+      this.index('file', `${teamId}:${r.path}`, r.path.endsWith('/') ? `${r.path} (새 파일 ${r.lines_added}개)` : `${r.path} (${r.change_type} +${r.lines_added} -${r.lines_removed})`, team);
+    });
     bus.changed('files');
+  }
+  /** 많은 줄 고치기: 한 번에 약 50ms 씩 묶어 하고 사이에 다른 일을 받는다. 적으면 그 자리에서 끝난다 */
+  private async chunks<T>(xs: T[], fn: (x: T) => void): Promise<void> {
+    for (let i = 0; i < xs.length;) {
+      const t = performance.now();
+      this.db.transaction(() => { do fn(xs[i++]!); while (i < xs.length && (i % 10 || performance.now() - t < 50)); })();
+      if (i < xs.length) await new Promise((r) => setImmediate(r));
+    }
   }
 
   /** 검색 색인에서 지운다(FTS·벡터·위치 표). */
@@ -512,13 +544,21 @@ export class Store {
   }
 
   /** 보관 기간: 끝난 지 오래된 팀의 세부 기록과 처리된 총괄 사건을 지운다(요약·대화·변경 기록은 남긴다). */
-  prune(days = 14): { events: number; runs: number; poEvents: number } {
+  async prune(days = 14): Promise<{ events: number; runs: number; poEvents: number }> {
     const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
-    const old = "SELECT id FROM teams WHERE state IN ('done','failed','archived') AND coalesce(finished_at, updated_at) < @cutoff";
-    const r1 = this.db.prepare(`DELETE FROM agent_events WHERE (team_id IN (${old})) OR (team_id IS NULL AND created_at < @cutoff)`).run({ cutoff });
-    const r2 = this.db.prepare(`DELETE FROM runs WHERE (team_id IN (${old})) OR (team_id IS NULL AND started_at < @cutoff)`).run({ cutoff });
-    const r3 = this.db.prepare('DELETE FROM po_events WHERE handled_at IS NOT NULL AND created_at < @cutoff').run({ cutoff });
-    return { events: r1.changes, runs: r2.changes, poEvents: r3.changes };
+    const old = "SELECT id FROM teams WHERE state IN ('done','failed','archived') AND coalesce(finished_at, updated_at) < ?";
+    // 찾기(수십만 줄 훑기)는 본 스레드 밖에서, 지우기는 번호로 나눠서
+    const drop = async (table: string, where: string, ...args: string[]) => {
+      const ids = await offload(this.db, 'slow').all<{ id: number }>(`SELECT id FROM ${table} WHERE ${where}`, ...args);
+      const del = this.db.prepare(`DELETE FROM ${table} WHERE id = ?`);
+      await this.chunks(ids, (r) => { del.run(r.id); });
+      return ids.length;
+    };
+    return {
+      events: await drop('agent_events', `(team_id IN (${old})) OR (team_id IS NULL AND created_at < ?)`, cutoff, cutoff),
+      runs: await drop('runs', `(team_id IN (${old})) OR (team_id IS NULL AND started_at < ?)`, cutoff, cutoff),
+      poEvents: await drop('po_events', 'handled_at IS NOT NULL AND created_at < ?', cutoff),
+    };
   }
   /* ---------- 정리 기록 ---------- */
   addCleanupLog(r: { project_id: string | null; team_id: string | null; kind: 'worktree' | 'branch'; target: string; branch?: string | null; by: string; discarded?: boolean; patch_path?: string | null; patch_files?: number; note?: string | null }): number {
@@ -562,8 +602,8 @@ export class Store {
     const n = (k: string) => rows.find((r) => r.state === k)?.n ?? 0;
     return { done: n('done'), failed: n('failed'), archived: n('archived') };
   }
-  teamFiles(teamId: string): { path: string; change_type: string; lines_added: number; lines_removed: number }[] {
-    return this.db.prepare('SELECT path, change_type, lines_added, lines_removed FROM file_changes WHERE team_id = ? ORDER BY path').all(teamId) as { path: string; change_type: string; lines_added: number; lines_removed: number }[];
+  teamFiles(teamId: string, limit = -1): FileRow[] {
+    return this.db.prepare('SELECT path, change_type, lines_added, lines_removed FROM file_changes WHERE team_id = ? ORDER BY path LIMIT ?').all(teamId, limit) as FileRow[];
   }
   addSummary(s: { team_id: string | null; agent_id?: string | null; stage: string; body: string }): void {
     const team = this.getTeam(s.team_id);
@@ -804,7 +844,8 @@ export class Store {
       team: this.teamView(t),
       messages: this.db.prepare('SELECT id, from_label, to_label, kind, body, created_at FROM messages WHERE team_id = ? ORDER BY id DESC LIMIT 300').all(id).reverse() as TeamDetail['messages'],
       checklist: this.checklist(id),
-      files: this.teamFiles(id),
+      files: this.teamFiles(id, FILES_SHOWN),
+      files_total: (this.db.prepare('SELECT count(*) n FROM file_changes WHERE team_id = ?').get(id) as { n: number }).n,
       decisions: this.db.prepare('SELECT id, actor, action, reason, created_at FROM po_decisions WHERE team_id = ? ORDER BY id DESC LIMIT 100').all(id) as TeamDetail['decisions'],
       summaries: this.summaries(id, 30),
       spent: jobSpent(this, id),

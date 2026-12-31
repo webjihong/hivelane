@@ -402,6 +402,8 @@ export interface SearchStatusView {
   vecReady: boolean; enabled: boolean; provider: string; model: string; dim: number | null;
   /** 전문 검색에 들어간 기록 수 · 그중 벡터로도 들어간 수 */
   docs: number; vectors: number;
+  /** 벡터로 만드는 기록 수(바뀐 파일 줄은 빼고) — vectors 는 이 가운데 들어간 수. 28 까지의 서버에는 없다 */
+  targets?: number;
   /** 지금 벡터를 만든 방식·모델(다르면 다시 색인 필요) */
   indexedWith: { provider: string | null; model: string } | null; modelMismatch: boolean;
   lastFullAt: string | null; lastFullCount: number | null; lastAddAt: string | null;
@@ -767,7 +769,10 @@ export interface TeamDetail {
   team: TeamView;
   messages: { id: number; from_label: string; to_label: string | null; kind: string; body: string; created_at: string }[];
   checklist: { idx: number; text: string; done: boolean; est_min?: number | null }[];
+  /** 바뀐 파일(앞 500개). 끝이 / 인 것은 새 파일이 아주 많은 폴더 한 줄(lines_added = 파일 수) */
   files: { path: string; change_type: string; lines_added: number; lines_removed: number }[];
+  /** 바뀐 파일 전체 수(files 는 앞부분만) */
+  files_total?: number;
   decisions: { id: number; actor: string; action: string; reason: string; created_at: string }[];
   summaries: { stage: string; body: string; created_at: string }[];
   /** 이 팀의 이미지 생성 기록(최근 것부터) */

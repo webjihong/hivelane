@@ -763,14 +763,15 @@ function IndexStatus({ ro, provider, model }: { ro: boolean; provider: string; m
   useEffect(() => { const iv = setInterval(() => void load(), running ? 1000 : 15000); return () => clearInterval(iv); }, [running]);
   const start = async () => { const r = await act(() => api<SearchStatusView>('/api/search/reindex', 'POST', {}), t('다시 색인을 시작했습니다')); if (r) setV(r); };
   if (!v) return null;
-  const pct = v.docs ? Math.round((v.vectors / v.docs) * 100) : 0;
+  const want = v.targets ?? v.docs; // 28 까지의 서버는 바뀐 파일까지 모두 셌다
+  const pct = want ? Math.round((v.vectors / want) * 100) : 0;
   if (provider === 'off') return <div className="ix small muted">{t('전문 검색 색인 {n}건 · 기록이 생길 때마다 바로 들어갑니다', { n: v.docs.toLocaleString() })}</div>;
   const needFull = v.vectors === 0 || v.modelMismatch;
   const recentErr = v.lastError && (!v.lastAddAt || (v.lastErrorAt ?? '') > v.lastAddAt) && (!v.lastFullAt || (v.lastErrorAt ?? '') > v.lastFullAt);
   return (
     <div className="ix">
       <div className="ix-h"><b>{t('색인 상태')}</b>{needFull ? <span className="chip warn-t">{t('다시 색인 필요')}</span> : pct >= 99 ? <span className="chip st-done">{t('최신')}</span> : <span className="chip">{t('일부')}</span>}</div>
-      <div className="ix-row"><span className="ix-k">{t('벡터 색인')}</span><span className="ol-bar"><i style={{ width: `${Math.min(100, pct)}%` }} /></span><span className="mono">{t('{done} / {total}건 ({pct}%)', { done: v.vectors.toLocaleString(), total: v.docs.toLocaleString(), pct })}</span></div>
+      <div className="ix-row"><span className="ix-k">{t('벡터 색인')}</span><span className="ol-bar"><i style={{ width: `${Math.min(100, pct)}%` }} /></span><span className="mono">{t('{done} / {total}건 ({pct}%)', { done: v.vectors.toLocaleString(), total: want.toLocaleString(), pct })}</span></div>
       <div className="ix-row"><span className="ix-k">{t('색인 모델')}</span><span className="mono">{v.indexedWith ? `${v.indexedWith.model}${v.dim ? ` · ${t('{n}차원', { n: v.dim })}` : ''}` : v.vectors ? `${t('기록 없음(이전 판에서 색인)')}${v.dim ? ` · ${t('{n}차원', { n: v.dim })}` : ''}` : '-'}</span>{v.modelMismatch && <span className="warn-t small">{t('지금 모델({model})과 달라 벡터 검색을 쓰지 않습니다 → 다시 색인', { model: v.model })}</span>}</div>
       <div className="ix-row"><span className="ix-k">{t('마지막 전체 색인')}</span><span>{v.lastFullAt ? `${fmtAt(v.lastFullAt)}${v.lastFullCount != null ? ` · ${t('{n}건', { n: v.lastFullCount.toLocaleString() })}` : ''}` : v.vectors ? t('기록 없음(이전 판) · 다시 색인하면 남습니다') : t('아직 없음')}</span></div>
       <div className="ix-row"><span className="ix-k">{t('마지막 추가')}</span><span>{fmtAt(v.lastAddAt)} <span className="muted small">{t('(새 기록은 생길 때 자동으로 들어감)')}</span></span></div>

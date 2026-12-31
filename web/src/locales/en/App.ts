@@ -14,4 +14,6 @@ export default {
   '총괄·엔진': 'Lead & engine',
   '팀 템플릿': 'Team templates',
   '화면': 'Display',
+  '서버가 {n}초째 대답하지 않습니다': 'The server has not responded for {n}s',
+  '맥이 바쁘거나 서버가 멈췄습니다. 쓴 글은 그대로 있고, 대답이 오면 이 줄은 사라집니다.': 'Your Mac is busy or the server is stuck. What you typed is kept, and this bar goes away once the server responds.',
 } as Record<string, string>;

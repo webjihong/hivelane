@@ -33,8 +33,19 @@ export function switchDraft(prev: DraftState, next: string | undefined, s: Stora
   saveDraft(prev.key, prev, s);
   return { key: next, ...loadDraft(next, s) };
 }
+/** 보낸 것만 뺀 초안: 기다리는 동안 이어 쓴 글과 새로 붙인 첨부는 남긴다 */
+export function afterSent<T extends Draft>(d: T, sent: Draft): T {
+  const v = sent.text.trim(); const now = d.text.trimStart();
+  const ids = new Set(sent.atts.map((a) => a.id));
+  return { ...d, text: now.startsWith(v) ? now.slice(v.length).trimStart() : d.text, atts: d.atts.filter((a) => !ids.has(a.id)) };
+}
+/** 화면에 없는(다른 화면으로 간) 입력창의 초안을 고친다. 그새 다시 열렸으면 그 입력창이 새로 읽게 알린다 */
+export function editDraft(k: string | undefined, f: (d: Draft) => Draft, s: Storage | null = store()): void {
+  if (!k) return;
+  saveDraft(k, f(loadDraft(k, s)), s);
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('hl-draft', { detail: k }));
+}
 /** 늦게 끝난 첨부 올리기: 올리기 시작한 입력창의 초안에 붙인다(그새 다른 입력창으로 갔어도) */
 export function addAttTo(k: string | undefined, att: Att, s: Storage | null = store()): void {
-  const d = loadDraft(k, s);
-  saveDraft(k, { ...d, atts: [...d.atts, att] }, s);
+  editDraft(k, (d) => ({ ...d, atts: [...d.atts, att] }), s);
 }

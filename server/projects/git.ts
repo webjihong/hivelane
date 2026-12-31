@@ -1,5 +1,6 @@
 import { st } from '../i18n.ts';
 import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { logger } from '../log.ts';
@@ -172,7 +173,6 @@ function isLink(p: string): boolean { try { return lstatSync(p).isSymbolicLink()
 
 export interface ChangeRow { path: string; change_type: string; lines_added: number; lines_removed: number }
 
-/** base 커밋 대비 지금 worktree 의 변경(커밋된 것 + 안 된 것 + 새 파일). node_modules 링크는 제외. */
 /**
  * 작업 중 변경 수: 커밋 안 한 변경(수정·추가·삭제·추적 안 한 파일). 가벼운 git status 한 번(색인 잠금 없이) · 실패하면 null.
  * 추적 안 한 폴더는 하나로 센다(-unormal) — 정확한 줄 수가 아니라 「지금 고치고 있다」를 보이려는 값이다.
@@ -184,6 +184,61 @@ export async function wipCount(wt: string): Promise<number | null> {
   return r.stdout.split('\n').filter((l) => l.trim() && !l.includes('node_modules')).length;
 }
 
+/** 새 파일을 하나하나 적는 상한: 폴더째 새로 생긴 곳에 이보다 많으면 폴더 한 줄로 */
+const DIR_MAX = 200;
+/** 그러고도 남은 새 파일의 전체 상한 */
+const NEW_MAX = 2000;
+
+/**
+ * 새 파일이 아주 많은 폴더(시험 출력·임시 자료 등)는 한 줄로 접는다: 경로 끝이 / 이고 줄 수 자리에 파일 수.
+ * 예전엔 수만 개를 하나하나 읽고 저장·색인해 턴이 끝날 때마다 서버가 수십 초씩 멈췄다.
+ * dirs = 폴더 전체가 새것인 곳(git ls-files --directory), 끝에 / 가 붙어 있다.
+ */
+export function foldUntracked(files: string[], dirs: string[], dirMax = DIR_MAX, max = NEW_MAX): { files: string[]; folded: { path: string; n: number }[] } {
+  if (files.length <= dirMax) return { files, folded: [] };
+  const known = new Set(dirs.filter((x) => x.endsWith('/')));
+  const by = new Map<string, string[]>();
+  let rest: string[] = [];
+  const put = (k: string, p: string) => { const l = by.get(k); if (l) l.push(p); else by.set(k, [p]); };
+  for (const p of files) {
+    let at = '';
+    for (let i = p.indexOf('/'); i >= 0; i = p.indexOf('/', i + 1)) if (known.has(p.slice(0, i + 1))) { at = p.slice(0, i + 1); break; }
+    if (at) put(at, p); else rest.push(p);
+  }
+  const folded: { path: string; n: number }[] = [];
+  for (const [path, l] of by) if (l.length > dirMax) folded.push({ path, n: l.length }); else for (const p of l) rest.push(p);
+  // 작은 폴더가 아주 많이 생긴 경우: 맨 위 폴더로 묶어 큰 것부터 접는다
+  if (rest.length > max) {
+    by.clear();
+    for (const p of rest) put(p.includes('/') ? p.slice(0, p.indexOf('/') + 1) : '', p);
+    let left = rest.length;
+    const gone = new Set<string>();
+    for (const [path, l] of [...by].filter(([k]) => k).sort((x, y) => y[1].length - x[1].length)) {
+      if (left <= max) break;
+      gone.add(path); left -= l.length;
+      const inner = folded.filter((f) => f.path.startsWith(path));
+      for (const f of inner) folded.splice(folded.indexOf(f), 1);
+      folded.push({ path, n: l.length + inner.reduce((n, f) => n + f.n, 0) });
+    }
+    rest = rest.filter((p) => !p.includes('/') || !gone.has(p.slice(0, p.indexOf('/') + 1)));
+    if (rest.length > max) { log.warn(`새 파일이 너무 많아 ${rest.length - max}개는 적지 않음`); rest = rest.slice(0, max); }
+  }
+  return { files: rest, folded };
+}
+
+/** 파일 줄 수(2MB 넘거나 못 읽으면 0) */
+async function lineCount(path: string): Promise<number> {
+  try {
+    const s = await stat(path);
+    if (!s.isFile() || s.size >= 2_000_000) return 0;
+    const b = await readFile(path);
+    let n = 1;
+    for (let i = b.indexOf(10); i >= 0; i = b.indexOf(10, i + 1)) n++;
+    return n;
+  } catch { return 0; }
+}
+
+/** base 커밋 대비 지금 worktree 의 변경(커밋된 것 + 안 된 것 + 새 파일). node_modules 링크는 제외. 새 파일이 아주 많은 폴더는 한 줄 */
 export async function collectChanges(wt: string, baseSha: string): Promise<ChangeRow[]> {
   const [num, status, untracked] = await Promise.all([
     git(wt, ['diff', '--numstat', '-M', baseSha]),
@@ -205,12 +260,15 @@ export async function collectChanges(wt: string, baseSha: string): Promise<Chang
     if (arrow) path = path.replace(/\{(.*) => (.*)\}/, '$2').replace(/^.* => /, '');
     rows.push({ path, change_type: types.get(path) ?? 'modified', lines_added: Number(a) || 0, lines_removed: Number(d) || 0 });
   }
-  for (const p of untracked.stdout.split('\n').filter(Boolean)) {
-    if (p.endsWith('node_modules') || p.includes('node_modules/')) continue;
-    let lines = 0;
-    try { const s = statSync(join(wt, p)); if (s.isFile() && s.size < 2_000_000) lines = readFileSync(join(wt, p), 'utf8').split('\n').length; } catch { /* 무시 */ }
-    rows.push({ path: p, change_type: 'added', lines_added: lines, lines_removed: 0 });
+  const fresh = untracked.stdout.split('\n').filter((p) => p && !p.endsWith('node_modules') && !p.includes('node_modules/'));
+  const dirs = fresh.length > DIR_MAX ? (await git(wt, ['ls-files', '--others', '--exclude-standard', '--directory', '--no-empty-directory'])).stdout.split('\n') : [];
+  const { files, folded } = foldUntracked(fresh, dirs);
+  for (let i = 0; i < files.length; i += 16) {
+    const part = files.slice(i, i + 16);
+    const n = await Promise.all(part.map((p) => lineCount(join(wt, p))));
+    part.forEach((p, j) => rows.push({ path: p, change_type: 'added', lines_added: n[j]!, lines_removed: 0 }));
   }
+  for (const f of folded) rows.push({ path: f.path, change_type: 'added', lines_added: f.n, lines_removed: 0 });
   return rows;
 }
 

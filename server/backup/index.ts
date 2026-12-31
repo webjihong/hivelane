@@ -9,8 +9,9 @@
 import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFile, mkdir, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { BackupConfig, BackupItem, BackupRunResult, BackupTarget, BackupView, PatchRules } from '../../shared/types.ts';
 import type { AppConfig } from '../config.ts';
 import { logger } from '../log.ts';
@@ -18,7 +19,8 @@ import { st } from '../i18n.ts';
 import type { Store } from '../store.ts';
 import { newId, nowIso, run } from '../util.ts';
 import { BACKUP_RE, makeTarget, type TargetIO } from './targets.ts';
-import * as sqliteVec from 'sqlite-vec';
+import { duty } from '../stall.ts';
+import { Offload } from '../db/offload.ts';
 import { DEFAULT_PATCH_RULES, filterPatchText, loadPatchRules } from '../projects/patchRules.ts';
 
 const log = logger('backup');
@@ -40,21 +42,22 @@ export const keychain: SecretStore = {
  * 스냅숏 DB 에서 의미 검색 색인(벡터, 수 GB 가 될 수 있음)만 비운다 — 표 정의는 남겨 복구 뒤 서버가 빈 벡터를 다시 채운다(10분 주기 보충).
  * 결과: 'skipped' · 'none'(색인 없음) · 'failed:…'(그대로 둠)
  */
-export function stripVectors(dbPath: string): string {
-  const db = new Database(dbPath);
-  try {
-    const row = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'search_vec'").get() as { sql: string } | undefined;
-    if (!row?.sql) return 'none';
-    sqliteVec.load(db);
-    db.exec('DROP TABLE search_vec');
-    db.exec(row.sql);
-    db.exec('VACUUM');
-    return 'skipped';
-  } catch (e) {
-    return `failed:${e instanceof Error ? e.message : String(e)}`.slice(0, 200);
-  } finally { db.close(); }
+export function stripVectors(dbPath: string): Promise<string> {
+  // DROP·VACUUM 은 수 GB 를 다시 쓴다(수십 초) — 본 스레드 밖에서
+  const w = new Offload(dbPath);
+  return w.strip(dbPath).catch((e) => `failed:${e instanceof Error ? e.message : String(e)}`.slice(0, 200)).finally(() => w.close());
 }
 
+/** 폴더 복사(사이사이 다른 요청을 받는다). 복사하는 사이 지워진 파일은 건너뛴다 */
+export async function copyTree(src: string, dst: string): Promise<void> {
+  await mkdir(dst, { recursive: true });
+  for (const e of await readdir(src, { recursive: true, withFileTypes: true })) {
+    if (!e.isFile()) continue;
+    const from = join(e.parentPath, e.name); const to = join(dst, from.slice(src.length));
+    await mkdir(dirname(to), { recursive: true });
+    try { await copyFile(from, to); } catch (x) { if ((x as NodeJS.ErrnoException).code !== 'ENOENT') throw x; }
+  }
+}
 /**
  * 정리 패치를 백업 폴더로: 50MB 넘는 패치는 통째로 빼고, 나머지는 바이너리·데이터 폴더 부분을 뺀 코드 패치만. 뺀 것은 목록으로.
  */
@@ -204,9 +207,9 @@ export class BackupManager {
     const out = join(work, name);
     try {
       await this.deps.store.db.backup(join(stage, 'hivelane.db')); // 쓰는 중에도 안전한 스냅숏(WAL 포함)
-      const vectors = cfg.skipVectors !== false ? stripVectors(join(stage, 'hivelane.db')) : 'included';
-      if (existsSync(this.deps.cfg.uploadsDir)) cpSync(this.deps.cfg.uploadsDir, join(stage, 'uploads'), { recursive: true });
-      const patches = cfg.includePatches ? stagePatches(join(this.deps.cfg.home, 'archive'), join(stage, 'archive'), cfg.patchRules ?? DEFAULT_PATCH_RULES) : { included: false as const };
+      const vectors = cfg.skipVectors !== false ? await stripVectors(join(stage, 'hivelane.db')) : 'included';
+      if (existsSync(this.deps.cfg.uploadsDir)) await copyTree(this.deps.cfg.uploadsDir, join(stage, 'uploads'));
+      const patches = cfg.includePatches ? duty('백업: 패치 모으기', () => stagePatches(join(this.deps.cfg.home, 'archive'), join(stage, 'archive'), cfg.patchRules ?? DEFAULT_PATCH_RULES)) : { included: false as const };
       writeFileSync(join(stage, 'manifest.json'), JSON.stringify({ app: 'hivelane', format: 1, created_at: at.toISOString(), reason, vectors, patches }, null, 2));
       const t = await run('tar', ['-czf', out, '-C', stage, '.'], { timeoutMs: 600_000 });
       if (t.code !== 0) throw new Error(st('압축 실패: {err}', { err: t.stderr.trim() }));

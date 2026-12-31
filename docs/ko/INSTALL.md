@@ -128,6 +128,7 @@ DB 구조 변경(마이그레이션)은 서버가 켜질 때 저절로 적용됩
 | 증상 | 확인 |
 | --- | --- |
 | 화면이 안 뜸 | `npm run service:status`, `~/.hivelane/logs/server.log`, `~/.hivelane/logs/launchd.err.log` |
+| 「서버가 N초째 대답하지 않습니다」 | 맥이 바쁘거나 서버가 멈춘 것입니다. 쓴 글은 남습니다. 되풀이되면 `~/.hivelane/logs/server.log` 에서 `[stall]` 줄을 보세요. 멈출 때의 마지막 요청·조회·작업이 적혀 있습니다 |
 | 팀이 바로 실패 · 로그인 오류 | 사이드바 「인증」이 빨간색이면 **재인증**. 또는 터미널에서 `claude auth login` |
 | 토큰 줄이 안 보임 | API 키·Bedrock 등 구독이 아닌 로그인에서는 플랜 사용량이 없습니다 |
 | PR 목록이 비어 있음 | `gh auth status` · 저장소에 GitHub 원격이 있는지 |

@@ -19,6 +19,7 @@ import type { AppConfig } from './config.ts';
 import { logger } from './log.ts';
 import type { Store } from './store.ts';
 import { todosOf } from './todos.ts';
+import { duty } from './stall.ts';
 import { nowIso } from './util.ts';
 
 const log = logger('purge');
@@ -108,7 +109,9 @@ export function flushRotations(store: Store, dirs: string[], busy: (agentId: str
 }
 
 /** 완전 삭제 */
-export function purgeMessages(store: Store, cfg: AppConfig, items: PurgeItem[], o: { by: string; dirs?: string[]; busy?: (agentId: string) => boolean }): PurgeResult {
+export function purgeMessages(store: Store, cfg: AppConfig, items: PurgeItem[], o: PurgeOpts): PurgeResult { return duty('대화 완전 삭제', () => purge(store, cfg, items, o)); }
+interface PurgeOpts { by: string; dirs?: string[]; busy?: (agentId: string) => boolean }
+function purge(store: Store, cfg: AppConfig, items: PurgeItem[], o: PurgeOpts): PurgeResult {
   const dirs = o.dirs ?? claudeDirs(cfg);
   const busy = o.busy ?? (() => false);
   const po = [...new Set(items.filter((i) => i.src === 'po').map((i) => i.id))];

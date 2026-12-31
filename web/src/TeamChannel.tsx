@@ -8,6 +8,7 @@ import { ApprovalBatch, WindowButton } from './Connections.tsx';
 import { NewBelow, useStickToBottom } from './stick.tsx';
 import type { StateSnapshot, TeamDetail, TeamView } from '../../shared/types.ts';
 import { ChatInput } from './ChatInput.tsx';
+import type { SendOpts } from './send.ts';
 import { DOT_LABEL, dotOf, isApproval, onWait, sideNote } from './chan.ts';
 import { act, api, clock, go, refreshState, toast, useBox } from './store.ts';
 import { Team, useTeamDetail } from './Team.tsx';
@@ -124,10 +125,10 @@ export function TeamChannel({ id, snap, detail }: { id: string; snap: StateSnaps
     if (r?.result === 'queued') toast(shut ? t('받아 두었습니다 · {t} 운영 시작 때 처리', { t: start }) : t('받아 두었습니다 · 팀이 다시 돌면 반영'), 'info');
     setWhen('start');
   };
-  const send = async (text: string) => {
+  const send = async (text: string, _mode?: unknown, o?: SendOpts) => {
     const b = shut ? { text, when } : { text };
-    if (asking) { const r = await act(() => api<{ result?: string }>(`/api/teams/${encodeURIComponent(tm.id)}/answer`, 'POST', b)); if (r === undefined) return false; sent(r); await refreshState(); reload(); return true; }
-    const r = await act(() => api<{ result: 'delivered' | 'queued' }>(`/api/teams/${encodeURIComponent(tm.id)}/message`, 'POST', b));
+    if (asking) { const r = await act(() => api<{ result?: string }>(`/api/teams/${encodeURIComponent(tm.id)}/answer`, 'POST', b, o)); if (r === undefined) return false; sent(r); void refreshState(); reload(); return true; }
+    const r = await act(() => api<{ result: 'delivered' | 'queued' }>(`/api/teams/${encodeURIComponent(tm.id)}/message`, 'POST', b, o));
     if (!r) return false;
     sent(r);
     sb.stickNow();

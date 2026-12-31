@@ -116,6 +116,8 @@
 - 테이블: settings, projects, team_templates, tasks, proposals, teams, agents, messages, agent_events, runs, file_changes, work_summaries, search_fts(FTS5 trigram), search_vec(선택), resource_samples, po_events, po_decisions, po_chat, push_subscriptions, checklist.
 - 모든 기록에 project_id·task_id·team_id.
 - 검색: 조회 도구 우선 → FTS5 → 벡터(Ollama 또는 Voyage 설정 시, 없으면 꺼짐).
+- 본 스레드를 오래 잡지 않는다: 큰 읽기는 `server/db/offload.ts`(읽기 전용 스레드), 많은 줄 쓰기는 나눠서. 긴 동기 작업은 `duty()` 로 이름을 붙인다. 2초 넘게 멈추면 `server/stall.ts` 가 `[stall]` 로 적는다. 「바뀐 파일」 줄은 전문 검색에만 넣고 벡터로는 만들지 않는다.
+- 보내기·올리기는 `x-hivelane-key` 로 한 번만 처리한다(`server/http/once.ts`). 접속 확인을 못 끝내면 503 `check_busy`(처리하지 않음)이고, 화면이 같은 열쇠로 다시 보낸다.
 
 ## 10. 원격 접속·알림
 

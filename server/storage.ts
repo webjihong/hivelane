@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import type { AppConfig } from './config.ts';
 import type { StorageView } from '../shared/types.ts';
 import type { Store } from './store.ts';
+import { offload } from './db/offload.ts';
+import { duty } from './stall.ts';
 import { run } from './util.ts';
 import { serverLang, st } from './i18n.ts';
 
@@ -35,10 +37,20 @@ let cache: { at: number; lang: string; v: StorageView } | null = null;
 /** Hivelane 이 쓰는 저장 공간: DB(표 묶음별)·폴더·Ollama 모델 */
 export async function storageReport(cfg: AppConfig, store: Store, fresh = false): Promise<StorageView> {
   if (!fresh && cache && cache.lang === serverLang() && Date.now() - cache.at < 60_000) return cache.v;
+  // 큰 DB 는 재는 데 1분 넘게 걸린다. 그 사이 또 열어도 하나만 잰다
+  let p = measuring.get(store);
+  if (!p) measuring.set(store, p = measure(cfg, store).finally(() => measuring.delete(store)));
+  return p;
+}
+const measuring = new WeakMap<Store, Promise<StorageView>>();
+
+async function measure(cfg: AppConfig, store: Store): Promise<StorageView> {
   const db = store.db;
   const owner = new Map((db.prepare("SELECT name, tbl_name FROM sqlite_master WHERE type IN ('table','index')").all() as { name: string; tbl_name: string }[]).map((r) => [r.name, r.tbl_name]));
   let byTable: { name: string; bytes: number }[] = [];
-  try { byTable = db.prepare('SELECT name, sum(pgsize) bytes FROM dbstat GROUP BY name').all() as { name: string; bytes: number }[]; } catch { /* dbstat 없음 */ }
+  // dbstat 은 DB 파일을 처음부터 끝까지 읽는다(수 GB 면 수십 초) — 본 스레드 밖에서
+  const far = offload(db, 'slow');
+  try { byTable = await far.all<{ name: string; bytes: number }>('SELECT name, sum(pgsize) bytes FROM dbstat GROUP BY name'); } catch { /* dbstat 없음 */ }
   const groups = new Map<string, { label: string; note: string; bytes: number }>();
   const defs = GROUPS();
   for (const t of byTable) {
@@ -51,7 +63,7 @@ export async function storageReport(cfg: AppConfig, store: Store, fresh = false)
   }
   const pageSize = (db.pragma('page_size', { simple: true }) as number) || 4096;
   const free = ((db.pragma('freelist_count', { simple: true }) as number) || 0) * pageSize;
-  const count = (sql: string) => { try { return (db.prepare(sql).get() as { n: number }).n; } catch { return 0; } };
+  const count = async (sql: string) => { try { return (await far.all<{ n: number }>(sql))[0]?.n ?? 0; } catch { return 0; } };
   const archiveDir = join(cfg.home, 'archive');
   const [worktrees, archive, logs, uploads, po, standing, ollama] = await Promise.all([
     du(cfg.worktreesDir), du(archiveDir), du(cfg.logsDir), du(cfg.uploadsDir), du(cfg.poDir), du(cfg.standingDir), du(join(homedir(), '.ollama', 'models')),
@@ -62,8 +74,8 @@ export async function storageReport(cfg: AppConfig, store: Store, fresh = false)
     db: { file: size(cfg.dbPath), wal: size(`${cfg.dbPath}-wal`), shm: size(`${cfg.dbPath}-shm`), free },
     groups: [...groups.values()].sort((a, b) => b.bytes - a.bytes),
     counts: {
-      teams: count('SELECT count(*) n FROM teams'), messages: count('SELECT count(*) n FROM messages'), events: count('SELECT count(*) n FROM agent_events'),
-      chat: count('SELECT count(*) n FROM po_chat'), docs: count('SELECT count(*) n FROM search_fts'), patches: count('SELECT count(*) n FROM cleanup_log WHERE patch_path IS NOT NULL'),
+      teams: await count('SELECT count(*) n FROM teams'), messages: await count('SELECT count(*) n FROM messages'), events: await count('SELECT count(*) n FROM agent_events'),
+      chat: await count('SELECT count(*) n FROM po_chat'), docs: await count('SELECT count(*) n FROM fts_map'), patches: await count('SELECT count(*) n FROM cleanup_log WHERE patch_path IS NOT NULL'),
     },
     dirs: [
       { key: 'worktrees', label: st('worktree(팀 작업 폴더)'), path: cfg.worktreesDir, bytes: worktrees, note: st('끝난 지 7일(설정) 지나면 자동 정리 · node_modules 는 링크라 대부분 안 셈') },
@@ -81,6 +93,9 @@ export async function storageReport(cfg: AppConfig, store: Store, fresh = false)
 
 /** DB 압축: WAL 비우고 VACUUM(빈 공간 돌려받기). 잠깐 쓰기가 멈춘다 */
 export function compactDb(store: Store): { before: number; after: number } {
+  return duty('DB 압축', () => compact(store));
+}
+function compact(store: Store): { before: number; after: number } {
   const db = store.db;
   const pages = () => ((db.pragma('page_count', { simple: true }) as number) || 0) * ((db.pragma('page_size', { simple: true }) as number) || 4096);
   const before = pages();

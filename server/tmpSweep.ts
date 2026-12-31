@@ -5,6 +5,7 @@
 import { lstatSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { duty } from './stall.ts';
 
 export const DAY_MS = 86_400_000;
 
@@ -20,7 +21,8 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
  * root 바로 아래에서 이름이 re 에 맞고 하루 넘게 쓰지 않은 것만 지운다. re 의 첫 묶음은 만든 프로세스 번호(있으면 살아 있는 동안 남긴다).
  * 심볼릭 링크·남의 것은 건드리지 않고, 폴더 안의 링크는 링크만 지운다(가리키는 곳은 그대로). 확인하지 못한 것은 남긴다.
  */
-export function sweepTemp(re: RegExp, o: { root?: string; maxAgeMs?: number; now?: number } = {}): string[] {
+export function sweepTemp(re: RegExp, o: { root?: string; maxAgeMs?: number; now?: number } = {}): string[] { return duty('임시 폴더 정리', () => sweep(re, o)); }
+function sweep(re: RegExp, o: { root?: string; maxAgeMs?: number; now?: number }): string[] {
   const root = o.root ?? tmpdir();
   const cut = (o.now ?? Date.now()) - (o.maxAgeMs ?? DAY_MS);
   const gone: string[] = [];

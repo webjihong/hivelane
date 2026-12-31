@@ -11,7 +11,9 @@ import { VERSION } from '../version.ts';
 import { expandFrom, purgeMessages } from '../purge.ts';
 import { logSuper, setSuper, superPlan, superView } from '../teams/superPerm.ts';
 import { HUMAN_READS, isWrite, needsHuman, worthLogging } from './guard.ts';
-import { notHuman, notHumanText, notSession, whyText } from './human.ts';
+import { BUSY, notHuman, notHumanText, notSession, whyText } from './human.ts';
+import { onceOf } from './once.ts';
+import { markHttp } from '../stall.ts';
 import { permitLogs } from '../teams/permits.ts';
 import { argKey } from '../mcp/browserLook.ts';
 import { isDevSite, siteFromInput } from '../../shared/site.ts';
@@ -123,9 +125,12 @@ export function createApp(d: AppDeps): Hono<Env> {
   const human = (c: Context<Env>): Promise<string | null> => cfg.testServer ? Promise.resolve(null) : (d.human ?? notHuman)(c.env?.incoming, c.env?.incoming?.socket?.localPort === cfg.remotePort, cfg.dev);
   const humanOnly = async (c: Context<Env>, next: () => Promise<void>): Promise<Response | void> => {
     const why = await human(c);
+    // 맥이 바빠 확인을 못 끝낸 것은 「사람이 아님」과 다르다: 처리하지 않는 것은 같지만 화면이 다시 보낼 수 있게 알린다
+    if (why === BUSY) return c.json({ error: st('맥이 바빠 어디서 온 요청인지 확인하지 못했습니다. 잠시 뒤 다시 하세요.'), code: 'check_busy' }, 503);
     if (why) return c.json({ error: notHumanText(why), code: 'not_human' }, 403);
     await next();
   };
+  app.use('*', async (c, next) => { markHttp(c.req.method, c.req.path); await next(); });
   app.use('/api/*', async (c, next) => {
     const r = await gate(c, next);
     const res = r instanceof Response ? r : c.res;
@@ -433,17 +438,18 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.post('/api/teams/:id/background/:task/stop', async (c) => { if (!await orch.stopBackground(team(c.req.param('id')).id, c.req.param('task'))) throw new HttpError(409, st('이미 끝났거나 끄지 못했습니다')); return c.json({ ok: true }); });
   app.post('/api/po/cancel', async (c) => c.json({ ok: await po.cancel(orgOf(c)) }));
   /* ---------- 이미지 첨부 ---------- */
-  app.post('/api/uploads', async (c) => {
+  const once = onceOf(store);
+  app.post('/api/uploads', (c) => once(c, 'upload', async () => {
     const b = await body(c, z.object({ type: z.string().max(200), data: z.string().max(28_500_000), name: z.string().max(300).optional() }));
-    try { const id = saveUpload(cfg, b.type, b.data, b.name); return c.json({ id, url: `/api/uploads/${id}` }); }
+    try { const id = await saveUpload(cfg, b.type, b.data, b.name); return { id, url: `/api/uploads/${id}` }; }
     catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)); }
-  });
+  }));
   app.get('/api/uploads/:id', (c) => {
     const f = readUpload(cfg, c.req.param('id'));
     if (!f) throw new HttpError(404, st('없는 파일입니다'));
     return c.body(new Uint8Array(f.buf), 200, { 'content-type': f.type, 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=31536000, immutable' });
   });
-  app.post('/api/chat', async (c) => { const b = await body(c, z.object({ text: z.string().min(1).max(MSG_MAX), mode: z.enum(['queue', 'inject', 'first']).optional() })); po.say(b.text, orgOf(c), b.mode); return c.json({ ok: true }); });
+  app.post('/api/chat', (c) => once(c, `chat:${orgOf(c)}`, async () => { const b = await body(c, z.object({ text: z.string().min(1).max(MSG_MAX), mode: z.enum(['queue', 'inject', 'first']).optional() })); po.say(b.text, orgOf(c), b.mode); return { ok: true }; }));
   // 총괄 대기열: 지금 반영 · 먼저 · 차례대로 · 취소 · 고치기 · 순서 · 이어서 하지 않기
   app.post('/api/po/queue/:id', async (c) => {
     const b = await body(c, z.object({ action: z.enum(['inject', 'first', 'queue', 'cancel', 'edit']), text: z.string().max(MSG_MAX).optional() }));
@@ -550,8 +556,8 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.delete('/api/teams/:id/waits/:wid', (c) => { team(c.req.param('id')); return c.json({ ok: (orch.waits?.cancel(c.req.param('id'), c.req.param('wid'), '사용자') ?? 0) > 0 }); });
   app.post('/api/teams/:id/pin', async (c) => { const b = await body(c, z.object({ on: z.boolean() })); team(c.req.param('id')); orch.pin(c.req.param('id'), b.on); return c.json({ ok: true }); });
   app.post('/api/teams/:id/priority', async (c) => { const b = await body(c, z.object({ priority: priorityZ })); team(c.req.param('id')); orch.setPriority(c.req.param('id'), b.priority as Priority); return c.json({ ok: true }); });
-  app.post('/api/teams/:id/answer', async (c) => { const b = await body(c, sayZ); team(c.req.param('id')); notifier.seen?.({ view: `team:${c.req.param('id')}` }); return c.json({ ok: true, result: orch.answer(c.req.param('id'), b.text, '사용자', { when: b.when }) }); });
-  app.post('/api/teams/:id/message', async (c) => { const b = await body(c, sayZ); team(c.req.param('id')); return c.json({ result: orch.message(c.req.param('id'), b.text, 'user', undefined, { when: b.when }) }); });
+  app.post('/api/teams/:id/answer', (c) => once(c, `team:${c.req.param('id')}`, async () => { const b = await body(c, sayZ); team(c.req.param('id')); notifier.seen?.({ view: `team:${c.req.param('id')}` }); return { ok: true, result: orch.answer(c.req.param('id'), b.text, '사용자', { when: b.when }) }; }));
+  app.post('/api/teams/:id/message', (c) => once(c, `team:${c.req.param('id')}`, async () => { const b = await body(c, sayZ); team(c.req.param('id')); return { result: orch.message(c.req.param('id'), b.text, 'user', undefined, { when: b.when }) }; }));
   app.patch('/api/teams/:id/env', async (c) => {
     localOnly(c);
     const t = team(c.req.param('id'));
@@ -1028,8 +1034,8 @@ export function createApp(d: AppDeps): Hono<Env> {
   app.post('/api/ollama/stop', async (c) => { localOnly(c); ol().stop(); return c.json(await ol().status()); });
   app.post('/api/ollama/pull', async (c) => { localOnly(c); const b = await body(c, z.object({ model: z.string().min(1).max(100) })); olDo(() => ol().pull(b.model)); return c.json(await ol().status()); });
   app.get('/api/remote', async (c) => c.json({ ownerLogin: store.getSettings().ownerLogin, lastRemote: store.getKv('last_remote_login', null), remotePort: d.cfg.remotePort, tailscale: await tailscaleState(d.cfg.remotePort, !!c.req.query('fresh')).catch(() => null) }));
-  app.post('/api/search/reindex', (c) => { localOnly(c); try { return c.json(search.startReindex()); } catch (e) { throw new HttpError(409, e instanceof Error ? e.message : String(e)); } });
-  app.get('/api/search/status', (c) => c.json(search.status()));
+  app.post('/api/search/reindex', async (c) => { localOnly(c); try { return c.json(await search.startReindex()); } catch (e) { throw new HttpError(409, e instanceof Error ? e.message : String(e)); } });
+  app.get('/api/search/status', async (c) => c.json(await search.status()));
   app.get('/api/storage', async (c) => c.json(await storageReport(cfg, store, !!c.req.query('fresh'))));
   app.post('/api/storage/compact', (c) => { localOnly(c); return c.json(compactDb(store)); });
   app.get('/api/search', async (c) => c.json(await search.search(c.req.query('q') ?? '', { projectId: c.req.query('project') || null })));

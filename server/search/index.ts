@@ -1,5 +1,6 @@
 import * as sqliteVec from 'sqlite-vec';
 import { bus } from '../bus.ts';
+import { offload } from '../db/offload.ts';
 import { logger } from '../log.ts';
 import { st } from '../i18n.ts';
 import type { Store } from '../store.ts';
@@ -14,19 +15,27 @@ interface VecMeta { dim: number; provider?: string; model?: string; lastFullAt?:
 
 interface IndexedEvent { sourceType: string; sourceId: string; text: string; teamId: string | null; projectId: string | null }
 
+/**
+ * 벡터로 만드는 기록. 「바뀐 파일」(source_type file)은 뺀다: 파일 경로와 줄 수뿐이라 뜻으로 찾을 것이 없는데
+ * 수십만 건이 쌓여 색인의 95% 를 차지하고, 벡터 검색을 느리게 하고 결과를 경로로 채웠다. 경로는 전문 검색과 find_changes 로 찾는다.
+ */
+export const VEC_TYPES = "('chat','message','summary','knowledge')";
+const TARGETS = `SELECT rowid FROM fts_map WHERE source_type IN ${VEC_TYPES}`;
+
 /** 검색: FTS5(trigram) 기본 + 설정 시 벡터(sqlite-vec). */
 export class Search {
   private vecReady = false;
   private dim = 0;
   private queue: IndexedEvent[] = [];
   private draining = false;
+  private filling = false;
   private job: { running: boolean; done: number; total: number; error: string | null; startedAt: string } | null = null;
 
   constructor(private store: Store) {
     try { sqliteVec.load(store.db); this.vecReady = true; } catch (e) { log.warn('sqlite-vec 로드 실패, 벡터 검색 꺼짐', e); }
     const meta = store.getKv<VecMeta | null>('vec_meta', null);
     if (meta && this.vecReady) this.dim = meta.dim;
-    bus.on('indexed', (e: IndexedEvent) => { if (this.enabled()) { this.queue.push(e); void this.drain(); } });
+    bus.on('indexed', (e: IndexedEvent) => { if (e.sourceType !== 'file' && this.enabled()) { this.queue.push(e); void this.drain(); } });
   }
 
   enabled(): boolean { return this.vecReady && this.store.getSettings().embedding.provider !== 'off'; }
@@ -60,16 +69,18 @@ export class Search {
   private patchMeta(p: Partial<VecMeta>): void { this.store.setKv('vec_meta', { ...this.meta(), ...p }); }
 
   /** 색인 상태(설정 화면): 기록 수·벡터 수·마지막 색인·모델·오류·진행 중 작업 */
-  status(): SearchStatusView {
+  async status(): Promise<SearchStatusView> {
     const e = this.store.getSettings().embedding;
     const m = this.meta();
-    const docs = (this.store.db.prepare('SELECT count(*) n FROM search_fts').get() as { n: number }).n;
-    let vectors = 0;
-    if (this.vecReady && this.dim) { try { vectors = (this.store.db.prepare('SELECT count(*) n FROM search_vec').get() as { n: number }).n; } catch { vectors = 0; } }
+    // 수십만 건을 세므로 본 스레드 밖에서(설정 화면이 15초마다 부른다)
+    const count = async (sql: string) => { try { return (await offload(this.store.db).all<{ n: number }>(sql))[0]?.n ?? 0; } catch { return 0; } };
+    const docs = await count('SELECT count(*) n FROM fts_map');
+    const targets = await count(`SELECT count(*) n FROM (${TARGETS})`);
+    const vectors = this.vecReady && this.dim ? await count(`SELECT count(*) n FROM (${TARGETS}) WHERE rowid IN (SELECT rowid FROM search_vec_rowids)`) : 0;
     const indexedWith = m.model ? { provider: m.provider ?? null, model: m.model } : null;
     return {
       vecReady: this.vecReady, enabled: this.enabled(), provider: e.provider, model: e.model, dim: this.dim || null,
-      docs, vectors, indexedWith, modelMismatch: !!indexedWith && (indexedWith.provider !== e.provider || indexedWith.model !== e.model) && vectors > 0,
+      docs, targets, vectors, indexedWith, modelMismatch: !!indexedWith && (indexedWith.provider !== e.provider || indexedWith.model !== e.model) && vectors > 0,
       lastFullAt: m.lastFullAt ?? null, lastFullCount: m.lastFullCount ?? null, lastAddAt: m.lastAddAt ?? null,
       lastError: m.lastError ?? null, lastErrorAt: m.lastErrorAt ?? null, job: this.job ? { ...this.job } : null,
     };
@@ -84,11 +95,11 @@ export class Search {
     const e = this.store.getSettings().embedding;
     const m = this.meta();
     if (m.model && (m.model !== e.model || m.provider !== e.provider)) return 0;
-    const rows = (this.dim
-      ? this.store.db.prepare('SELECT rowid, text FROM search_fts WHERE rowid NOT IN (SELECT rowid FROM search_vec) ORDER BY rowid LIMIT ?').all(limit)
-      : this.store.db.prepare('SELECT rowid, text FROM search_fts ORDER BY rowid LIMIT ?').all(limit)) as { rowid: number; text: string }[];
+    if (this.filling) return 0;
+    this.filling = true;
     let n = 0;
     try {
+      const rows = await offload(this.store.db).all<{ rowid: number; text: string }>(`SELECT rowid, text FROM search_fts WHERE rowid IN (${TARGETS}${this.dim ? ' AND rowid NOT IN (SELECT rowid FROM search_vec_rowids)' : ''} ORDER BY rowid LIMIT ?)`, limit);
       for (let i = 0; i < rows.length; i += 32) {
         const batch = rows.slice(i, i + 32);
         const vecs = await this.embed(batch.map((r) => r.text.slice(0, 4000)));
@@ -101,13 +112,13 @@ export class Search {
     } catch (err) {
       this.patchMeta({ lastError: err instanceof Error ? err.message : String(err), lastErrorAt: new Date().toISOString() });
       return n;
-    }
+    } finally { this.filling = false; }
     if (n) this.patchMeta({ lastAddAt: new Date().toISOString(), lastError: null, ...(m.model ? {} : { provider: e.provider, model: e.model }) });
     return n;
   }
 
   /** 다시 색인을 백그라운드로 시작(진행률은 status().job) */
-  startReindex(): SearchStatusView {
+  startReindex(): Promise<SearchStatusView> {
     if (!this.enabled()) throw new Error(st('임베딩이 꺼져 있습니다'));
     if (this.job?.running) return this.status();
     this.job = { running: true, done: 0, total: 0, error: null, startedAt: new Date().toISOString() };
@@ -136,19 +147,21 @@ export class Search {
     } finally { this.draining = false; }
   }
 
-  /** 지금까지의 FTS 기록 전체를 벡터로 다시 색인. */
+  /** 지금까지의 기록(바뀐 파일 줄 빼고) 전체를 벡터로 다시 색인. */
   async reindexAll(): Promise<number> {
     if (!this.enabled()) throw new Error(st('임베딩이 꺼져 있습니다'));
-    const rows = this.store.db.prepare('SELECT rowid, text FROM search_fts').all() as { rowid: number; text: string }[];
+    const ids = (await offload(this.store.db).all<{ rowid: number }>(`${TARGETS} ORDER BY rowid`)).map((r) => r.rowid);
     const e = this.store.getSettings().embedding;
     const m = this.meta();
     // 모델이 바뀌었으면 예전 벡터와 섞이지 않게 비우고 시작(차원이 같아도 뜻 공간이 다르다)
     if (this.dim && (m.model !== e.model || m.provider !== e.provider)) { this.store.db.exec('DROP TABLE IF EXISTS search_vec'); this.dim = 0; }
-    if (this.job) this.job.total = rows.length;
+    if (this.job) this.job.total = ids.length;
     let n = 0;
     try {
-      for (let i = 0; i < rows.length; i += 32) {
-        const batch = rows.slice(i, i + 32);
+      const read = this.store.db.prepare('SELECT rowid, text FROM search_fts WHERE rowid = ?');
+      for (let i = 0; i < ids.length; i += 32) {
+        const batch = ids.slice(i, i + 32).flatMap((id) => (read.get(id) as { rowid: number; text: string } | undefined) ?? []);
+        if (!batch.length) continue;
         const vecs = await this.embed(batch.map((r) => r.text.slice(0, 4000)));
         if (!vecs[0]) continue;
         this.ensureVecTable(vecs[0].length);
@@ -178,14 +191,15 @@ export class Search {
     if (opts.orgId) { filters.push('rowid IN (SELECT rowid FROM fts_map WHERE org_id = ? OR org_id IS NULL)'); args.push(opts.orgId); }
     const where = filters.length ? ' AND ' + filters.join(' AND ') : '';
     const hits: (Hit & { rowid?: number })[] = [];
+    const db = offload(this.store.db); // 기록이 많으면 몇 초씩 걸린다 — 본 스레드 밖에서
     const words = term.split(/\s+/).filter(Boolean);
     if (words.every((w) => [...w].length >= 3)) {
       const match = words.map((w) => `"${w.replace(/"/g, '""')}"`).join(' ');
-      const rows = this.store.db.prepare(`SELECT rowid, *, bm25(search_fts) AS score FROM search_fts WHERE search_fts MATCH ?${where} ORDER BY score LIMIT ?`).all(match, ...args, limit) as (Hit & { rowid: number })[];
+      const rows = await db.all<Hit & { rowid: number }>(`SELECT rowid, *, bm25(search_fts) AS score FROM search_fts WHERE search_fts MATCH ?${where} ORDER BY score LIMIT ?`, match, ...args, limit);
       hits.push(...rows.map((r) => ({ ...r, via: 'fts' as const })));
     } else {
       const like = words.map(() => 'text LIKE ?').join(' AND ');
-      const rows = this.store.db.prepare(`SELECT rowid, *, 0 AS score FROM search_fts WHERE ${like}${where} ORDER BY rowid DESC LIMIT ?`).all(...words.map((w) => `%${w}%`), ...args, limit) as (Hit & { rowid: number })[];
+      const rows = await db.all<Hit & { rowid: number }>(`SELECT rowid, *, 0 AS score FROM search_fts WHERE ${like}${where} ORDER BY rowid DESC LIMIT ?`, ...words.map((w) => `%${w}%`), ...args, limit);
       hits.push(...rows.map((r) => ({ ...r, via: 'like' as const })));
     }
     const vm = this.meta();
@@ -194,7 +208,7 @@ export class Search {
       try {
         const [v] = await this.embed([term]);
         if (v && v.length === this.dim) {
-          const near = this.store.db.prepare('SELECT rowid, distance FROM search_vec WHERE embedding MATCH ? ORDER BY distance LIMIT ?').all(new Float32Array(v), limit * 2) as { rowid: number; distance: number }[];
+          const near = await db.all<{ rowid: number; distance: number }>(`SELECT rowid, distance FROM search_vec WHERE embedding MATCH ? AND k = ? AND rowid IN (${TARGETS}) ORDER BY distance`, new Float32Array(v), limit * 2);
           const seen = new Set(hits.map((h) => `${h.source_type}:${h.source_id}`));
           for (const n of near) {
             const r = this.store.db.prepare(`SELECT rowid, * FROM search_fts WHERE rowid = ?${where}`).get(n.rowid, ...args) as (Hit & { rowid: number }) | undefined;

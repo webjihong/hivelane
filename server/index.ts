@@ -53,6 +53,7 @@ import { TermRun } from './termRun.ts';
 import { initSuperSeal } from './teams/superPerm.ts';
 import { leadNotify } from './notify/route.ts';
 import { Watcher } from './watch.ts';
+import { startStallWatch, watchDb } from './stall.ts';
 import { decideShowCost, setCostShown } from './costShow.ts';
 import type { RestartBusy } from '../shared/restart.ts';
 import { backupBeforeMigrate, readOp } from './restart/files.ts';
@@ -64,6 +65,8 @@ const cfg = loadConfig();
 ensureDirs(cfg);
 initLog(cfg.logsDir);
 const log = logger('main');
+// 본 스레드가 멈추면 다른 스레드가 무엇을 하다 멈췄는지 기록한다(시작 중에도)
+startStallWatch(join(cfg.logsDir, 'server.log'));
 // 복구를 골랐으면 DB 를 열기 전에 풀어 둔 백업으로 바꿔 끼운다
 // 재시작 전 점검의 시험 기동: DB 사본·다른 포트로 「뜨는지」만 본다 — 팀·알림·외부 연결·주기 작업을 하나도 시작하지 않는다
 const trial = process.env.HIVELANE_TRIAL === '1';
@@ -79,6 +82,7 @@ if (!trial && RestartManager.pending(cfg.home)) { restartGate.booting = true; re
 // 새 코드가 DB 구조를 바꾸려 하면 먼저 복제해 둔다(되돌릴 때 이 백업으로)
 if (!trial) { const r = backupBeforeMigrate(cfg, readOp(cfg.home)); if (r) log.warn(`DB 구조 변경 ${r.added.length}건(${r.added.join(', ')}) · 바꾸기 전 백업 ${r.backup}`); }
 const store = new Store(openDb(cfg.dbPath));
+watchDb(store.db);
 initServerI18n(() => store.getSettings().lang ?? 'ko', SERVER_EN);
 // 비용 과대 기록 바로잡기(한 번만): 세션 누적액을 턴마다 통째로 더하던 것을 증분으로 다시 계산 — 먼저 DB 를 백업한다
 if (!trial && !store.getKv<string | null>('cost_recalc:v1', null)) {

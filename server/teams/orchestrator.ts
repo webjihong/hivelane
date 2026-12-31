@@ -1162,7 +1162,8 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (!allowed.includes(otherId)) return `팀 ${otherId} 의 기록은 읽을 수 없다(허용 목록: ${allowed.join(', ') || '없음'}).`;
     const d = store.teamDetail(otherId);
     if (!d) return '없는 팀이다.';
-    const files = d.files.map((f) => `${f.path} (+${f.lines_added} -${f.lines_removed})`).join('\n');
+    const more = (d.files_total ?? 0) - d.files.length;
+    const files = d.files.map((f) => f.path.endsWith('/') ? `${f.path} (새 파일 ${f.lines_added}개)` : `${f.path} (+${f.lines_added} -${f.lines_removed})`).join('\n') + (more > 0 ? `\n… 외 ${more}개` : '');
     const msgs = d.messages.filter((m) => !q || m.body.includes(q)).slice(-15).map((m) => `${m.created_at} ${m.from_label}: ${truncate(m.body, 400)}`).join('\n');
     return `# ${d.team.title} (${d.team.state})\n## 요약\n${d.summaries.slice(0, 5).map((s) => `[${s.stage}] ${truncate(s.body, 500)}`).join('\n')}\n## 바뀐 파일\n${files || '(없음)'}\n## 대화\n${msgs}`;
   }
@@ -1275,7 +1276,7 @@ ${msgs.map((m) => `- ${m.from_label}→${m.to_label ?? ''} (${m.kind}): ${trunca
     if (!t?.worktree_path || !t.base_sha) return;
     try {
       const [rows, wip] = await Promise.all([collectChanges(t.worktree_path, t.base_sha), wipCount(t.worktree_path).catch(() => null)]);
-      store.replaceFileChanges(teamId, rows);
+      await store.replaceFileChanges(teamId, rows);
       store.setWip(teamId, wip);
       if (!t.project_id || !rows.length) return;
       // 겹침은 「일하는 중인 팀끼리」 · 「아직 기준 브랜치에 병합되지 않은 변경」만 본다(끝난 팀·종료 확인 대기 팀·이미 dev 에 들어간 변경은 소음)

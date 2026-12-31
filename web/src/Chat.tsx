@@ -13,6 +13,7 @@ import { act, api, chat, currentOrg, proposalOutcome, refreshChat, refreshState,
 import { MODE_LABEL, RichText, hhmm, safeHref } from './ui.tsx';
 import { KnowledgeDrawer } from './Knowledge.tsx';
 import { ChatInput, type SendMode } from './ChatInput.tsx';
+import type { SendOpts } from './send.ts';
 import { NewBelow, useStickToBottom } from './stick.tsx';
 import { t } from './i18n.ts';
 import { ActivitySummary, ThinkingCard } from './TurnActivity.tsx';
@@ -224,7 +225,7 @@ export function Chat({ snap }: { snap: StateSnapshot }) {
     setSending(false);
     if (r !== undefined) setText('');
   };
-  const sendText = async (v: string, mode?: SendMode) => { const r = await act(() => api('/api/chat', 'POST', { text: v, ...(mode ? { mode } : {}) })); sb.stickNow(); return r !== undefined; };
+  const sendText = async (v: string, mode?: SendMode, o?: SendOpts) => { const r = await act(() => api('/api/chat', 'POST', { text: v, ...(mode ? { mode } : {}) }, o)); sb.stickNow(); return r !== undefined; };
   const queue = snap.poByOrg?.[org]?.queue;
   const learned = knowledgeOf(snap, org);
   useTodos(snap); // 내 메시지 밑 「할 일」 표시

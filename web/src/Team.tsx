@@ -5,6 +5,7 @@ import type { Priority, StateSnapshot, TeamDetail, TeamView, TimeSpent } from '.
 import { ImageRecords } from './ImageGen.tsx';
 import { MODEL_LABEL } from './art.ts';
 import { ChatInput } from './ChatInput.tsx';
+import { ApiError, type SendOpts } from './send.ts';
 import { PrRow } from './Prs.tsx';
 import { WaitLines } from './Progress.tsx';
 import { onLogin, onWait } from './chan.ts';
@@ -29,7 +30,7 @@ export function useTeamDetail(id: string): { detail: TeamDetail | null; missing:
     setDetail(null); setMissing(false);
     const load = async () => {
       try { const d = await api<TeamDetail>(`/api/teams/${encodeURIComponent(id)}`); if (alive) setDetail(d); }
-      catch (e) { if (!alive) return; setMissing(true); toast(e instanceof Error ? e.message : String(e), 'crit'); }
+      catch (e) { if (!alive) return; if (e instanceof ApiError && e.why === 'timeout') return; /* 위쪽 띠가 알린다 */ setMissing(true); toast(e instanceof Error ? e.message : String(e), 'crit'); }
     };
     const later = debounce(() => { void load(); }, 400);
     reloadRef.current = () => { void load(); };
@@ -40,7 +41,7 @@ export function useTeamDetail(id: string): { detail: TeamDetail | null; missing:
   return { detail, missing, reload: () => reloadRef.current() };
 }
 
-function Composer({ placeholder, label, button, onSend, working, onCancel }: { placeholder: string; label: string; button: string; onSend: (text: string) => Promise<boolean>; working?: boolean; onCancel?: () => Promise<unknown> }) {
+function Composer({ placeholder, label, button, onSend, working, onCancel }: { placeholder: string; label: string; button: string; onSend: (text: string, mode?: unknown, o?: SendOpts) => Promise<boolean>; working?: boolean; onCancel?: () => Promise<unknown> }) {
   return <ChatInput placeholder={placeholder} label={label} button={button} onSend={onSend} working={working} onCancel={onCancel} cancelLabel={t('진행 취소')} />;
 }
 
@@ -189,13 +190,13 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
   );
 
   const standing = tm.lifetime === 'standing';
-  const call = (path: string, body?: unknown, ok?: string) => act(async () => { const r = await api<unknown>(`/api/teams/${encodeURIComponent(tm.id)}/${path}`, 'POST', body ?? {}); await refreshState(); reload(); return r; }, ok);
+  const call = (path: string, body?: unknown, ok?: string, o?: SendOpts) => act(async () => { const r = await api<unknown>(`/api/teams/${encodeURIComponent(tm.id)}/${path}`, 'POST', body ?? {}, o); await refreshState(); reload(); return r; }, ok);
   const finished = tm.state === 'done' || tm.state === 'failed' || tm.state === 'archived';
   const canCompose = !finished && tm.state !== 'waiting_human';
 
-  const answer = async (text: string) => (await call('answer', { text }, t('답을 보냈습니다'))) !== undefined;
-  const message = async (text: string) => {
-    const r = await act(() => api<{ result: 'delivered' | 'queued' }>(`/api/teams/${encodeURIComponent(tm.id)}/message`, 'POST', { text }));
+  const answer = async (text: string, _m?: unknown, o?: SendOpts) => (await call('answer', { text }, t('답을 보냈습니다'), o)) !== undefined;
+  const message = async (text: string, _m?: unknown, o?: SendOpts) => {
+    const r = await act(() => api<{ result: 'delivered' | 'queued' }>(`/api/teams/${encodeURIComponent(tm.id)}/message`, 'POST', { text }, o));
     if (!r) return false;
     toast(r.result === 'delivered' ? t('지시를 전달했습니다') : t('지시를 받아 두었습니다 · 팀이 돌면 반영'), 'good');
     reload();
@@ -205,6 +206,7 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
   const msgs = detail?.messages ?? [];
   const check = detail?.checklist ?? [];
   const files = detail?.files ?? [];
+  const moreFiles = (detail?.files_total ?? files.length) - files.length;
   const decs = detail?.decisions ?? [];
   const sums = detail?.summaries ?? [];
 
@@ -344,9 +346,11 @@ export function Team({ id, snap, embedded = false }: { id: string; snap: StateSn
                 <ul className="check">{check.length ? check.map((c) => <li key={c.idx} className={c.done ? 'ok' : ''}><span className="bx">{c.done ? '✓' : ''}</span><span>{c.text}</span></li>) : <li className="muted">{t('아직 없음')}</li>}</ul>
               </div>
               <div className="panel"><h3>{t('바뀐 파일')}{!!tm.wip?.n && <small className="muted" title={t('커밋 전 변경(1분마다 잼) — 「바뀐 파일」은 팀원 턴이 끝날 때 모입니다')}> · {t('작업 중 변경 {n}개', { n: tm.wip.n })}</small>}</h3>
-                <ul className="files">{files.length ? files.map((f) => (
+                <ul className="files">{files.length ? files.map((f) => f.path.endsWith('/') ? (
+                  <li key={f.path}><span className="p mono" title={f.path}>＋ {f.path}</span><span className="muted">{t('새 파일 {n}개', { n: f.lines_added.toLocaleString() })}</span></li>
+                ) : (
                   <li key={f.path}><button type="button" className="file-btn" title={f.path} onClick={() => setDiffPath(f.path)}><span className="p mono">{f.change_type === 'added' ? '＋ ' : f.change_type === 'deleted' ? '－ ' : ''}{f.path.split('/').slice(-2).join('/')}</span></button><span className="mono"><span className="add">+{f.lines_added}</span> <span className="del">−{f.lines_removed}</span></span></li>
-                )) : <li className="muted">{t('아직 없음')}</li>}</ul>
+                )) : <li className="muted">{t('아직 없음')}</li>}{moreFiles > 0 && <li className="muted">{t('… 외 {n}개', { n: moreFiles.toLocaleString() })}</li>}</ul>
               </div>
             </>
           )}

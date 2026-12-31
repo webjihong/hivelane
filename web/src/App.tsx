@@ -12,7 +12,7 @@ import { Sidebar } from './Sidebar.tsx';
 import { TeamChannel } from './TeamChannel.tsx';
 import { Templates } from './Templates.tsx';
 import { lastTerminalHash, TermMain, TermSidebar } from './Terminals.tsx';
-import { api, conn, currentOrg, openAgent, route, scopeSnap, setOrg, snapshot, toasts, useBox, type Route } from './store.ts';
+import { api, conn, currentOrg, openAgent, route, scopeSnap, setOrg, silentSec, snapshot, toasts, useBox, type Route } from './store.ts';
 import { BinariesBanner } from './RestartBanner.tsx';
 import { RestartBar, RestartPage } from './Restart.tsx';
 import { LoginBanner } from './Accounts.tsx';
@@ -134,6 +134,7 @@ export function App() {
   useEffect(() => { if (full?.orgs?.length && !full.orgs.some((o) => o.id === org)) setOrg(full.orgs[0]!.id); }, [full, org]);
   const agent = useBox(openAgent);
   const c = useBox(conn);
+  const silent = useBox(silentSec) > 0;
   const mobile = useMobile();
 
   useEffect(() => { if (r.name !== 'team') openAgent.set(null); }, [r]);
@@ -166,7 +167,7 @@ export function App() {
     try { void (unreadTotal ? nav.setAppBadge?.(unreadTotal) : nav.clearAppBadge?.())?.catch(() => {}); } catch { /* 지원 안 함 */ }
   }, [unreadTotal]);
 
-  if (!snap || !full) return <div className="boot muted">{c === 'down' ? t('서버에 연결하지 못했습니다 · 다시 시도 중') : t('불러오는 중…')}</div>;
+  if (!snap || !full) return <div className="boot muted">{c === 'down' || silent ? t('서버에 연결하지 못했습니다 · 다시 시도 중') : t('불러오는 중…')}</div>;
 
   // 휴대폰: 첫 화면은 채널 목록. 데스크톱: 첫 화면은 「할 일」
   const term = r.name === 'terminal';
@@ -195,11 +196,18 @@ export function App() {
         <RunPanel snap={snap} />
         {!mobile && <TermFloats snap={full} />}
         {(!mobile || showList) && (term ? <TermSidebar snap={snap} cur={r.id} /> : <Sidebar snap={snap} />)}
-        {!showList && <main className="app-main"><RestartBar snap={full} /><BinariesBanner snap={full} /><LoginBanner snap={full} r={r} /><SuperBanner full={full} org={org} /><HoursBar full={full} org={org} />{mobile && r.name !== 'po' && r.name !== 'team' && !term && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
+        {!showList && <main className="app-main"><SilentBar /><RestartBar snap={full} /><BinariesBanner snap={full} /><LoginBanner snap={full} r={r} /><SuperBanner full={full} org={org} /><HoursBar full={full} org={org} />{mobile && r.name !== 'po' && r.name !== 'team' && !term && <a href="#list" className="m-back">{t('← 목록')}</a>}{main}</main>}
       </div>
       {mobile && <BottomNav snap={snap} r={r} />}
       {agent && <AgentDrawer key={agent} id={agent} snap={snap} />}
       <Toasts />
     </>
   );
+}
+
+/** 서버가 요청에 대답하지 않을 때. 대답이 오면 저절로 사라진다 */
+export function SilentBar() {
+  const n = useBox(silentSec);
+  if (!n) return null;
+  return <div className="restart-bar rs-crit" role="status"><b>{t('서버가 {n}초째 대답하지 않습니다', { n })}</b><span>{t('맥이 바쁘거나 서버가 멈췄습니다. 쓴 글은 그대로 있고, 대답이 오면 이 줄은 사라집니다.')}</span></div>;
 }

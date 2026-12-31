@@ -878,7 +878,7 @@ ${chat}
         const rows = store.db.prepare(`SELECT f.path, f.change_type, f.lines_added, f.lines_removed, f.created_at, t.id team_id, t.name, t.state FROM file_changes f JOIN teams t ON t.id = f.team_id
           WHERE (? IS NULL OR f.path LIKE ?) AND (? IS NULL OR f.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)) AND (? IS NULL OR f.project_id = ?) AND (? IS NULL OR f.org_id = ?) ORDER BY f.created_at DESC LIMIT 80`)
           .all(pathContains ?? null, `%${pathContains ?? ''}%`, sinceHours ?? null, `-${sinceHours ?? 0} hours`, pid, pid, o, o) as { path: string; change_type: string; lines_added: number; lines_removed: number; created_at: string; team_id: string; name: string; state: string }[];
-        return rows.map((r) => `- ${r.path} (${r.change_type} +${r.lines_added} -${r.lines_removed}) · 팀 ${r.team_id} 「${r.name}」 ${r.state} · ${r.created_at}`).join('\n') || '해당 변경이 없다.';
+        return rows.map((r) => `- ${r.path} (${r.path.endsWith('/') ? `새 파일 ${r.lines_added}개` : `${r.change_type} +${r.lines_added} -${r.lines_removed}`}) · 팀 ${r.team_id} 「${r.name}」 ${r.state} · ${r.created_at}`).join('\n') || '해당 변경이 없다.';
       },
       getTimeline: (fromIso, toIso, project, scope) => {
         const pid = projectId(project);
@@ -1550,6 +1550,7 @@ export function taskStatusText(team: { id: string }, d: NonNullable<ReturnType<S
   const todo = d.checklist.filter((c) => !c.done);
   const doneN = d.checklist.length - todo.length;
   const files = d.files.map((f) => f.path);
+  const filesN = d.files_total ?? files.length;
   // 「바뀐 파일」은 턴이 끝날 때 모인다 — 긴 턴 동안에는 커밋 전 변경 수(1분마다)로 일하는 중임을 보인다
   const wip = d.team.wip ? ` · 작업 중 변경 ${d.team.wip.n}개(커밋 전 · ${Math.max(0, Math.round((Date.now() - Date.parse(d.team.wip.at)) / 60_000))}분 전 잰 값)` : '';
   if (!detail) {
@@ -1558,7 +1559,7 @@ export function taskStatusText(team: { id: string }, d: NonNullable<ReturnType<S
       `할 일: ${doneN}/${d.checklist.length} 완료${todo.length ? `\n남은 일:\n${todo.slice(0, 8).map((c) => `- [ ] ${truncate(c.text, 160)}`).join('\n')}${todo.length > 8 ? `\n… 외 ${todo.length - 8}개` : ''}` : ''}`,
       `질문: ${d.team.question?.text ? truncate(d.team.question.text, 600) : '-'}`,
       `최근 보고:\n${d.summaries.slice(0, 2).map((s) => `[${s.stage}] ${truncate(s.body, 700)}`).join('\n') || '-'}`,
-      `바뀐 파일 ${files.length}개${files.length ? `: ${files.slice(0, 10).join(', ')}${files.length > 10 ? ` … (전체는 detail: true)` : ''}` : ''}${wip}`,
+      `바뀐 파일 ${filesN}개${files.length ? `: ${files.slice(0, 10).join(', ')}${files.length > 10 ? ` … (전체는 detail: true)` : ''}` : ''}${wip}`,
     ].join('\n');
   }
   const out = [
@@ -1566,7 +1567,7 @@ export function taskStatusText(team: { id: string }, d: NonNullable<ReturnType<S
     `할 일:\n${d.checklist.map((c) => `- [${c.done ? 'x' : ' '}] ${truncate(c.text, 300)}`).join('\n') || '(없음)'}`,
     `질문: ${d.team.question?.text ?? '-'}`,
     `최근 요약:\n${d.summaries.slice(0, 4).map((s) => `[${s.stage}] ${truncate(s.body, 1500)}`).join('\n')}`,
-    `바뀐 파일 ${files.length}개: ${files.slice(0, 200).join(', ') || '-'}${files.length > 200 ? ` … 외 ${files.length - 200}개(find_changes 로 좁혀 보기)` : ''}${wip}`,
+    `바뀐 파일 ${filesN}개: ${files.slice(0, 200).join(', ') || '-'}${filesN > 200 ? ` … 외 ${filesN - 200}개(find_changes 로 좁혀 보기)` : ''}${wip}`,
   ].join('\n');
   return out.length > 30_000 ? `${out.slice(0, 30_000)}\n…(길어서 줄임)` : out;
 }

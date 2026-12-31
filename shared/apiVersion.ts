@@ -31,5 +31,6 @@
  * 26 = 할 일(StateSnapshot.todosByOrg · GET /api/todos)
  * 27 = 큰 일(대폭 수정·새 기능)은 1인 + 끝에 독립 검토 1회(제안 카드 표시 · 데이터 모양은 그대로)
  * 28 = 할 일의 지금 상태(TodoView.prod_left · now)
+ * 29 = 바뀐 파일은 앞 500개(TeamDetail.files_total) · 벡터 대상 수(SearchStatusView.targets) · 보내기 열쇠(x-hivelane-key) · 바쁨 503(check_busy)
  */
-export const API_VERSION = 28;
+export const API_VERSION = 29;

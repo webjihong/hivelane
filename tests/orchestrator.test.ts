@@ -306,13 +306,13 @@ describe('리뷰 지적 회귀', () => {
     const id = env.store.addPoEvent('report', team.id);
     env.store.markPoEventsHandled([id]);
     env.store.db.prepare("UPDATE po_events SET created_at = '2020-01-01T00:00:00.000Z'").run();
-    const r = env.store.prune(14);
+    const r = await env.store.prune(14);
     expect(r.events).toBeGreaterThan(0);
     expect(r.poEvents).toBeGreaterThan(0);
     // 같은 파일 목록을 다시 넣으면 색인을 새로 만들지 않는다
     const before = (env.store.db.prepare("SELECT count(*) c FROM fts_map WHERE source_type = 'file'").get() as { c: number }).c;
-    env.store.replaceFileChanges(team.id, env.store.teamFiles(team.id));
-    env.store.replaceFileChanges(team.id, [{ path: 'a.js', change_type: 'added', lines_added: 1, lines_removed: 0 }]);
+    await env.store.replaceFileChanges(team.id, env.store.teamFiles(team.id));
+    await env.store.replaceFileChanges(team.id, [{ path: 'a.js', change_type: 'added', lines_added: 1, lines_removed: 0 }]);
     const after = env.store.db.prepare("SELECT source_id FROM fts_map WHERE source_type = 'file'").all() as { source_id: string }[];
     expect(before).toBe(0);
     expect(after.map((x) => x.source_id)).toEqual([`${team.id}:a.js`]);

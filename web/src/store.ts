@@ -2,6 +2,7 @@
 import { normTurnActivity } from './compat.ts';
 import { useSyncExternalStore } from 'react';
 import type { ChatView, ResourceView, StateSnapshot, UsageView } from '../../shared/types.ts';
+import { ApiError, clearSendKey, READ_MS, request, SEND_MS, sendKey, Waiting, type SendOpts } from './send.ts';
 import { t } from './i18n.ts';
 
 /* ---------- 작은 스토어 ---------- */
@@ -28,22 +29,50 @@ function errorText(j: unknown, status: number): string {
   return t('요청 실패 (HTTP {status})', { status });
 }
 
-export async function api<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'GET', body?: unknown): Promise<T> {
-  let r: Response;
+/** 총괄·팀에게 보내는 말: 따로 정하지 않아도 시간 제한과 열쇠를 붙인다(두 번 가지 않게) */
+const SAY = /^\/api\/(chat|teams\/[^/]+\/(message|answer))$/;
+const READ = /^\/api\/(state|chat|teams\/[^/?]+)(\?|$)/;
+const waiting = new Waiting();
+/** 서버가 대답하지 않은 지 몇 초(대답하고 있으면 0) */
+export const silentSec = box<number>(0);
+const lookSilent = (): void => { const n = Math.floor(waiting.silent() / 1000); if (n !== silentSec.get()) silentSec.set(n); };
+setInterval(lookSilent, 1000);
+
+/** 시간 안에 못 받은 읽기가 있으면 대답할 때까지 다시 받는다(실시간 연결이 살아 있으면 저절로 다시 받지 않는다) */
+let retry: ReturnType<typeof setTimeout> | null = null;
+function readLater(): void {
+  retry ??= setTimeout(() => { retry = null; void refreshState(); void refreshChat(); emitLive({ type: 'state' }); }, 3000);
+}
+
+export async function api<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'GET', body?: unknown, o: SendOpts = {}): Promise<T> {
+  const write = method !== 'GET';
+  const say = write && SAY.test(path); const read = !write && READ.test(path);
+  // 입력창이 아닌 곳(답 버튼 등)도 못 받은 같은 말을 다시 누르면 같은 열쇠
+  const mine = say && !o.key ? `api:${currentOrg.get()}:${path}` : null;
+  const opts: SendOpts = say ? { ms: SEND_MS, ...o, key: o.key ?? sendKey(mine!, JSON.stringify(body ?? {})) } : read ? { ms: READ_MS, ...o } : o;
+  const id = waiting.start(path);
+  let r: Awaited<ReturnType<typeof request>>;
   try {
-    const write = method !== 'GET';
-    r = await fetch(path, {
+    r = await request(path, {
       method,
       // 서버는 변경 요청에 JSON + X-Hivelane 헤더를 요구한다(CSRF 차단)
       headers: { ...(write ? { 'content-type': 'application/json', 'x-hivelane': '1' } : {}), 'x-hivelane-org': currentOrg.get() },
       body: write ? JSON.stringify(body ?? {}) : undefined,
-    });
-  } catch {
-    throw new Error(t('서버에 연결할 수 없습니다'));
+    }, opts, { timeout: t('서버가 대답하지 않습니다'), cancel: t('취소했습니다'), offline: t('서버에 연결할 수 없습니다') });
+    waiting.end(id, 'answer');
+    if (mine) clearSendKey(mine);
+  } catch (e) {
+    waiting.end(id, e instanceof ApiError && e.why === 'timeout' ? 'timeout' : 'none');
+    if (read && e instanceof ApiError && e.why === 'timeout') readLater();
+    if (e instanceof ApiError && o.onFail) { e.quiet = true; o.onFail(e); }
+    throw e;
+  } finally { lookSilent(); }
+  if (!r.ok) {
+    const e = new ApiError(errorText(r.body, r.status), 'refused', r.status);
+    if (o.onFail) { e.quiet = true; o.onFail(e); }
+    throw e;
   }
-  const j: unknown = await r.json().catch(() => null);
-  if (!r.ok) throw new Error(errorText(j, r.status));
-  return j as T;
+  return r.body as T;
 }
 
 /* ---------- 토스트 ---------- */
@@ -82,7 +111,7 @@ export async function act<T>(fn: () => Promise<T>, okText?: string): Promise<T |
     if (okText) toast(okText, 'good');
     return r;
   } catch (e) {
-    toast(e instanceof Error ? e.message : String(e), 'crit');
+    if (!(e instanceof ApiError && e.quiet)) toast(e instanceof Error ? e.message : String(e), 'crit');
     return undefined;
   }
 }
@@ -172,11 +201,18 @@ function withDefaults(s: StateSnapshot): StateSnapshot {
   return { ...s, prs: s.prs ?? [], prErrors: s.prErrors ?? {}, repos: s.repos ?? [], scripts: s.scripts ?? [], finishedCount: s.finishedCount ?? { done: 0, failed: 0, archived: 0 }, gitClean: s.gitClean ?? { remove: 0, ask: 0, takenAt: null, running: false }, usage: s.usage ?? { available: false, plan: null, windows: [], takenAt: null, error: null }, poUnread: s.poUnread ?? 0 };
 }
 
-export async function refreshState(): Promise<void> {
-  try { snapshot.set(withDefaults(await api<StateSnapshot>('/api/state'))); } catch (e) { toast(e instanceof Error ? e.message : String(e), 'crit'); }
+/** 저절로 하는 새로 받기: 대답이 없을 때는 위쪽 띠가 알리므로 토스트를 띄우지 않는다 */
+const quietToast = (e: unknown): void => { if (!(e instanceof ApiError && e.why === 'timeout')) toast(e instanceof Error ? e.message : String(e), 'crit'); };
+let fetching: Promise<void> | null = null;
+let again: Promise<void> | null = null;
+/** 받는 중에 또 부르면 끝난 뒤 한 번만 더 받는다(서버가 느릴 때 같은 요청이 쌓이지 않게) */
+export function refreshState(): Promise<void> {
+  if (fetching) return again ??= fetching.then(() => { again = null; return refreshState(); });
+  return fetching = (async () => { try { snapshot.set(withDefaults(await api<StateSnapshot>('/api/state'))); } catch (e) { quietToast(e); } finally { fetching = null; } })();
 }
 export async function refreshChat(): Promise<void> {
-  try { chat.set(await api<ChatView[]>('/api/chat')); } catch (e) { toast(e instanceof Error ? e.message : String(e), 'crit'); }
+  const org = currentOrg.get();
+  try { const l = await api<ChatView[]>('/api/chat'); if (org === currentOrg.get()) chat.set(l); /* 늦게 온 다른 조직 대화는 버린다 */ } catch (e) { quietToast(e); }
 }
 
 /* ---------- 버스(SSE 이벤트를 화면 조각에 나눠 준다) ---------- */

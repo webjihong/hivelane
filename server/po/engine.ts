@@ -152,8 +152,8 @@ export class Engine {
     }
     if (now - this.lastPrune >= 3_600_000) {
       this.lastPrune = now;
-      const r = store.prune();
-      if (r.events + r.runs + r.poEvents) log.info('오래된 기록 정리', r);
+      // 틱을 기다리게 하지 않는다(기록이 많으면 오래 걸린다)
+      void store.prune().then((r) => { if (r.events + r.runs + r.poEvents) log.info('오래된 기록 정리', r); }).catch((e) => log.warn('오래된 기록 정리 실패', e));
     }
     if (actions.length) bus.changed('engine');
   }

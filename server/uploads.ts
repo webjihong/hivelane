@@ -1,6 +1,8 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AppConfig } from './config.ts';
 import { st } from './i18n.ts';
@@ -32,7 +34,7 @@ export const UPLOAD_ID = new RegExp(`^u-[a-z0-9]{12}\\.(${EXTS})$`);
 export const UPLOAD_URL_RE = new RegExp(`/api/uploads/(u-[a-z0-9]{12}\\.(?:${EXTS}))`, 'g');
 
 /** 저장(이미지는 형식으로, 문서는 파일 이름 확장자로 판단) */
-export function saveUpload(cfg: AppConfig, type: string, base64: string, name?: string): string {
+export async function saveUpload(cfg: AppConfig, type: string, base64: string, name?: string): Promise<string> {
   const fromName = (name?.match(/\.([A-Za-z0-9]+)$/)?.[1] ?? '').toLowerCase();
   const ext = IMAGE_TYPES[type] ?? (fromName === 'jpeg' ? 'jpg' : DOC_TYPES[fromName] ? fromName : fromName === 'markdown' ? 'md' : type === 'application/pdf' ? 'pdf' : type === 'text/plain' ? 'txt' : '');
   if (!ext) throw new Error(st('올릴 수 없는 형식입니다(이미지·PDF·텍스트·CSV·JSON·코드·docx·xlsx·pptx)'));
@@ -44,10 +46,10 @@ export function saveUpload(cfg: AppConfig, type: string, base64: string, name?: 
   mkdirSync(cfg.uploadsDir, { recursive: true });
   const id = `u-${randomBytes(6).toString('hex')}.${ext}`;
   const p = join(cfg.uploadsDir, id);
-  writeFileSync(p, buf);
+  await writeFile(p, buf);
   if (OFFICE.has(ext)) {
-    const text = extractOffice(p, ext);
-    if (text?.trim()) writeFileSync(`${p}.txt`, text);
+    const text = await extractOffice(p, ext);
+    if (text?.trim()) await writeFile(`${p}.txt`, text);
   }
   return id;
 }
@@ -62,35 +64,38 @@ export function readUpload(cfg: AppConfig, id: string): { buf: Buffer; type: str
 }
 
 const xmlText = (s: string) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
-function unzipList(file: string): string[] { return execFileSync('unzip', ['-Z1', file], { encoding: 'utf8', timeout: 20_000, maxBuffer: 16 << 20 }).split('\n').filter(Boolean); }
-function unzipRead(file: string, entry: string): string { return execFileSync('unzip', ['-p', file, entry], { encoding: 'utf8', timeout: 20_000, maxBuffer: 64 << 20 }); }
+const exec = promisify(execFile);
+async function unzipList(file: string): Promise<string[]> { return (await exec('unzip', ['-Z1', file], { encoding: 'utf8', timeout: 20_000, maxBuffer: 16 << 20 })).stdout.split('\n').filter(Boolean); }
+async function unzipRead(file: string, entry: string): Promise<string> { return (await exec('unzip', ['-p', file, entry], { encoding: 'utf8', timeout: 20_000, maxBuffer: 64 << 20 })).stdout; }
+/** 하나씩 차례로 푼다 */
+async function each<T>(xs: string[], f: (x: string, i: number) => Promise<T>): Promise<T[]> { const out: T[] = []; for (const [i, x] of xs.entries()) out.push(await f(x, i)); return out; }
 const num = (s: string) => Number(s.match(/(\d+)/)?.[1] ?? 0);
 
 /** docx·xlsx·pptx → 텍스트(패키지 없이 unzip + XML) · 실패하면 null */
-export function extractOffice(file: string, ext: string): string | null {
+export async function extractOffice(file: string, ext: string): Promise<string | null> {
   try {
     if (ext === 'docx') {
-      const x = unzipRead(file, 'word/document.xml');
+      const x = await unzipRead(file, 'word/document.xml');
       return xmlText(x.replace(/<w:tab\/>/g, '\t').replace(/<w:br[^>]*\/>/g, '\n').replace(/<\/w:p>/g, '\n')).replace(/\n{3,}/g, '\n\n').trim();
     }
     if (ext === 'pptx') {
-      const slides = unzipList(file).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a, b) => num(a) - num(b));
-      return slides.map((s, i) => `## ${i + 1}\n` + [...unzipRead(file, s).matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)].map((m) => xmlText(m[1]!)).join('\n')).join('\n\n').trim();
+      const slides = (await unzipList(file)).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a, b) => num(a) - num(b));
+      return (await each(slides, async (s, i) => `## ${i + 1}\n` + [...(await unzipRead(file, s)).matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)].map((m) => xmlText(m[1]!)).join('\n'))).join('\n\n').trim();
     }
     if (ext === 'xlsx') {
-      const names = unzipList(file);
-      const shared = names.includes('xl/sharedStrings.xml') ? [...unzipRead(file, 'xl/sharedStrings.xml').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => xmlText(m[1]!)) : [];
-      const book = names.includes('xl/workbook.xml') ? unzipRead(file, 'xl/workbook.xml') : '';
+      const names = await unzipList(file);
+      const shared = names.includes('xl/sharedStrings.xml') ? [...(await unzipRead(file, 'xl/sharedStrings.xml')).matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => xmlText(m[1]!)) : [];
+      const book = names.includes('xl/workbook.xml') ? await unzipRead(file, 'xl/workbook.xml') : '';
       const sheetNames = [...book.matchAll(/<sheet [^>]*name="([^"]*)"/g)].map((m) => xmlText(m[1]!));
       const sheets = names.filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a, b) => num(a) - num(b));
-      return sheets.map((s, i) => {
-        const rows = [...unzipRead(file, s).matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)].map((r) => [...r[1]!.matchAll(/<c ([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)].map((c) => {
+      return (await each(sheets, async (s, i) => {
+        const rows = [...(await unzipRead(file, s)).matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)].map((r) => [...r[1]!.matchAll(/<c ([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)].map((c) => {
           const attrs = c[1]!; const inner = c[2] ?? '';
           const v = inner.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? inner.match(/<t[^>]*>([\s\S]*?)<\/t>/)?.[1] ?? '';
           return /t="s"/.test(attrs) ? shared[Number(v)] ?? '' : xmlText(v);
         }).join('\t'));
         return `## ${sheetNames[i] ?? `Sheet${i + 1}`}\n${rows.join('\n')}`;
-      }).join('\n\n').trim();
+      })).join('\n\n').trim();
     }
   } catch { /* 아래 null */ }
   return null;
